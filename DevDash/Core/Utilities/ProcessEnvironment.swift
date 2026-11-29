@@ -40,9 +40,11 @@ class ProcessEnvironment {
 
         do {
             try process.run()
-            process.waitUntilExit()
-
+            // Read to EOF first (a large environment can't fill the pipe and stall the shell), then wait
+            // without waitUntilExit(): that spins the run loop, so on the main thread another task could
+            // re-enter this method while the lock is held and deadlock the app.
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            while process.isRunning { usleep(1_000) }
 
             // Explicitly close pipe to release file handle immediately
             try? pipe.fileHandleForReading.close()

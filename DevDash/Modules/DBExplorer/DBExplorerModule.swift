@@ -1,0 +1,159 @@
+//
+//  DBExplorerModule.swift
+//  DevDash
+//
+//  Browse and query databases. SQL Server first (through go-sqlcmd).
+//
+
+import SwiftUI
+import Combine
+
+struct DBExplorerModule: DevDashModule {
+    let id = "db-explorer"
+    let name = "DB Explorer"
+    let icon = "cylinder.split.1x2"
+    let description = "Browse and query databases"
+    let accentColor = Color.teal
+
+    func makeSidebarView() -> AnyView { AnyView(DBExplorerSidebarView()) }
+    func makeDetailView() -> AnyView { AnyView(DBExplorerDetailView()) }
+
+    // MARK: - Backup Support
+
+    var backupFileName: String { "db-connections.json" }
+
+    /// Connections without passwords. Passwords stay in this Mac's Keychain.
+    func exportForBackup() async throws -> Data {
+        let connections = await MainActor.run { DBExplorerState.shared.manager.connections }
+        return try JSONEncoder().encode(connections)
+    }
+}
+
+// MARK: - Shared State
+
+@MainActor
+final class DBExplorerState: ObservableObject {
+    static let shared = DBExplorerState()
+
+    let alertQueue = AlertQueue()
+    let toastQueue = ToastQueue()
+    @Published var manager = DBManager()
+    @Published var selected: DBConnection? {
+        didSet { UserDefaults.standard.set(selected?.id.uuidString, forKey: "dbExplorer.selectedConnection") }
+    }
+
+    @Published var showingAdd = false
+    @Published var editing: DBConnection?
+    @Published var deleting: DBConnection?
+
+    /// One explorer per connection, so tabs and results survive switching connections.
+    private var browsers: [UUID: DBBrowserModel] = [:]
+
+    func browser(for connection: DBConnection) -> DBBrowserModel {
+        if let model = browsers[connection.id] {
+            if model.connection != connection { model.connection = connection }
+            return model
+        }
+        let model = DBBrowserModel(connection: connection, manager: manager)
+        browsers[connection.id] = model
+        return model
+    }
+
+    func forget(_ connection: DBConnection) { browsers[connection.id] = nil }
+
+    private var cancellables = Set<AnyCancellable>()
+
+    private init() {
+        // Reopen the connection that was selected last time.
+        if let id = UserDefaults.standard.string(forKey: "dbExplorer.selectedConnection") {
+            selected = manager.connections.first { $0.id.uuidString == id }
+        }
+        manager.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &cancellables)
+    }
+}
+
+// MARK: - Sidebar
+
+struct DBExplorerSidebarView: View {
+    @ObservedObject var state = DBExplorerState.shared
+
+    var body: some View {
+        ModuleSidebarList(
+            toolbarButtons: [
+                ToolbarButtonConfig(icon: "plus.circle", help: "Add Connection") { state.showingAdd = true }
+            ],
+            items: state.manager.connections,
+            emptyState: EmptyStateConfig(
+                icon: "cylinder.split.1x2",
+                title: "No Connections",
+                subtitle: "Add a SQL Server connection to browse it",
+                buttonText: "Add Connection",
+                buttonIcon: "plus",
+                buttonAction: { state.showingAdd = true }
+            ),
+            selectedItem: $state.selected
+        ) { connection, isSelected in
+            ModuleSidebarListItem(
+                icon: .image(systemName: "cylinder.split.1x2.fill", color: .accentColor),
+                title: connection.name,
+                subtitle: "\(connection.user)@\(connection.address)",
+                actions: [
+                    ListItemAction(icon: "pencil", variant: .primary, tooltip: "Edit") { state.editing = connection },
+                    ListItemAction(icon: "trash", variant: .danger, tooltip: "Delete") { state.deleting = connection }
+                ],
+                isSelected: isSelected,
+                onTap: { state.selected = connection }
+            )
+        }
+        .sheet(isPresented: $state.showingAdd) {
+            DBConnectionFormView(manager: state.manager, existing: nil)
+        }
+        .sheet(item: $state.editing, onDismiss: {
+            if let id = state.selected?.id { state.selected = state.manager.connections.first { $0.id == id } }
+        }) { connection in
+            DBConnectionFormView(manager: state.manager, existing: connection)
+        }
+        .alert("Delete Connection", isPresented: Binding(get: { state.deleting != nil }, set: { if !$0 { state.deleting = nil } })) {
+            Button("Cancel", role: .cancel) { state.deleting = nil }
+            Button("Delete", role: .destructive) {
+                if let connection = state.deleting {
+                    state.manager.delete(connection)
+                    state.forget(connection)
+                    if state.selected?.id == connection.id { state.selected = nil }
+                    state.toastQueue.enqueue(message: "'\(connection.name)' deleted")
+                }
+                state.deleting = nil
+            }
+        } message: {
+            Text("Remove '\(state.deleting?.name ?? "")' and its saved password from DevDash? The database is not touched.")
+        }
+        .alertQueue(state.alertQueue)
+        .onAppear { AppTheme.AccentColor.shared.set(.teal) }
+    }
+}
+
+// MARK: - Detail
+
+struct DBExplorerDetailView: View {
+    @ObservedObject var state = DBExplorerState.shared
+
+    var body: some View {
+        if let connection = state.selected {
+            DBBrowserView(model: state.browser(for: connection))
+                .id(connection.id)
+        } else {
+            VStack(spacing: 16) {
+                Image(systemName: "cylinder.split.1x2")
+                    .font(.system(size: 64))
+                    .foregroundColor(.secondary)
+                Text("Select a Connection")
+                    .font(.title2)
+                    .foregroundColor(.secondary)
+                Text("Choose a connection from the sidebar to browse and query it")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}

@@ -6,6 +6,7 @@ A lightweight, modular macOS application for managing local development workflow
 
 - **Service Manager** - Start/stop local services, view logs, track errors/warnings, handle port conflicts
 - **EC2 Manager** - Track AWS EC2 instance IPs with aws-vault integration
+- **DB Explorer** - SQL Server: search databases and tables, query tabs with highlighting and autocomplete, saved queries, results export (CSV, JSON, Excel/HTML copy)
 - **Credentials Manager** - Secure credential storage with Apple Keychain and biometric authentication
 
 ## Architecture

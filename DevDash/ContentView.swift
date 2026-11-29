@@ -9,8 +9,11 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var registry = ModuleRegistry.shared
-    @State private var selectedModuleId: String?
-    @State private var showingModuleList = true
+    // Layout is remembered across launches (UserDefaults).
+    @AppStorage("layout.selectedModuleId") private var selectedModuleId: String?
+    @AppStorage("layout.showingModuleList") private var showingModuleList = true
+    @AppStorage("layout.sidebarShown") private var sidebarShown = true
+    @AppStorage("layout.sidebarWidth") private var sidebarWidth = 300.0
 
     // Module toast queues
     @ObservedObject var serviceToastQueue = ServiceManagerState.shared.toastQueue
@@ -21,6 +24,7 @@ struct ContentView: View {
     @ObservedObject var credentialsToastQueue = CredentialsManagerState.shared.toastQueue
     @ObservedObject var awsVaultToastQueue = AWSVaultManagerState.shared.toastQueue
     @ObservedObject var settingsToastQueue = SettingsState.shared.toastQueue
+    @ObservedObject var dbToastQueue = DBExplorerState.shared.toastQueue
 
     var selectedModule: (any DevDashModule)? {
         guard let id = selectedModuleId else { return nil }
@@ -28,7 +32,10 @@ struct ContentView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: Binding(
+            get: { sidebarShown ? .all : .detailOnly },
+            set: { sidebarShown = $0 != .detailOnly }
+        )) {
             // Single unified sidebar
             VStack(spacing: 0) {
                 // Persistent header - always visible
@@ -163,7 +170,12 @@ struct ContentView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 250, ideal: 300, max: 400)
+            .background(GeometryReader { geo in
+                Color.clear.onChange(of: geo.size.width) { _, width in
+                    if width >= 250 { sidebarWidth = width }
+                }
+            })
+            .navigationSplitViewColumnWidth(min: 250, ideal: sidebarWidth, max: 400)
         } detail: {
             // Detail pane
             if let module = selectedModule {
@@ -191,7 +203,27 @@ struct ContentView: View {
         .toastQueue(credentialsToastQueue)
         .toastQueue(awsVaultToastQueue)
         .toastQueue(settingsToastQueue)
+        .toastQueue(dbToastQueue)
+        .background(WindowFrameAutosave(name: "DevDashMain"))
     }
+}
+
+/// Saves and restores the window's size and position under a fixed name, so it survives rebuilds
+/// (SwiftUI's own key is built from view type names and changes when the view tree does).
+private struct WindowFrameAutosave: NSViewRepresentable {
+    let name: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            guard let window = view.window, window.frameAutosaveName != name else { return }
+            window.setFrameUsingName(name)
+            window.setFrameAutosaveName(name)
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
 }
 
 // MARK: - Module List Item

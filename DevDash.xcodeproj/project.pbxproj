@@ -55,6 +55,7 @@
 				8CC903F52F40370100648A3A /* Sources */,
 				8CC903F62F40370100648A3A /* Frameworks */,
 				8CC903F72F40370100648A3A /* Resources */,
+				8CDB0B0B2F60000100A1B2C3 /* Build dbquery */,
 			);
 			buildRules = (
 			);
@@ -113,6 +114,31 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		8CDB0B0B2F60000100A1B2C3 /* Build dbquery */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/Helpers/dbquery/main.go",
+				"$(PROJECT_DIR)/Helpers/dbquery/go.mod",
+				"$(PROJECT_DIR)/Helpers/dbquery/go.sum",
+			);
+			name = "Build dbquery";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dbquery",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nOUT=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dbquery\"\nmkdir -p \"$(dirname \"$OUT\")\"\ncd \"${PROJECT_DIR}/Helpers/dbquery\"\n/opt/homebrew/bin/go build -trimpath -o \"$OUT\" .\ncodesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$OUT\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		8CC903F52F40370100648A3A /* Sources */ = {
@@ -253,6 +279,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -288,6 +315,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_APP_SANDBOX = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;

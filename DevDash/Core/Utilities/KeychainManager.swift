@@ -8,6 +8,7 @@
 import Foundation
 import Security
 import LocalAuthentication
+import os
 
 enum KeychainError: Error, LocalizedError {
     case duplicateItem
@@ -16,6 +17,7 @@ enum KeychainError: Error, LocalizedError {
     case unexpectedStatus(OSStatus)
     case unableToEncode
     case unableToDecode
+    case vaultLocked
 
     var errorDescription: String? {
         switch self {
@@ -31,6 +33,8 @@ enum KeychainError: Error, LocalizedError {
             return "Unable to encode data"
         case .unableToDecode:
             return "Unable to decode data"
+        case .vaultLocked:
+            return "DevDash is locked. Log in first."
         }
     }
 }
@@ -53,31 +57,9 @@ class KeychainManager {
         try save(data, for: key, context: context)
     }
 
-    /// Save data to keychain
+    /// Save data. It goes to DevDash's Secure Enclave vault (see SecretVault), which the start-up login unlocks.
     func save(_ data: Data, for key: String, context: LAContext? = nil) throws {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key,
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        ]
-
-        // Pass LAContext if available for authenticated operations
-        // This allows biometric-authenticated sessions to access keychain without prompts
-        if let context = context {
-            query[kSecUseAuthenticationContext as String] = context
-        }
-
-        // Try to add the item
-        let status = SecItemAdd(query as CFDictionary, nil)
-
-        if status == errSecDuplicateItem {
-            // Item exists, update it
-            try update(data, for: key, context: context)
-        } else if status != errSecSuccess {
-            throw KeychainError.unexpectedStatus(status)
-        }
+        try SecretVault.shared.set(data, for: key, context: context)
     }
 
     // MARK: - Retrieve
@@ -93,8 +75,29 @@ class KeychainManager {
         return value
     }
 
-    /// Retrieve data from keychain
+    /// Retrieve data. Reads the vault; a value still only in the old Keychain is read from there once
+    /// (the last Keychain prompt for it) and copied into the vault. The Keychain copy is left in place.
     func retrieveData(_ key: String, context: LAContext? = nil) throws -> Data {
+        do {
+            if let data = try SecretVault.shared.value(key, context: context) { return data }
+        } catch {
+            SecretVault.log.error("vault read \(key, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            throw error
+        }
+        let data: Data
+        do { data = try legacyRetrieveData(key, context: context) } catch {
+            SecretVault.log.error("keychain read \(key, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            throw error
+        }
+        do { try SecretVault.shared.set(data, for: key, context: context) } catch {
+            SecretVault.log.error("vault move \(key, privacy: .public) failed (context: \(context != nil, privacy: .public)): \(String(describing: error), privacy: .public)")
+            throw error
+        }
+        SecretVault.log.notice("moved \(key, privacy: .public) into the vault")
+        return data
+    }
+
+    private func legacyRetrieveData(_ key: String, context: LAContext? = nil) throws -> Data {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -126,37 +129,15 @@ class KeychainManager {
         return data
     }
 
-    // MARK: - Update
-
-    /// Update an existing keychain item
-    private func update(_ data: Data, for key: String, context: LAContext? = nil) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: key
-        ]
-
-        var attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        ]
-
-        // Pass LAContext if available for authenticated operations
-        if let context = context {
-            attributes[kSecUseAuthenticationContext as String] = context
-        }
-
-        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-
-        guard status == errSecSuccess else {
-            throw KeychainError.unexpectedStatus(status)
-        }
-    }
-
     // MARK: - Delete
 
-    /// Delete an item from keychain
+    /// Delete an item from the vault and the old Keychain.
     func delete(_ key: String) throws {
+        try SecretVault.shared.remove(key)
+        try legacyDelete(key)
+    }
+
+    private func legacyDelete(_ key: String) throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -170,8 +151,13 @@ class KeychainManager {
         }
     }
 
-    /// Delete all items for this service
+    /// Delete all items from the vault and the old Keychain.
     func deleteAll() throws {
+        try SecretVault.shared.removeAll()
+        try legacyDeleteAll()
+    }
+
+    private func legacyDeleteAll() throws {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service
@@ -186,8 +172,12 @@ class KeychainManager {
 
     // MARK: - Existence Check
 
-    /// Check if an item exists in keychain
+    /// Check if an item exists (vault, or not yet moved from the old Keychain). Never prompts.
     func exists(_ key: String) -> Bool {
+        SecretVault.shared.contains(key) || legacyExists(key)
+    }
+
+    private func legacyExists(_ key: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

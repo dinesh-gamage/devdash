@@ -32,6 +32,7 @@ struct DevDashApp: App {
         WindowGroup {
             ZStack {
                 ContentView()
+                    .controlSize(.large)   // bigger, easier-to-hit buttons and fields everywhere
 
                 // Authentication gate overlay
                 if !authManager.isAuthenticated {
@@ -41,6 +42,17 @@ struct DevDashApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowToolbarStyle(.unified)
+        .defaultSize(width: 1400, height: 900)
+        .commands {
+            CommandGroup(after: .windowSize) {
+                // The hidden title bar leaves nothing to double-click, so offer a one-key way to fill the screen.
+                Button("Fill Screen") {
+                    guard let window = NSApp.keyWindow, let screen = window.screen else { return }
+                    window.setFrame(screen.visibleFrame, display: true, animate: true)
+                }
+                .keyboardShortcut("f", modifiers: [.command, .option])
+            }
+        }
     }
 
     @MainActor
@@ -71,6 +83,9 @@ struct DevDashApp: App {
         // Register Docker Manager module
         registry.register(DockerManagerModule())
         registry.register(VMManagerModule())
+
+        // Register DB Explorer module
+        registry.register(DBExplorerModule())
 
         // Register Settings module
         registry.register(SettingsModule())

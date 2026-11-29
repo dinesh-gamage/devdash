@@ -132,19 +132,19 @@ struct VariantButton: View {
                             .frame(width: 13, height: 13)
                     } else if let icon = icon {
                         Image(systemName: icon)
-                            .font(.system(size: 13))
+                            .font(.system(size: 14))
                     }
                     Text(label)
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.system(size: 14, weight: .medium))
                 }
-                .padding(.horizontal, icon != nil || isLoading ? 6 : 6)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .background(variant.color)
             .foregroundColor(.white)
-            .cornerRadius(4)
+            .cornerRadius(6)
             .disabled(isLoading)
             .opacity(isLoading ? 0.7 : 1.0)
         } else if let icon = icon {
@@ -153,12 +153,12 @@ struct VariantButton: View {
                 if isLoading {
                     ProgressView()
                         .scaleEffect(0.6)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 32, height: 32)
                 } else {
                     Image(systemName: icon)
-                        .font(.system(size: 14))
+                        .font(.system(size: 16))
                         .foregroundColor(variant.color)
-                        .frame(width: 26, height: 26)
+                        .frame(width: 32, height: 32)
                         .background(
                             Circle()
                                 .fill(isHovered ? variant.hoverBackground : AppTheme.clearColor)

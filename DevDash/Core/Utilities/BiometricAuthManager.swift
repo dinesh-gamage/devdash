@@ -9,6 +9,7 @@ import Foundation
 import LocalAuthentication
 import Combine
 import AppKit
+import os
 
 enum BiometricAuthError: Error, LocalizedError {
     case notAvailable
@@ -115,7 +116,21 @@ class BiometricAuthManager: ObservableObject {
         isAuthenticating = true
 
         do {
-            let success = try await context.evaluatePolicy(policy, localizedReason: reason)
+            // One prompt for everything: authorize the secret vault's key rule (Touch ID or password,
+            // the same as .deviceOwnerAuthentication), then open the vault with this context now, so
+            // no secret read asks again this session.
+            let success: Bool
+            if let access = SecretVault.accessControl {
+                success = try await context.evaluateAccessControl(access, operation: .useKeyKeyExchange, localizedReason: reason)
+                if success {
+                    let context = self.context
+                    do { try await Task.detached { try SecretVault.shared.open(context: context) }.value } catch {
+                        SecretVault.log.error("vault open failed: \(String(describing: error), privacy: .public)")
+                    }
+                }
+            } else {
+                success = try await context.evaluatePolicy(policy, localizedReason: reason)
+            }
 
             if success {
                 // Authentication successful - context is now authenticated
@@ -144,6 +159,12 @@ class BiometricAuthManager: ObservableObject {
         try await authenticate(reason: reason)
     }
 
+    /// Returns once the user has logged in (immediately if already).
+    func waitUntilAuthenticated() async {
+        if isAuthenticated { return }
+        for await ok in $isAuthenticated.values where ok { return }
+    }
+
     /// Get the authenticated context for use in keychain operations
     /// Returns nil if not authenticated
     func getAuthenticatedContext() -> LAContext? {
@@ -164,6 +185,7 @@ class BiometricAuthManager: ObservableObject {
         isAuthenticated = false
         sessionStartTime = nil
         context.invalidate()
+        SecretVault.shared.lockVault()   // secrets need the user again after the session ends
     }
 
     // MARK: - Session Management

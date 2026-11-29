@@ -52,6 +52,7 @@ The app uses a **module-based architecture** where each feature is an independen
 - **StorageManagerModule** (`storage-manager`) - Disk cleanup
 - **DockerManagerModule** (`docker-manager`) - Colima / Apple Containers, containers, images
 - **VMManagerModule** (`vm-manager`) - Lima VMs and Apple container machines
+- **DBExplorerModule** (`db-explorer`) - SQL Server explorer: tree (databases → tables/views → columns, search across all databases), query tabs, saved queries (.sql files in `~/Library/Application Support/DevDash/Queries`), SQL editor with highlighting and autocomplete (`SQLEditor`), multi result sets, CSV/JSON export, copy as Excel/HTML table. Queries run through the bundled `dbquery` helper (`Helpers/dbquery`, Go + Microsoft's go-mssqldb), built into `Contents/Helpers/` by the "Build dbquery" Run Script phase (needs `/opt/homebrew/bin/go`; user script sandboxing is off for the app target so `go build` can reach its cache). SQL goes to the helper on stdin, the password in `DEVDASH_DB_PASSWORD`; it prints one JSON document (`DBRunOutput`). Connections in UserDefaults (`dbConnections`), passwords in the Keychain (`db.<id>`). Statements that change data ask first. Queries to the local 1433 server touch `~/.cache/dev/sql.active` for `dev idle`.
 - **Route53ManagerModule** (`route53-manager`) - Selected Route 53 A records
 - **SettingsModule** (`settings`) - Backup/restore; shown at the bottom of the sidebar, not in the module list
 
@@ -560,6 +561,7 @@ Before committing any state management changes:
 - **AWSVaultServerManager**: Cached aws-vault credential sessions per profile
 - **ToastQueue**: Sequential toast messages (one per module state, attached in `ContentView`)
 - **BackupManager / FileEncryption**: Encrypted S3 backup and restore
+- **SecretVault** (`Core/Utilities/SecretVault.swift`): every secret DevDash stores (via `KeychainManager`) is sealed with AES-GCM under a key derived from a Secure Enclave key with a user-presence rule. The start-up login's authenticated `LAContext` unlocks it once per session, so there are no Keychain prompts, even after rebuilds (nothing depends on the code signature). Files live in `~/Library/Application Support/DevDash/Vault` (owner-only). Values still only in the old Keychain (service `com.devdash.credentials`) are copied into the vault on first read; the Keychain copies are left in place. `BiometricAuthManager.invalidateSession()` locks the vault.
 - **TerminalLauncher**: Opens commands (e.g. SSH) in a new iTerm2 tab, or a Terminal window when iTerm2 isn't installed
 
 **Theme System** (`Core/Theme/AppTheme.swift`):
