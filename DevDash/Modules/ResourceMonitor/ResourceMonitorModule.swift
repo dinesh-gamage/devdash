@@ -82,7 +82,13 @@ struct ResourceMonitorSidebarView: View {
 
     var body: some View {
         ModuleSidebarList(
-            toolbarButtons: [],  // No toolbar buttons for this module
+            toolbarButtons: [
+                ToolbarButtonConfig(icon: "menubar.rectangle", help: "Show or hide the stats in the menu bar") {
+                    let key = StatusItemController.enabledKey
+                    UserDefaults.standard.set(!(UserDefaults.standard.object(forKey: key) as? Bool ?? true), forKey: key)
+                    StatusItemController.shared.apply()
+                }
+            ],
             items: ResourceMonitorView.allCases,
             emptyState: EmptyStateConfig(
                 icon: "gauge.with.dots.needle.67percent",

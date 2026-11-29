@@ -7,15 +7,19 @@
 
 import Foundation
 import Combine
+import IOKit
 
 // MARK: - System Metrics Monitor
 
 @MainActor
 class SystemMetricsMonitor: ObservableObject {
     @Published var currentMetrics: SystemMetrics?
+    /// Last 60 samples (2 minutes), oldest first. Every sample, not only big changes.
+    @Published private(set) var history: [SystemMetrics] = []
+    static let historyLength = 60
 
     private var updateTimer: Timer?
-    private let updateInterval: TimeInterval = 1.0  // 1 second
+    private let updateInterval: TimeInterval = 2.0
     private var previousCPUInfo: host_cpu_load_info?
 
     // Minimum change threshold to trigger UI update (reduce unnecessary publishes)
@@ -70,7 +74,12 @@ class SystemMetricsMonitor: ObservableObject {
 
     // MARK: - Monitoring Control
 
+    /// Shared by the Resource Monitor widget and the menu bar. The timer runs while anyone uses it.
+    private var users = 0
+
     func startMonitoring() {
+        users += 1
+        guard updateTimer == nil else { return }
         // Initial update
         updateMetrics()
 
@@ -83,6 +92,8 @@ class SystemMetricsMonitor: ObservableObject {
     }
 
     func stopMonitoring() {
+        users = max(0, users - 1)
+        guard users == 0 else { return }
         updateTimer?.invalidate()
         updateTimer = nil
     }
@@ -104,6 +115,10 @@ class SystemMetricsMonitor: ObservableObject {
 
         let newMetrics = SystemMetrics(
             cpuUsagePercent: cpu,
+            memoryPressure: Self.memoryPressure(),
+            memoryWiredGB: memory.wired,
+            memoryCompressedGB: memory.compressed,
+            diskFreeGB: Self.diskFreeGB(),
             memoryUsedGB: memory.used,
             memoryTotalGB: memory.total,
             swapUsedGB: swap.used,
@@ -113,6 +128,9 @@ class SystemMetricsMonitor: ObservableObject {
             diskReadMBps: disk.read,
             diskWriteMBps: disk.write
         )
+
+        history.append(newMetrics)
+        if history.count > Self.historyLength { history.removeFirst(history.count - Self.historyLength) }
 
         // Only publish if significant change
         if shouldPublish(newMetrics) {
@@ -132,7 +150,7 @@ class SystemMetricsMonitor: ObservableObject {
 
     // MARK: - Memory Usage (via host_statistics64)
 
-    private func getMemoryUsage() -> (used: Double, total: Double)? {
+    private func getMemoryUsage() -> (used: Double, total: Double, wired: Double, compressed: Double)? {
         var size = mach_msg_type_number_t(MemoryLayout<vm_statistics64_data_t>.stride / MemoryLayout<integer_t>.stride)
         var stats = vm_statistics64_data_t()
 
@@ -163,7 +181,20 @@ class SystemMetricsMonitor: ObservableObject {
         let usedBytes = usedPages * UInt64(pageSize)
         let usedGB = Double(usedBytes) / 1_073_741_824.0
 
-        return (used: usedGB, total: totalGB)
+        let gb = { (pages: UInt64) in Double(pages * UInt64(pageSize)) / 1_073_741_824.0 }
+        return (used: usedGB, total: totalGB, wired: gb(wiredPages), compressed: gb(compressorPages))
+    }
+
+    /// 1 normal, 2 warning, 4 critical (kern.memorystatus_vm_pressure_level).
+    static func memoryPressure() -> Int {
+        var level: Int32 = 1
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? Int(level) : 1
+    }
+
+    static func diskFreeGB() -> Double {
+        let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return Double(values?.volumeAvailableCapacityForImportantUsage ?? 0) / 1_000_000_000
     }
 
     // MARK: - CPU Usage (via host_processor_info)
@@ -223,10 +254,10 @@ class SystemMetricsMonitor: ObservableObject {
             return 0.0  // First run, no delta yet
         }
 
-        let userDelta = currentInfo.cpu_ticks.0 - previous.cpu_ticks.0
-        let systemDelta = currentInfo.cpu_ticks.1 - previous.cpu_ticks.1
-        let idleDelta = currentInfo.cpu_ticks.2 - previous.cpu_ticks.2
-        let niceDelta = currentInfo.cpu_ticks.3 - previous.cpu_ticks.3
+        let userDelta = currentInfo.cpu_ticks.0 &- previous.cpu_ticks.0
+        let systemDelta = currentInfo.cpu_ticks.1 &- previous.cpu_ticks.1
+        let idleDelta = currentInfo.cpu_ticks.2 &- previous.cpu_ticks.2
+        let niceDelta = currentInfo.cpu_ticks.3 &- previous.cpu_ticks.3
 
         let totalDelta = userDelta + systemDelta + idleDelta + niceDelta
 
@@ -259,20 +290,69 @@ class SystemMetricsMonitor: ObservableObject {
         return (used: usedGB, total: totalGB)
     }
 
-    // MARK: - Network Usage (via sysctl NET_RT_IFLIST2)
+    // MARK: - Network and disk throughput
 
-    private func getNetworkUsage() -> (download: Double, upload: Double)? {
-        // TODO: Implement network monitoring with NET_RT_IFLIST2
-        // For now, return zeros to unblock widget loading
-        return (download: 0.0, upload: 0.0)
+    private var lastNet: (rx: UInt64, tx: UInt64, at: TimeInterval)?
+    private var lastDisk: (read: UInt64, write: UInt64, at: TimeInterval)?
+
+    /// MB/s since the previous call. Counters that went backwards (reset, interface gone) count as 0.
+    nonisolated static func rate(_ now: UInt64, _ before: UInt64, seconds: Double) -> Double {
+        guard seconds > 0, now >= before else { return 0 }
+        return Double(now - before) / seconds / 1_000_000
     }
 
-    // MARK: - Disk I/O (via IOKit)
+    private func getNetworkUsage() -> (download: Double, upload: Double)? {
+        let (rx, tx) = Self.networkBytes()
+        let now = Date.timeIntervalSinceReferenceDate
+        defer { lastNet = (rx, tx, now) }
+        guard let last = lastNet else { return (0, 0) }
+        return (Self.rate(rx, last.rx, seconds: now - last.at), Self.rate(tx, last.tx, seconds: now - last.at))
+    }
+
+    /// Total bytes in/out over all non-loopback interfaces (if_data, 64-bit via sysctl NET_RT_IFLIST2).
+    static func networkBytes() -> (UInt64, UInt64) {
+        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
+        var len = 0
+        guard sysctl(&mib, 6, nil, &len, nil, 0) == 0, len > 0 else { return (0, 0) }
+        var buf = [UInt8](repeating: 0, count: len)
+        guard sysctl(&mib, 6, &buf, &len, nil, 0) == 0 else { return (0, 0) }
+        var rx: UInt64 = 0, tx: UInt64 = 0, offset = 0
+        buf.withUnsafeBytes { raw in
+            while offset + MemoryLayout<if_msghdr>.size <= len {
+                let hdr = raw.load(fromByteOffset: offset, as: if_msghdr.self)
+                if Int32(hdr.ifm_type) == RTM_IFINFO2 {
+                    let m = raw.load(fromByteOffset: offset, as: if_msghdr2.self)
+                    if m.ifm_flags & IFF_LOOPBACK == 0 { rx += m.ifm_data.ifi_ibytes; tx += m.ifm_data.ifi_obytes }
+                }
+                guard hdr.ifm_msglen > 0 else { break }
+                offset += Int(hdr.ifm_msglen)
+            }
+        }
+        return (rx, tx)
+    }
 
     private func getDiskUsage() -> (read: Double, write: Double)? {
-        // TODO: Implement disk I/O monitoring with IOKit
-        // For now, return zeros to unblock widget loading
-        return (read: 0.0, write: 0.0)
+        let (r, w) = Self.diskBytes()
+        let now = Date.timeIntervalSinceReferenceDate
+        defer { lastDisk = (r, w, now) }
+        guard let last = lastDisk else { return (0, 0) }
+        return (Self.rate(r, last.read, seconds: now - last.at), Self.rate(w, last.write, seconds: now - last.at))
+    }
+
+    /// Bytes read/written by all block storage drivers since boot.
+    static func diskBytes() -> (UInt64, UInt64) {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator) == KERN_SUCCESS else { return (0, 0) }
+        defer { IOObjectRelease(iterator) }
+        var read: UInt64 = 0, write: UInt64 = 0
+        while case let service = IOIteratorNext(iterator), service != 0 {
+            defer { IOObjectRelease(service) }
+            guard let stats = IORegistryEntryCreateCFProperty(service, "Statistics" as CFString, kCFAllocatorDefault, 0)?
+                    .takeRetainedValue() as? [String: Any] else { continue }
+            read += (stats["Bytes (Read)"] as? NSNumber)?.uint64Value ?? 0
+            write += (stats["Bytes (Write)"] as? NSNumber)?.uint64Value ?? 0
+        }
+        return (read, write)
     }
 
     // MARK: - Top Processes
@@ -383,6 +463,12 @@ class SystemMetricsMonitor: ObservableObject {
         return Double(taskInfo.pti_resident_size) / 1_048_576.0
     }
 
+    private static let timebase: mach_timebase_info_data_t = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return info
+    }()
+
     private func getProcessCPU(pid: pid_t) -> Double {
         var taskInfo = proc_taskinfo()
         let size = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &taskInfo, Int32(MemoryLayout<proc_taskinfo>.size))
@@ -390,14 +476,15 @@ class SystemMetricsMonitor: ObservableObject {
         guard size > 0 else { return 0.0 }
 
         // Total CPU time in nanoseconds (user + system)
-        let currentCPUTime = taskInfo.pti_total_user + taskInfo.pti_total_system
+        // pti_total_* are Mach time units, not nanoseconds (125/3 ns each on Apple silicon).
+        let currentCPUTime = (taskInfo.pti_total_user + taskInfo.pti_total_system) * UInt64(Self.timebase.numer) / UInt64(Self.timebase.denom)
         let currentTimestamp = Date().timeIntervalSince1970
 
         // Check if we have previous measurement for this process
         if let cached = processCPUCache[pid] {
             // Calculate delta
             let timeDelta = currentTimestamp - cached.timestamp
-            let cpuDelta = currentCPUTime - cached.cpuTime
+            let cpuDelta = currentCPUTime >= cached.cpuTime ? currentCPUTime - cached.cpuTime : 0
 
             // Update cache
             processCPUCache[pid] = (timestamp: currentTimestamp, cpuTime: currentCPUTime)
@@ -410,7 +497,7 @@ class SystemMetricsMonitor: ObservableObject {
             // CPU percentage = (CPU time used / wall time elapsed) * 100
             let cpuPercent = (cpuDeltaSeconds / timeDelta) * 100.0
 
-            return min(cpuPercent, 100.0)
+            return cpuPercent   // one process can use several cores, like Activity Monitor (over 100%)
         } else {
             // First measurement - store and return 0
             processCPUCache[pid] = (timestamp: currentTimestamp, cpuTime: currentCPUTime)

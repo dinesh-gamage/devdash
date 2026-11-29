@@ -98,6 +98,7 @@ struct ContentView: View {
                                         ModuleListItem(module: module)
                                     }
                                     .buttonStyle(.plain)
+                                    .help(HotKeys.label(for: module.id).map { "\(module.name)  \($0)" } ?? module.name)
                                     .listRowSeparator(.hidden)
                                 }
                             }
@@ -253,6 +254,7 @@ struct ModuleListItem: View {
             }
 
             Spacer()
+            ShortcutBadge(moduleID: module.id)
         }
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
@@ -310,6 +312,7 @@ struct ModuleCard: View {
                         .fontWeight(.medium)
                     Image(systemName: "arrow.right")
                         .font(.caption)
+                    ShortcutBadge(moduleID: module.id).padding(.leading, 4)
                 }
                 .foregroundColor(module.accentColor)
                 .opacity(isHovered ? 1 : 0.7)
@@ -338,6 +341,25 @@ struct ModuleCard: View {
         .buttonStyle(.plain)
         .onHover { hovering in
             isHovered = hovering
+        }
+    }
+}
+
+// MARK: - Shortcut Badge
+
+/// The module's global shortcut as a small key cap, e.g. ⌃⌥C. Nothing for modules without one.
+struct ShortcutBadge: View {
+    let moduleID: String
+
+    var body: some View {
+        if let label = HotKeys.label(for: moduleID) {
+            Text(label)
+                .font(.system(.caption, design: .rounded).weight(.medium))
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5).stroke(Color.secondary.opacity(0.4), lineWidth: 1))
+                .help("Opens from any app")
         }
     }
 }

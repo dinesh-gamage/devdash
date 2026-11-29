@@ -68,7 +68,7 @@ class DockerManagerState: ObservableObject {
     let toastQueue = ToastQueue()
     @Published var manager: DockerManager
     @Published var engineInfo: [ContainerEngine: EngineInfo] = [:]
-    @Published var selectedSection: DockerSection? = .containers(.apple)
+    @Published var selectedSection: DockerSection? = .containers(.docker)
     @Published var showingAddContainer = false
     @Published var showingEditContainer = false
     @Published var containerToEdit: ContainerRuntime?

@@ -10,6 +10,13 @@ import SwiftUI
 // MARK: - App Delegate
 
 class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            HotKeys.registerAppShortcuts()
+            StatusItemController.shared.apply()
+        }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // Keep app running when window is closed
         return false
@@ -29,9 +36,10 @@ struct DevDashApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: "main") {
             ZStack {
                 ContentView()
+                    .background(WindowOpenerCapture())
                     .controlSize(.large)   // bigger, easier-to-hit buttons and fields everywhere
 
                 // Authentication gate overlay

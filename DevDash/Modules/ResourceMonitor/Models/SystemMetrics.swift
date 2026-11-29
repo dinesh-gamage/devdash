@@ -12,6 +12,10 @@ import Foundation
 /// Lightweight snapshot of system resource usage
 struct SystemMetrics: Equatable {
     let cpuUsagePercent: Double     // 0-100
+    var memoryPressure = 1           // 1 normal, 2 warning, 4 critical
+    var memoryWiredGB = 0.0
+    var memoryCompressedGB = 0.0
+    var diskFreeGB = 0.0
     let memoryUsedGB: Double
     let memoryTotalGB: Double
     let swapUsedGB: Double
