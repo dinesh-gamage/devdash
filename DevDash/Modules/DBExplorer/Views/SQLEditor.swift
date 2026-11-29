@@ -8,12 +8,11 @@
 
 import SwiftUI
 import AppKit
-import Combine
 
 struct SQLEditor: NSViewRepresentable {
     @Binding var text: String
     var dialect: SQLDialect = .tsql
-    var onSelectionChange: (NSRange) -> Void = { _ in }
+    var onSelectionChange: ([NSRange]) -> Void = { _ in }
     /// Suggestions for the text and cursor position.
     var suggest: (_ text: String, _ cursor: Int) -> SQLCompletionResult = { _, c in
         SQLCompletionResult(range: NSRange(location: c, length: 0), items: [], minLength: 1)
@@ -93,7 +92,7 @@ struct SQLEditor: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard let tv = notification.object as? NSTextView else { return }
-            parent.onSelectionChange(tv.selectedRange())
+            parent.onSelectionChange(tv.selectedRanges.map(\.rangeValue))
         }
     }
 }
@@ -187,6 +186,18 @@ final class SQLTextView: NSTextView {
             case "t": actions.newTab(); return true
             case "w": actions.closeTab(); return true
             case "o": actions.quickOpen(); return true
+            case "/": toggleComment(); return true
+            case "l": selectLines(); return true
+            case "d": deleteLines(); return true
+            case "]": indentLines(out: false); return true
+            case "[": indentLines(out: true); return true
+            default: break
+            }
+        }
+        if flags == [.command, .shift] {
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "k": deleteLines(); return true
+            case "d": duplicateLines(down: true); return true
             default: break
             }
         }
@@ -198,6 +209,28 @@ final class SQLTextView: NSTextView {
     }
 
     override func keyDown(with event: NSEvent) {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        if mods.contains(.option), !mods.contains(.command), event.keyCode == 125 || event.keyCode == 126 {
+            hideCompletions()
+            let down = event.keyCode == 125
+            mods.contains(.shift) ? duplicateLines(down: down) : moveLines(down: down)   // ⇧⌥↑↓ / ⌥↑↓
+            return
+        }
+        if mods.contains(.command), !mods.contains(.option), !mods.contains(.control), (123...126).contains(event.keyCode) {
+            hideCompletions()
+            let shift = mods.contains(.shift)
+            switch (event.keyCode, shift) {
+            case (125, false): duplicateLines(down: true)                 // ⌘↓ duplicate line
+            case (126, false): super.keyDown(with: event)                 // ⌘↑ unchanged
+            case (123, false): moveLeftAndModifySelection(nil)            // ⌘← select one character
+            case (124, false): moveRightAndModifySelection(nil)           // ⌘→
+            case (123, true): moveWordLeftAndModifySelection(nil)         // ⇧⌘← select one word
+            case (124, true): moveWordRightAndModifySelection(nil)        // ⇧⌘→
+            case (126, true): moveUpAndModifySelection(nil)               // ⇧⌘↑ select one line
+            default: moveDownAndModifySelection(nil)                      // ⇧⌘↓
+            }
+            return
+        }
         if popup.isVisible {
             switch event.keyCode {
             case 125: popup.move(1); return               // ↓
@@ -214,33 +247,202 @@ final class SQLTextView: NSTextView {
         super.keyDown(with: event)
     }
 
-    override func insertTab(_ sender: Any?) { insertText("    ", replacementRange: selectedRange()) }
+    /// Tab indents a multi-line selection; otherwise four spaces.
+    override func insertTab(_ sender: Any?) {
+        let r = selectedRange()
+        if r.length > 0, (string as NSString).substring(with: r).contains("\n") { return indentLines(out: false) }
+        insertText("    ", replacementRange: r)
+    }
+    override func insertBacktab(_ sender: Any?) { indentLines(out: true) }   // ⇧Tab
+
+    /// Return keeps the current line's indent.
+    override func insertNewline(_ sender: Any?) {
+        let ns = string as NSString
+        let line = ns.substring(with: ns.lineRange(for: NSRange(location: selectedRange().location, length: 0)))
+        insertText("\n" + line.prefix { $0 == " " || $0 == "\t" }, replacementRange: selectedRange())
+    }
+
+    // MARK: Line editing (VS Code keys)
+
+    /// Text last copied as a whole line (⌘C with nothing selected); ⌘V of it goes in above the current line.
+    private var copiedLine: String?
+
+    override func copy(_ sender: Any?) {
+        guard selectedRange().length == 0 else { copiedLine = nil; return super.copy(sender) }
+        var (line, _) = lines(selectedLineBlock)
+        line += "\n"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(line, forType: .string)
+        copiedLine = line
+    }
+
+    override func cut(_ sender: Any?) {
+        guard selectedRange().length == 0 else { copiedLine = nil; return super.cut(sender) }
+        copy(sender)
+        deleteLines()
+    }
+
+    override func paste(_ sender: Any?) {
+        guard let line = copiedLine, NSPasteboard.general.string(forType: .string) == line, selectedRange().length == 0 else {
+            return pasteAsPlainText(sender)
+        }
+        let sel = selectedRange()
+        let start = selectedLineBlock.location
+        replace(NSRange(location: start, length: 0), with: line, select: NSRange(location: sel.location + len(line), length: 0))
+    }
+
+    /// Whole lines under the selection(s), including the last line's newline when there is one.
+    private var selectedLineBlock: NSRange {
+        let ns = string as NSString
+        let ranges = selectedRanges.map(\.rangeValue)
+        let lo = ranges.map(\.location).min() ?? 0
+        let hi = ranges.map { NSMaxRange($0) - ($0.length > 0 ? 1 : 0) }.max() ?? lo
+        return ns.lineRange(for: NSRange(location: lo, length: max(0, min(hi, ns.length) - lo)))
+    }
+
+    /// One undoable edit; then selects `select` (in the new text).
+    private func replace(_ range: NSRange, with text: String, select: NSRange) {
+        guard shouldChangeText(in: range, replacementString: text) else { return }
+        replaceCharacters(in: range, with: text)
+        didChangeText()
+        setSelectedRange(select)
+        scrollRangeToVisible(select)
+    }
+
+    /// The text of `range` without its final newline, and whether it had one.
+    private func lines(_ range: NSRange) -> (String, Bool) {
+        let t = (string as NSString).substring(with: range)
+        return t.hasSuffix("\n") ? (String(t.dropLast()), true) : (t, false)
+    }
+    private func len(_ s: String) -> Int { (s as NSString).length }
+
+    /// ⇧⌥↓ / ⇧⌥↑ / ⇧⌘D: copies the selected lines below (or above); the cursor goes with the copy below.
+    func duplicateLines(down: Bool) {
+        let block = selectedLineBlock, sel = selectedRange()
+        let (a, nl) = lines(block)
+        replace(block, with: a + "\n" + a + (nl ? "\n" : ""),
+                select: NSRange(location: sel.location + (down ? len(a) + 1 : 0), length: sel.length))
+    }
+
+    /// ⌥↓ / ⌥↑: swaps the selected lines with the next (or previous) line.
+    func moveLines(down: Bool) {
+        let ns = string as NSString
+        let block = selectedLineBlock, sel = selectedRange()
+        let (a, _) = lines(block)
+        if down {
+            guard NSMaxRange(block) < ns.length else { return }
+            let next = ns.lineRange(for: NSRange(location: NSMaxRange(block), length: 0))
+            let region = NSUnionRange(block, next)
+            let (b, nl) = lines(next)
+            replace(region, with: b + "\n" + a + (nl ? "\n" : ""),
+                    select: NSRange(location: sel.location + len(b) + 1, length: sel.length))
+        } else {
+            guard block.location > 0 else { return }
+            let prev = ns.lineRange(for: NSRange(location: block.location - 1, length: 0))
+            let region = NSUnionRange(prev, block)
+            let (p, _) = lines(prev)
+            let (_, nl) = lines(block)
+            replace(region, with: a + "\n" + p + (nl ? "\n" : ""),
+                    select: NSRange(location: sel.location - len(p) - 1, length: sel.length))
+        }
+    }
+
+    /// ⇧⌘K: deletes the selected lines.
+    func deleteLines() {
+        var block = selectedLineBlock
+        let ns = string as NSString
+        // Last line: take the newline before it instead, so no empty line is left.
+        if NSMaxRange(block) == ns.length, block.location > 0, !ns.substring(with: block).hasSuffix("\n") {
+            block = NSRange(location: block.location - 1, length: block.length + 1)
+        }
+        replace(block, with: "", select: NSRange(location: min(block.location, ns.length - block.length), length: 0))
+    }
+
+    /// ⌘L: selects the current line(s); again extends to the next line.
+    func selectLines() {
+        let ns = string as NSString
+        var block = selectedLineBlock
+        if selectedRange() == block, NSMaxRange(block) < ns.length {
+            block = NSUnionRange(block, ns.lineRange(for: NSRange(location: NSMaxRange(block), length: 0)))
+        }
+        setSelectedRange(block)
+    }
+
+    /// ⌘] / Tab indents the selected lines by four spaces; ⌘[ / ⇧Tab removes up to four.
+    func indentLines(out: Bool) {
+        let block = selectedLineBlock
+        let lines = (string as NSString).substring(with: block).components(separatedBy: "\n")
+        let changed = lines.enumerated().map { i, line -> String in
+            if i == lines.count - 1 && line.isEmpty { return line }   // after the block's final newline
+            if !out { return line.isEmpty ? line : "    " + line }
+            let n = line.prefix(4).prefix { $0 == " " }.count
+            return line.hasPrefix("\t") ? String(line.dropFirst()) : String(line.dropFirst(n))
+        }.joined(separator: "\n")
+        guard changed != (string as NSString).substring(with: block) else { return }
+        let length = (changed as NSString).length
+        replace(block, with: changed, select: NSRange(location: block.location, length: changed.hasSuffix("\n") ? length - 1 : length))
+    }
+
+    // MARK: Comments
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let item = NSMenuItem(title: "Toggle Comment", action: #selector(toggleComment), keyEquivalent: "/")
+        item.target = self
+        menu.insertItem(item, at: 0)
+        menu.insertItem(.separator(), at: 1)
+        return menu
+    }
+
+    /// ⌘/: comments every line touched by the selection(s) with `-- `, or uncomments them when all
+    /// already are. One undo step.
+    @objc func toggleComment() {
+        hideCompletions()
+        let ns = string as NSString
+        // The whole-line block covering every selected range (column selections included).
+        let ranges = selectedRanges.map(\.rangeValue)
+        let lo = ranges.map(\.location).min() ?? 0
+        let hi = ranges.map { NSMaxRange($0) - ($0.length > 0 ? 1 : 0) }.max() ?? lo
+        let block = ns.lineRange(for: NSRange(location: lo, length: max(0, min(hi, ns.length) - lo)))
+        let (text, changed) = SQLText.toggledLineComments(ns.substring(with: block))
+        guard changed, shouldChangeText(in: block, replacementString: text) else { return }
+        replaceCharacters(in: block, with: text)
+        didChangeText()
+        let length = (text as NSString).length
+        setSelectedRange(NSRange(location: block.location, length: text.hasSuffix("\n") ? length - 1 : length))
+    }
 }
 
 // MARK: - Completion popup
 
-/// A borderless panel under the cursor. It never takes focus; the text view drives it.
+/// A borderless panel under the cursor with a plain NSTableView. It never takes focus; the text view
+/// drives it. (AppKit, not SwiftUI: a SwiftUI list in a non-key panel didn't redraw reliably.)
 @MainActor
-final class CompletionPopup {
-    final class Model: ObservableObject {
-        @Published var items: [SQLSuggestion] = []
-        @Published var selected = 0
-    }
-
-    private let model = Model()
+final class CompletionPopup: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    private var items: [SQLSuggestion] = []
     private var panel: NSPanel?
+    private var table: NSTableView!
     private var onAccept: ((SQLSuggestion) -> Void)?
-    private static let rowHeight: CGFloat = 22
+    private static let rowHeight: CGFloat = 24
 
     var isVisible: Bool { panel?.isVisible == true }
-    var selectedItem: SQLSuggestion? { model.items.indices.contains(model.selected) ? model.items[model.selected] : nil }
+    var selectedItem: SQLSuggestion? {
+        let row = table?.selectedRow ?? -1
+        return items.indices.contains(row) ? items[row] : nil
+    }
 
     func show(_ items: [SQLSuggestion], below caret: NSRect, parent: NSWindow, onAccept: @escaping (SQLSuggestion) -> Void) {
         self.onAccept = onAccept
-        if model.items != items { model.items = items; model.selected = 0 }
         let panel = self.panel ?? makePanel()
-        let height = CGFloat(min(items.count, 10)) * Self.rowHeight + 8
-        panel.setFrame(NSRect(x: caret.minX - 26, y: caret.minY - height - 2, width: 380, height: height), display: true)
+        let changed = items != self.items
+        self.items = items
+        if changed {
+            table.reloadData()
+            table.selectRowIndexes([0], byExtendingSelection: false)
+            table.scrollRowToVisible(0)
+        }
+        let height = CGFloat(min(items.count, 10)) * Self.rowHeight + 10
+        panel.setFrame(NSRect(x: caret.minX - 30, y: caret.minY - height - 4, width: 420, height: height), display: true)
         if panel.parent == nil { parent.addChildWindow(panel, ordered: .above) }
         panel.orderFront(nil)
     }
@@ -252,8 +454,10 @@ final class CompletionPopup {
     }
 
     func move(_ delta: Int) {
-        guard !model.items.isEmpty else { return }
-        model.selected = (model.selected + delta + model.items.count) % model.items.count
+        guard !items.isEmpty else { return }
+        let row = (max(table.selectedRow, 0) + delta + items.count) % items.count
+        table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
     }
 
     private func makePanel() -> NSPanel {
@@ -263,58 +467,75 @@ final class CompletionPopup {
         panel.hasShadow = true
         panel.level = .popUpMenu
         panel.becomesKeyOnlyIfNeeded = true
-        let list = CompletionList(model: model, rowHeight: Self.rowHeight) { [weak self] item in self?.onAccept?(item) }
-        panel.contentView = FirstMouseHostingView(rootView: list)
+
+        let background = NSVisualEffectView()
+        background.material = .menu
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 8
+        background.layer?.masksToBounds = true
+
+        table = NSTableView()
+        table.addTableColumn(NSTableColumn(identifier: .init("item")))
+        table.headerView = nil
+        table.rowHeight = Self.rowHeight
+        table.intercellSpacing = .zero
+        table.backgroundColor = .clear
+        table.style = .plain
+        table.selectionHighlightStyle = .regular
+        table.dataSource = self
+        table.delegate = self
+        table.target = self
+        table.action = #selector(clicked)
+
+        let scroll = NSScrollView()
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        background.addSubview(scroll)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: background.leadingAnchor, constant: 4),
+            scroll.trailingAnchor.constraint(equalTo: background.trailingAnchor, constant: -4),
+            scroll.topAnchor.constraint(equalTo: background.topAnchor, constant: 5),
+            scroll.bottomAnchor.constraint(equalTo: background.bottomAnchor, constant: -5),
+        ])
+        panel.contentView = background
         self.panel = panel
         return panel
     }
-}
 
-/// Lets a click on the (never key) popup act on the first click.
-private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-}
-
-private struct CompletionList: View {
-    @ObservedObject var model: CompletionPopup.Model
-    let rowHeight: CGFloat
-    let accept: (SQLSuggestion) -> Void
-
-    var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(model.items.enumerated()), id: \.element.id) { index, item in
-                        row(item, selected: index == model.selected)
-                            .id(index)
-                            .onTapGesture { accept(item) }
-                    }
-                }
-                .padding(4)
-            }
-            .onChange(of: model.selected) { _, index in proxy.scrollTo(index) }
-        }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)))
+    @objc private func clicked() {
+        if let item = selectedItem { onAccept?(item) }
     }
 
-    private func row(_ item: SQLSuggestion, selected: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon(item.kind))
-                .foregroundColor(color(item.kind))
-                .frame(width: 16)
-            Text(item.text).font(.system(size: 12, design: .monospaced)).lineLimit(1)
-            Spacer(minLength: 8)
-            Text(item.detail).font(.system(size: 11)).foregroundColor(selected ? .white.opacity(0.8) : .secondary).lineLimit(1)
-        }
-        .padding(.horizontal, 6)
-        .frame(height: rowHeight)
-        .foregroundColor(selected ? .white : .primary)
-        .background(RoundedRectangle(cornerRadius: 4).fill(selected ? Color.accentColor : .clear))
-        .contentShape(Rectangle())
+    func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+
+    /// The panel is never key, so rows would draw the grey "inactive" selection. Keep it blue.
+    private final class RowView: NSTableRowView {
+        override var isEmphasized: Bool { get { true } set {} }
+    }
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { RowView() }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        let item = items[row]
+        let icon = NSImageView(image: NSImage(systemSymbolName: Self.icon(item.kind), accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = Self.color(item.kind)
+        let text = NSTextField(labelWithString: item.text)
+        text.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        text.lineBreakMode = .byTruncatingTail
+        let detail = NSTextField(labelWithString: item.detail)
+        detail.font = .systemFont(ofSize: 11)
+        detail.textColor = .secondaryLabelColor
+        detail.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let stack = NSStackView(views: [icon, text, NSView(), detail])
+        stack.spacing = 8
+        stack.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 8)
+        icon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        return stack
     }
 
-    private func icon(_ kind: SQLSuggestion.Kind) -> String {
+    private static func icon(_ kind: SQLSuggestion.Kind) -> String {
         switch kind {
         case .column: "c.square"
         case .table: "tablecells"
@@ -327,13 +548,13 @@ private struct CompletionList: View {
         }
     }
 
-    private func color(_ kind: SQLSuggestion.Kind) -> Color {
+    private static func color(_ kind: SQLSuggestion.Kind) -> NSColor {
         switch kind {
-        case .column: .teal
-        case .table, .view: .blue
-        case .procedure, .function: .purple
-        case .keyword: .secondary
-        case .database, .schema: .orange
+        case .column: .systemTeal
+        case .table, .view: .systemBlue
+        case .procedure, .function: .systemPurple
+        case .keyword: .secondaryLabelColor
+        case .database, .schema: .systemOrange
         }
     }
 }

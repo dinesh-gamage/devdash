@@ -169,6 +169,34 @@ enum SQLText {
         sql.replacing(/\/\*[\s\S]*?\*\//, with: " ").replacing(/--[^\n]*/, with: " ")
     }
 
+    /// Lines that are only a `--` comment become empty (kept, so server "Line N" still matches the editor).
+    nonisolated static func blankingLineComments(_ sql: String) -> String {
+        sql.components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces).hasPrefix("--") ? "" : $0 }
+            .joined(separator: "\n")
+    }
+
+    /// Adds `-- ` after the indent of each non-blank line, or removes it when every one is already a comment.
+    nonisolated static func toggledLineComments(_ block: String) -> (String, Bool) {
+        var lines = block.components(separatedBy: "\n")
+        let filled = lines.indices.filter { !lines[$0].trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !filled.isEmpty else { return (block, false) }
+        let uncomment = filled.allSatisfy { lines[$0].trimmingCharacters(in: .whitespaces).hasPrefix("--") }
+        for i in filled {
+            let line = lines[i]
+            let indent = line.prefix { $0 == " " || $0 == "\t" }
+            var rest = line.dropFirst(indent.count)
+            if uncomment {
+                rest = rest.dropFirst(2)
+                if rest.first == " " { rest = rest.dropFirst() }
+            } else {
+                rest = "-- " + rest
+            }
+            lines[i] = String(indent + rest)
+        }
+        return (lines.joined(separator: "\n"), true)
+    }
+
     /// Statements that change data or schema. The UI asks before running these.
     nonisolated static func changesData(_ sql: String) -> Bool {
         withoutComments(sql).lowercased()

@@ -23,7 +23,7 @@ final class DBQueryTab: ObservableObject, Identifiable {
     @Published var startedAt: Date?
     @Published var ranSQL = ""
     @Published var selectedResult = 0          // index into result sets; == count means Messages
-    var selection = NSRange(location: 0, length: 0)
+    var selection: [NSRange] = []
     fileprivate var task: Task<Void, Never>?
 
     init(number: Int, sql: String, database: String, fileURL: URL? = nil) {
@@ -38,13 +38,13 @@ final class DBQueryTab: ObservableObject, Identifiable {
     var isDirty: Bool { sql != savedSQL }
     func markSaved(_ url: URL) { fileURL = url; savedSQL = sql }
 
-    /// The selected text, or the whole editor when nothing is selected.
+    /// The selected text (every piece of a column selection, in order), or the whole editor when
+    /// nothing is selected. Full-line `--` comments are blanked out.
     var textToRun: String {
         let ns = sql as NSString
-        if selection.length > 0, NSMaxRange(selection) <= ns.length {
-            return ns.substring(with: selection)
-        }
-        return sql
+        let picked = selection.filter { $0.length > 0 && NSMaxRange($0) <= ns.length }.sorted { $0.location < $1.location }
+        let text = picked.isEmpty ? sql : picked.map(ns.substring(with:)).joined(separator: "\n")
+        return SQLText.blankingLineComments(text)
     }
 }
 
