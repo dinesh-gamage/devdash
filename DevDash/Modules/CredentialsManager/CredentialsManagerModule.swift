@@ -30,64 +30,10 @@ struct CredentialsManagerModule: DevDashModule {
     }
 
     func exportForBackup() async throws -> Data {
-        let manager = CredentialsManagerState.shared.manager
-        let keychainManager = KeychainManager.shared
-        let authManager = BiometricAuthManager.shared
-        let authContext = authManager.getAuthenticatedContext()
-
-        // Export with all secrets from Keychain using Codable format
-        let exportData = try manager.credentials.map { credential -> ImportCredential in
-            // Retrieve password from Keychain
-            let password = try? keychainManager.retrieve(credential.passwordKeychainKey, context: authContext)
-
-            // Retrieve access token if exists
-            var accessToken: String?
-            if let accessTokenKey = credential.accessTokenKeychainKey {
-                accessToken = try? keychainManager.retrieve(accessTokenKey, context: authContext)
-            }
-
-            // Retrieve recovery codes if exists
-            var recoveryCodes: String?
-            if let recoveryCodesKey = credential.recoveryCodesKeychainKey {
-                recoveryCodes = try? keychainManager.retrieve(recoveryCodesKey, context: authContext)
-            }
-
-            // Include all fields (including secret ones from Keychain)
-            let fields = try credential.additionalFields.map { field -> ImportCredentialField in
-                let value: String
-                if field.isSecret {
-                    // Retrieve secret value from Keychain
-                    value = (try? keychainManager.retrieve(field.keychainKey, context: authContext)) ?? ""
-                } else {
-                    value = field.value
-                }
-                return ImportCredentialField(
-                    key: field.key,
-                    value: value,
-                    isSecret: field.isSecret
-                )
-            }
-
-            return ImportCredential(
-                id: credential.id.uuidString,
-                title: credential.title,
-                category: credential.category,
-                username: credential.username,
-                url: credential.url,
-                password: password,
-                accessToken: accessToken,
-                recoveryCodes: recoveryCodes,
-                additionalFields: fields.isEmpty ? nil : fields,
-                notes: credential.notes,
-                createdAt: credential.createdAt.timeIntervalSince1970,
-                lastModified: credential.lastModified.timeIntervalSince1970
-            )
-        }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let jsonData = try encoder.encode(exportData)
-        return jsonData
+        let items = await MainActor.run { CredentialsManagerState.shared.manager.exportItems }
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return try enc.encode(items)
     }
 }
 
@@ -105,7 +51,6 @@ class CredentialsManagerState: ObservableObject {
 
     // UI State
     @Published var showingAddCredential = false
-    @Published var showingEditCredential = false
     @Published var credentialToEdit: Credential?
     @Published var credentialToDelete: Credential?
     @Published var showingDeleteConfirmation = false
@@ -115,6 +60,7 @@ class CredentialsManagerState: ObservableObject {
     // Search/Filter
     @Published var searchText = ""
     @Published var selectedCategory: String? = nil
+    @Published var selectedProject: String? = nil      // nil = all, "" = no project
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -138,7 +84,7 @@ class CredentialsManagerState: ObservableObject {
     }
 
     var filteredCredentials: [Credential] {
-        manager.filteredCredentials(searchText: searchText, category: selectedCategory)
+        manager.filtered(search: searchText, project: selectedProject, category: selectedCategory)
     }
 }
 
@@ -176,48 +122,55 @@ struct CredentialsManagerSidebarView: View {
             selectedItem: $state.selectedCredential,
             searchEnabled: true,
             searchPlaceholder: "Search credentials...",
-            searchFilter: { credential, searchText in
-                credential.title.localizedCaseInsensitiveContains(searchText) ||
-                credential.username?.localizedCaseInsensitiveContains(searchText) == true ||
-                credential.category.localizedCaseInsensitiveContains(searchText)
-            },
+            searchFilter: { credential, searchText in credential.matches(searchText) },
             headerContent: {
-                // Category filter
+                // Project filter, plus a category menu
                 VStack(spacing: 0) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            CategoryFilterButton(title: "All", isSelected: state.selectedCategory == nil) {
-                                state.selectedCategory = nil
-                            }
-
-                            ForEach(CredentialCategory.all, id: \.self) { category in
-                                CategoryFilterButton(title: category, isSelected: state.selectedCategory == category) {
-                                    state.selectedCategory = category
+                    HStack(spacing: 6) {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                CategoryFilterButton(title: "All", isSelected: state.selectedProject == nil) { state.selectedProject = nil }
+                                ForEach(state.manager.projects, id: \.self) { p in
+                                    CategoryFilterButton(title: p, isSelected: state.selectedProject == p) { state.selectedProject = p }
+                                }
+                                if state.manager.credentials.contains(where: { $0.project == nil }) && !state.manager.projects.isEmpty {
+                                    CategoryFilterButton(title: "No project", isSelected: state.selectedProject == "") { state.selectedProject = "" }
                                 }
                             }
+                            .padding(.vertical, 8)
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
+                        Menu {
+                            Button("All categories") { state.selectedCategory = nil }
+                            Divider()
+                            ForEach(CredentialCategory.all, id: \.self) { c in Button(c) { state.selectedCategory = c } }
+                        } label: {
+                            Image(systemName: state.selectedCategory == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help(state.selectedCategory ?? "Filter by category")
                     }
+                    .padding(.horizontal, 12)
                     .background(Color(NSColor.controlBackgroundColor))
-
+                    if let error = state.manager.loadError {
+                        Text("Could not open credentials: \(error)").font(.caption).foregroundColor(.red).padding(8)
+                    }
                     Divider()
                 }
             }
         ) { credential, isSelected in
-            let subtitle = [credential.category, credential.username]
+            let subtitle = [credential.project, credential.username]
                 .compactMap { $0 }
                 .joined(separator: " • ")
 
             return ModuleSidebarListItem(
-                icon: .image(systemName: categoryIcon(credential.category), color: .accentColor),
+                icon: .image(systemName: CredentialCategory.icon(credential.category), color: .accentColor),
                 title: credential.title,
                 subtitle: subtitle.isEmpty ? nil : subtitle,
                 badge: nil,
                 actions: [
                     ListItemAction(icon: "pencil", variant: .primary, tooltip: "Edit") {
                         state.credentialToEdit = credential
-                        state.showingEditCredential = true
                     },
                     ListItemAction(icon: "trash", variant: .danger, tooltip: "Delete") {
                         state.credentialToDelete = credential
@@ -231,18 +184,10 @@ struct CredentialsManagerSidebarView: View {
             )
         }
         .sheet(isPresented: $state.showingAddCredential) {
-            AddCredentialView(manager: state.manager)
+            CredentialFormView(manager: state.manager, project: state.selectedProject?.isEmpty == false ? state.selectedProject : nil)
         }
-        .sheet(isPresented: $state.showingEditCredential, onDismiss: {
-            // Refresh selected credential after edit
-            if let credentialId = state.credentialToEdit?.id {
-                state.selectedCredential = state.manager.credentials.first(where: { $0.id == credentialId })
-            }
-            state.credentialToEdit = nil
-        }) {
-            if let credential = state.credentialToEdit {
-                EditCredentialView(manager: state.manager, credential: credential)
-            }
+        .sheet(item: $state.credentialToEdit) { credential in
+            CredentialFormView(manager: state.manager, credential: credential)
         }
         .alertQueue(state.alertQueue)
         .alert("Delete Credential", isPresented: $state.showingDeleteConfirmation) {
@@ -255,7 +200,7 @@ struct CredentialsManagerSidebarView: View {
                     if state.selectedCredential == credential {
                         state.selectedCredential = nil
                     }
-                    state.manager.deleteCredential(credential)
+                    state.manager.delete(credential)
                     state.toastQueue.enqueue(message: "'\(credentialTitle)' deleted")
                     state.credentialToDelete = nil
                 }
@@ -279,22 +224,10 @@ struct CredentialsManagerSidebarView: View {
             }
             .disabled(state.deleteAllConfirmationText.lowercased() != "confirm")
         } message: {
-            Text("This will permanently delete all \(state.manager.credentials.count) credential\(state.manager.credentials.count == 1 ? "" : "s") and remove them from the Keychain. Type 'confirm' to proceed.")
+            Text("This will permanently delete all \(state.manager.credentials.count) credential\(state.manager.credentials.count == 1 ? "" : "s") from the vault. Type 'confirm' to proceed.")
         }
         .onAppear {
             AppTheme.AccentColor.shared.set(.green)
-        }
-    }
-
-    private func categoryIcon(_ category: String) -> String {
-        switch category {
-        case CredentialCategory.databases: return "cylinder.fill"
-        case CredentialCategory.apiKeys: return "network"
-        case CredentialCategory.ssh: return "terminal.fill"
-        case CredentialCategory.websites: return "globe"
-        case CredentialCategory.servers: return "server.rack"
-        case CredentialCategory.applications: return "app.fill"
-        default: return "key.fill"
         }
     }
 }
@@ -305,7 +238,9 @@ struct CredentialsManagerDetailView: View {
     @ObservedObject var state = CredentialsManagerState.shared
 
     var body: some View {
-        if let credential = state.selectedCredential {
+        // Always show the stored copy, so edits appear at once.
+        if let selected = state.selectedCredential,
+           let credential = state.manager.credentials.first(where: { $0.id == selected.id }) {
             CredentialDetailView(credential: credential)
                 .id(credential.id)
         } else {

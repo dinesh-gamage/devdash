@@ -110,6 +110,16 @@ struct CopyableField: View {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(value, forType: .string)
+        if isSecret {
+            // Clipboard managers skip concealed items. Clear it after 30 s unless something else was copied.
+            let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+            pasteboard.addTypes([concealed], owner: nil)
+            pasteboard.setData(Data(), forType: concealed)
+            let copied = pasteboard.changeCount
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+                if pasteboard.changeCount == copied { pasteboard.clearContents() }
+            }
+        }
 
         // Show copied feedback
         showCopied = true

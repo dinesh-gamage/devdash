@@ -12,8 +12,8 @@ import Foundation
 /// Which CLI runs a container: Docker (on Colima) or Apple's `container`.
 enum ContainerEngine: String, Codable, CaseIterable, Identifiable {
     // Order sets the sidebar and picker order
-    case apple
     case docker
+    case apple
 
     var id: String { rawValue }
 

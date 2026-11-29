@@ -4,112 +4,91 @@
 //
 //  Created by Dinesh Gamage on 2026-02-21.
 //
+//  All credentials, secrets included, live in one sealed SecretVault item (`credentials.v2`).
+//  The vault opens with the start-up login, so there are no further prompts.
+//
 
 import Foundation
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 import Combine
-import LocalAuthentication
+import os
 
-// MARK: - Import Models
+// MARK: - Import / export format
 
+/// File format for export, import and backup. Older files used `password` / `accessToken` /
+/// `recoveryCodes`. Those still import and become secret fields.
 struct ImportCredential: Codable {
-    let id: String?
-    let title: String
-    let category: String
-    let username: String?
-    let url: String?
-    let password: String?
-    let accessToken: String?
-    let recoveryCodes: String?
-    let additionalFields: [ImportCredentialField]?
-    let notes: String?
-    let createdAt: Double?
-    let lastModified: Double?
+    var id: String?
+    var title: String
+    var project: String?
+    var category: String
+    var username: String?
+    var url: String?
+    var password: String?
+    var accessToken: String?
+    var recoveryCodes: String?
+    var additionalFields: [ImportCredentialField]?
+    var notes: String?
+    var createdAt: Double?
+    var lastModified: Double?
 
-    // Custom decoding to handle both ISO 8601 strings and Unix timestamps
     enum CodingKeys: String, CodingKey {
-        case id, title, category, username, url, password, accessToken, recoveryCodes, additionalFields, notes, createdAt, lastModified
+        case id, title, project, category, username, url, password, accessToken, recoveryCodes, additionalFields, notes, createdAt, lastModified
     }
 
-    // Memberwise initializer
-    init(id: String?, title: String, category: String, username: String?, url: String?, password: String?, accessToken: String?, recoveryCodes: String?, additionalFields: [ImportCredentialField]?, notes: String?, createdAt: Double?, lastModified: Double?) {
-        self.id = id
-        self.title = title
-        self.category = category
-        self.username = username
-        self.url = url
-        self.password = password
-        self.accessToken = accessToken
-        self.recoveryCodes = recoveryCodes
-        self.additionalFields = additionalFields
-        self.notes = notes
-        self.createdAt = createdAt
-        self.lastModified = lastModified
+    init(_ c: Credential) {
+        id = c.id.uuidString
+        title = c.title
+        project = c.project
+        category = c.category
+        username = c.username
+        url = c.url
+        additionalFields = c.fields.map { ImportCredentialField(key: $0.key, value: $0.value, isSecret: $0.isSecret) }
+        notes = c.notes
+        createdAt = c.createdAt.timeIntervalSince1970
+        lastModified = c.lastModified.timeIntervalSince1970
     }
 
     init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-
-        id = try container.decodeIfPresent(String.self, forKey: .id)
-        title = try container.decode(String.self, forKey: .title)
-        category = try container.decode(String.self, forKey: .category)
-        username = try container.decodeIfPresent(String.self, forKey: .username)
-        url = try container.decodeIfPresent(String.self, forKey: .url)
-        password = try container.decodeIfPresent(String.self, forKey: .password)
-        accessToken = try container.decodeIfPresent(String.self, forKey: .accessToken)
-        recoveryCodes = try container.decodeIfPresent(String.self, forKey: .recoveryCodes)
-        additionalFields = try container.decodeIfPresent([ImportCredentialField].self, forKey: .additionalFields)
-        notes = try container.decodeIfPresent(String.self, forKey: .notes)
-
-        // Handle both ISO 8601 strings and Unix timestamps
-        if let timestampDouble = try? container.decodeIfPresent(Double.self, forKey: .createdAt) {
-            createdAt = timestampDouble
-        } else if let timestampString = try? container.decodeIfPresent(String.self, forKey: .createdAt) {
-            // Parse ISO 8601 date string
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = formatter.date(from: timestampString) {
-                createdAt = date.timeIntervalSince1970
-            } else {
-                createdAt = nil
-            }
-        } else {
-            createdAt = nil
-        }
-
-        if let timestampDouble = try? container.decodeIfPresent(Double.self, forKey: .lastModified) {
-            lastModified = timestampDouble
-        } else if let timestampString = try? container.decodeIfPresent(String.self, forKey: .lastModified) {
-            // Parse ISO 8601 date string
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = formatter.date(from: timestampString) {
-                lastModified = date.timeIntervalSince1970
-            } else {
-                lastModified = nil
-            }
-        } else {
-            lastModified = nil
-        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        project = try c.decodeIfPresent(String.self, forKey: .project)
+        category = try c.decodeIfPresent(String.self, forKey: .category) ?? CredentialCategory.other
+        username = try c.decodeIfPresent(String.self, forKey: .username)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        password = try c.decodeIfPresent(String.self, forKey: .password)
+        accessToken = try c.decodeIfPresent(String.self, forKey: .accessToken)
+        recoveryCodes = try c.decodeIfPresent(String.self, forKey: .recoveryCodes)
+        additionalFields = try c.decodeIfPresent([ImportCredentialField].self, forKey: .additionalFields)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes)
+        createdAt = Self.time(c, .createdAt)
+        lastModified = Self.time(c, .lastModified)
     }
 
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
+    /// Unix seconds or an ISO 8601 string.
+    private static func time(_ c: KeyedDecodingContainer<CodingKeys>, _ key: CodingKeys) -> Double? {
+        if let d = try? c.decodeIfPresent(Double.self, forKey: key) { return d }
+        guard let s = try? c.decodeIfPresent(String.self, forKey: key) else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return (f.date(from: s) ?? ISO8601DateFormatter().date(from: s))?.timeIntervalSince1970
+    }
 
-        try container.encodeIfPresent(id, forKey: .id)
-        try container.encode(title, forKey: .title)
-        try container.encode(category, forKey: .category)
-        try container.encodeIfPresent(username, forKey: .username)
-        try container.encodeIfPresent(url, forKey: .url)
-        try container.encodeIfPresent(password, forKey: .password)
-        try container.encodeIfPresent(accessToken, forKey: .accessToken)
-        try container.encodeIfPresent(recoveryCodes, forKey: .recoveryCodes)
-        try container.encodeIfPresent(additionalFields, forKey: .additionalFields)
-        try container.encodeIfPresent(notes, forKey: .notes)
-        try container.encodeIfPresent(createdAt, forKey: .createdAt)
-        try container.encodeIfPresent(lastModified, forKey: .lastModified)
+    var credential: Credential {
+        var fields: [CredentialField] = []
+        for (key, value) in [("Password", password), ("Access Token", accessToken), ("Recovery Codes", recoveryCodes)] {
+            if let value, !value.isEmpty { fields.append(CredentialField(key: key, value: value, isSecret: true)) }
+        }
+        fields += (additionalFields ?? []).map { CredentialField(key: $0.key, value: $0.value, isSecret: $0.isSecret) }
+        let project = project?.trimmingCharacters(in: .whitespaces)
+        return Credential(
+            id: id.flatMap(UUID.init(uuidString:)) ?? UUID(),
+            title: title, project: project?.isEmpty == false ? project : nil, category: category,
+            url: url, username: username, fields: fields, notes: notes,
+            createdAt: createdAt.map(Date.init(timeIntervalSince1970:)) ?? Date(),
+            lastModified: lastModified.map(Date.init(timeIntervalSince1970:)) ?? Date())
     }
 }
 
@@ -119,641 +98,212 @@ struct ImportCredentialField: Codable {
     let isSecret: Bool
 }
 
+// MARK: - Manager
+
 @MainActor
 class CredentialsManager: ObservableObject {
     @Published private(set) var credentials: [Credential] = []
-    @Published private(set) var isLoading = false
+    @Published private(set) var isLoading = true
+    @Published private(set) var loadError: String?
 
-    private let keychainManager = KeychainManager.shared
-    private let authManager = BiometricAuthManager.shared
+    static let vaultItem = "credentials.v2"
+    private static let log = Logger(subsystem: "dinesh.gamage.DevDash", category: "credentials")
+    private let auth = BiometricAuthManager.shared
     private weak var alertQueue: AlertQueue?
     private weak var toastQueue: ToastQueue?
 
     init(alertQueue: AlertQueue? = nil, toastQueue: ToastQueue? = nil) {
         self.alertQueue = alertQueue
         self.toastQueue = toastQueue
-        loadCredentials()
+        Task { await load() }
     }
 
-    /// Get the authenticated context for keychain operations
-    private var authContext: LAContext? {
-        authManager.getAuthenticatedContext()
+    /// Project names in use, sorted.
+    var projects: [String] {
+        Array(Set(credentials.compactMap(\.project))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
     }
 
-    // MARK: - Load/Save
+    // MARK: Load / save
 
-    func loadCredentials() {
-        credentials = StorageManager.shared.load(forKey: "credentials") ?? []
-    }
-
-    private func saveCredentials() {
-        StorageManager.shared.save(credentials, forKey: "credentials")
-    }
-
-    // MARK: - CRUD Operations
-
-    func addCredential(
-        title: String,
-        category: String,
-        url: String?,
-        username: String?,
-        password: String,
-        accessToken: String?,
-        recoveryCodes: String?,
-        additionalFields: [CredentialField],
-        notes: String?
-    ) throws {
-        let credentialId = UUID()
-        let passwordKey = Credential.passwordKeychainKey(for: credentialId)
-
-        // Save password to Keychain with authenticated context
-        try keychainManager.save(password, for: passwordKey, context: authContext)
-
-        // Save access token to Keychain if provided
-        var accessTokenKey: String?
-        if let accessToken = accessToken, !accessToken.isEmpty {
-            let key = Credential.accessTokenKeychainKey(for: credentialId)
-            try keychainManager.save(accessToken, for: key, context: authContext)
-            accessTokenKey = key
-        }
-
-        // Save recovery codes to Keychain if provided
-        var recoveryCodesKey: String?
-        if let recoveryCodes = recoveryCodes, !recoveryCodes.isEmpty {
-            let key = Credential.recoveryCodesKeychainKey(for: credentialId)
-            try keychainManager.save(recoveryCodes, for: key, context: authContext)
-            recoveryCodesKey = key
-        }
-
-        // Save secret fields to Keychain
-        for field in additionalFields where field.isSecret {
-            try keychainManager.save(field.value, for: field.keychainKey, context: authContext)
-        }
-
-        // Create credential with keychain references
-        let credential = Credential(
-            id: credentialId,
-            title: title,
-            category: category,
-            url: url,
-            username: username,
-            passwordKeychainKey: passwordKey,
-            accessTokenKeychainKey: accessTokenKey,
-            recoveryCodesKeychainKey: recoveryCodesKey,
-            additionalFields: additionalFields.map { field in
-                if field.isSecret {
-                    // Store keychain key instead of actual value
-                    return CredentialField(
-                        id: field.id,
-                        key: field.key,
-                        value: field.keychainKey,
-                        isSecret: true
-                    )
-                }
-                return field
-            },
-            notes: notes
-        )
-
-        credentials.append(credential)
-        saveCredentials()
-        toastQueue?.enqueue(message: "'\(title)' added")
-    }
-
-    func updateCredential(
-        _ credential: Credential,
-        title: String,
-        category: String,
-        url: String?,
-        username: String?,
-        password: String?,
-        accessToken: String?,
-        recoveryCodes: String?,
-        additionalFields: [CredentialField],
-        notes: String?
-    ) throws {
-        guard let index = credentials.firstIndex(where: { $0.id == credential.id }) else {
-            throw NSError(domain: "CredentialsManager", code: 404, userInfo: [NSLocalizedDescriptionKey: "Credential not found"])
-        }
-
-        // Update password in Keychain if provided
-        if let password = password, !password.isEmpty {
-            try keychainManager.save(password, for: credential.passwordKeychainKey, context: authContext)
-        }
-
-        // Update access token in Keychain if provided
-        var accessTokenKey = credential.accessTokenKeychainKey
-        if let accessToken = accessToken, !accessToken.isEmpty {
-            let key = credential.accessTokenKeychainKey ?? Credential.accessTokenKeychainKey(for: credential.id)
-            try keychainManager.save(accessToken, for: key, context: authContext)
-            accessTokenKey = key
-        }
-
-        // Update recovery codes in Keychain if provided
-        var recoveryCodesKey = credential.recoveryCodesKeychainKey
-        if let recoveryCodes = recoveryCodes, !recoveryCodes.isEmpty {
-            let key = credential.recoveryCodesKeychainKey ?? Credential.recoveryCodesKeychainKey(for: credential.id)
-            try keychainManager.save(recoveryCodes, for: key, context: authContext)
-            recoveryCodesKey = key
-        }
-
-        // Handle additional fields
-        let oldFields = credential.additionalFields
-        let newFields = additionalFields
-
-        // Delete removed secret fields from Keychain
-        for oldField in oldFields where oldField.isSecret {
-            if !newFields.contains(where: { $0.id == oldField.id }) {
-                try? keychainManager.delete(oldField.value) // oldField.value is the keychain key
+    func load() async {
+        await auth.waitUntilAuthenticated()
+        defer { isLoading = false }
+        do {
+            if let data = try SecretVault.shared.value(Self.vaultItem, context: auth.getAuthenticatedContext()) {
+                credentials = try JSONDecoder().decode([Credential].self, from: data)
+            } else {
+                try migrateFromV1()
             }
-        }
-
-        // Update/add secret fields in Keychain
-        for field in newFields where field.isSecret {
-            let keychainKey = field.keychainKey
-            try keychainManager.save(field.value, for: keychainKey, context: authContext)
-        }
-
-        // Update credential
-        var updatedCredential = credential
-        updatedCredential.title = title
-        updatedCredential.category = category
-        updatedCredential.url = url
-        updatedCredential.username = username
-        updatedCredential.accessTokenKeychainKey = accessTokenKey
-        updatedCredential.recoveryCodesKeychainKey = recoveryCodesKey
-        updatedCredential.additionalFields = newFields.map { field in
-            if field.isSecret {
-                return CredentialField(
-                    id: field.id,
-                    key: field.key,
-                    value: field.keychainKey,
-                    isSecret: true
-                )
-            }
-            return field
-        }
-        updatedCredential.notes = notes
-        updatedCredential.lastModified = Date()
-
-        credentials[index] = updatedCredential
-        saveCredentials()
-        toastQueue?.enqueue(message: "'\(title)' updated")
-    }
-
-    func deleteCredential(at offsets: IndexSet) {
-        for index in offsets {
-            let credential = credentials[index]
-
-            // Delete password from Keychain
-            try? keychainManager.delete(credential.passwordKeychainKey)
-
-            // Delete access token from Keychain if exists
-            if let accessTokenKey = credential.accessTokenKeychainKey {
-                try? keychainManager.delete(accessTokenKey)
-            }
-
-            // Delete recovery codes from Keychain if exists
-            if let recoveryCodesKey = credential.recoveryCodesKeychainKey {
-                try? keychainManager.delete(recoveryCodesKey)
-            }
-
-            // Delete secret fields from Keychain
-            for field in credential.additionalFields where field.isSecret {
-                try? keychainManager.delete(field.value) // field.value is the keychain key
-            }
-        }
-
-        credentials.remove(atOffsets: offsets)
-        saveCredentials()
-    }
-
-    func deleteCredential(_ credential: Credential) {
-        if let index = credentials.firstIndex(where: { $0.id == credential.id }) {
-            deleteCredential(at: IndexSet(integer: index))
+            loadError = nil
+        } catch {
+            Self.log.error("load failed: \(String(describing: error), privacy: .public)")
+            loadError = error.localizedDescription
         }
     }
 
-    // MARK: - Retrieve Secrets
-
-    func getPassword(for credential: Credential) throws -> String {
-        try keychainManager.retrieve(credential.passwordKeychainKey, context: authContext)
+    private func save() throws {
+        try SecretVault.shared.set(try JSONEncoder().encode(credentials), for: Self.vaultItem, context: auth.getAuthenticatedContext())
     }
 
-    func getAccessToken(for credential: Credential) throws -> String? {
-        guard let key = credential.accessTokenKeychainKey else {
-            return nil
-        }
-        return try? keychainManager.retrieve(key, context: authContext)
+    // MARK: CRUD
+
+    /// Adds or replaces (by id).
+    func upsert(_ credential: Credential) throws {
+        var c = credential
+        c.title = c.title.trimmingCharacters(in: .whitespaces)
+        c.project = c.project?.trimmingCharacters(in: .whitespaces)
+        if c.project?.isEmpty == true { c.project = nil }
+        c.fields = c.fields.filter { !$0.key.trimmingCharacters(in: .whitespaces).isEmpty || !$0.value.isEmpty }
+        c.lastModified = Date()
+        let old = credentials
+        if let i = credentials.firstIndex(where: { $0.id == c.id }) { credentials[i] = c } else { credentials.append(c) }
+        do { try save() } catch { credentials = old; throw error }
+        toastQueue?.enqueue(message: "'\(c.title)' saved")
     }
 
-    func getRecoveryCodes(for credential: Credential) throws -> String? {
-        guard let key = credential.recoveryCodesKeychainKey else {
-            return nil
-        }
-        return try? keychainManager.retrieve(key, context: authContext)
-    }
-
-    func getFieldValue(for field: CredentialField) throws -> String {
-        if field.isSecret {
-            return try keychainManager.retrieve(field.value, context: authContext) // field.value is the keychain key
-        }
-        return field.value
-    }
-
-    // MARK: - Safe Retrieval (Non-Throwing)
-
-    func getPasswordSafe(for credential: Credential) -> String? {
-        try? keychainManager.retrieve(credential.passwordKeychainKey, context: authContext)
-    }
-
-    func getAccessTokenSafe(for credential: Credential) -> String? {
-        guard let key = credential.accessTokenKeychainKey else { return nil }
-        return try? keychainManager.retrieve(key, context: authContext)
-    }
-
-    func getRecoveryCodesSafe(for credential: Credential) -> String? {
-        guard let key = credential.recoveryCodesKeychainKey else { return nil }
-        return try? keychainManager.retrieve(key, context: authContext)
-    }
-
-    func getFieldValueSafe(for field: CredentialField) -> String? {
-        if field.isSecret {
-            return try? keychainManager.retrieve(field.value, context: authContext)
-        }
-        return field.value
-    }
-
-    // MARK: - Search/Filter
-
-    func filteredCredentials(searchText: String, category: String?) -> [Credential] {
-        var filtered = credentials
-
-        // Filter by category
-        if let category = category, category != "All" {
-            filtered = filtered.filter { $0.category == category }
-        }
-
-        // Filter by search text
-        if !searchText.isEmpty {
-            filtered = filtered.filter { credential in
-                credential.title.localizedCaseInsensitiveContains(searchText) ||
-                credential.category.localizedCaseInsensitiveContains(searchText) ||
-                (credential.username?.localizedCaseInsensitiveContains(searchText) ?? false) ||
-                (credential.notes?.localizedCaseInsensitiveContains(searchText) ?? false)
-            }
-        }
-
-        return filtered
-    }
-
-    // MARK: - Import/Export
-
-    func exportCredentials() {
-        Task {
-            do {
-                // Require biometric auth before export
-                try await BiometricAuthManager.shared.authenticate(reason: "Authenticate to export credentials")
-
-                // Export with all secrets from Keychain using Codable format
-                let exportData = self.credentials.map { credential -> ImportCredential in
-                    // Retrieve password from Keychain
-                    let password = try? self.keychainManager.retrieve(credential.passwordKeychainKey, context: self.authContext)
-
-                    // Retrieve access token if exists
-                    var accessToken: String?
-                    if let accessTokenKey = credential.accessTokenKeychainKey {
-                        accessToken = try? self.keychainManager.retrieve(accessTokenKey, context: self.authContext)
-                    }
-
-                    // Retrieve recovery codes if exists
-                    var recoveryCodes: String?
-                    if let recoveryCodesKey = credential.recoveryCodesKeychainKey {
-                        recoveryCodes = try? self.keychainManager.retrieve(recoveryCodesKey, context: self.authContext)
-                    }
-
-                    // Include all fields (including secret ones from Keychain)
-                    let fields = credential.additionalFields.map { field -> ImportCredentialField in
-                        let value: String
-                        if field.isSecret {
-                            // Retrieve secret value from Keychain
-                            value = (try? self.keychainManager.retrieve(field.keychainKey, context: self.authContext)) ?? ""
-                        } else {
-                            value = field.value
-                        }
-                        return ImportCredentialField(
-                            key: field.key,
-                            value: value,
-                            isSecret: field.isSecret
-                        )
-                    }
-
-                    return ImportCredential(
-                        id: credential.id.uuidString,
-                        title: credential.title,
-                        category: credential.category,
-                        username: credential.username,
-                        url: credential.url,
-                        password: password,
-                        accessToken: accessToken,
-                        recoveryCodes: recoveryCodes,
-                        additionalFields: fields.isEmpty ? nil : fields,
-                        notes: credential.notes,
-                        createdAt: credential.createdAt.timeIntervalSince1970,
-                        lastModified: credential.lastModified.timeIntervalSince1970
-                    )
-                }
-
-                // Use ImportExportManager for consistent file dialogs and JSON handling
-                ImportExportManager.shared.exportJSON(
-                    exportData,
-                    defaultFileName: "credentials-\(Date().timeIntervalSince1970).json",
-                    title: "Export Credentials"
-                ) { [weak self] result in
-                    switch result {
-                    case .success:
-                        self?.toastQueue?.enqueue(message: "Credentials exported with all secrets")
-                    case .failure(let error):
-                        if case .userCancelled = error {
-                            return
-                        }
-                        self?.alertQueue?.enqueue(title: "Export Failed", message: error.localizedDescription)
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    self.alertQueue?.enqueue(title: "Authentication Required", message: "You must authenticate to export credentials")
-                }
-            }
+    func delete(_ credential: Credential) {
+        let old = credentials
+        credentials.removeAll { $0.id == credential.id }
+        do { try save() } catch {
+            credentials = old
+            alertQueue?.enqueue(title: "Delete Failed", message: error.localizedDescription)
         }
     }
 
-    func importCredentials() {
-        Task {
-            do {
-                // Require biometric auth before import
-                try await authManager.authenticate(reason: "Authenticate to import credentials")
-
-                // Now proceed with import using authenticated context
-                await MainActor.run {
-                    ImportExportManager.shared.importJSON(ImportCredential.self, title: "Import Credentials", context: self.authContext) { result in
-                        Task { @MainActor in
-                            switch result {
-                            case .success(let importedCredentials):
-                                self.isLoading = true
-
-                                var newCount = 0
-                                var updatedCount = 0
-                                var failedImports: [(title: String, error: String)] = []
-
-                                for importItem in importedCredentials {
-                                    do {
-                                        // Check if credential with same title exists (trim whitespace)
-                                        let trimmedTitle = importItem.title.trimmingCharacters(in: .whitespaces)
-                                        if let index = self.credentials.firstIndex(where: {
-                                            $0.title.trimmingCharacters(in: .whitespaces) == trimmedTitle
-                                        }) {
-                                // Update existing credential
-                                let existingCredential = self.credentials[index]
-
-                                // Update password if provided
-                                if let password = importItem.password, !password.isEmpty {
-                                    try self.keychainManager.save(password, for: existingCredential.passwordKeychainKey, context: self.authContext)
-                                }
-
-                                // Update access token if provided
-                                var accessTokenKey = existingCredential.accessTokenKeychainKey
-                                if let accessToken = importItem.accessToken, !accessToken.isEmpty {
-                                    let key = existingCredential.accessTokenKeychainKey ?? Credential.accessTokenKeychainKey(for: existingCredential.id)
-                                    try self.keychainManager.save(accessToken, for: key, context: self.authContext)
-                                    accessTokenKey = key
-                                }
-
-                                // Update recovery codes if provided
-                                var recoveryCodesKey = existingCredential.recoveryCodesKeychainKey
-                                if let recoveryCodes = importItem.recoveryCodes, !recoveryCodes.isEmpty {
-                                    let key = existingCredential.recoveryCodesKeychainKey ?? Credential.recoveryCodesKeychainKey(for: existingCredential.id)
-                                    try self.keychainManager.save(recoveryCodes, for: key, context: self.authContext)
-                                    recoveryCodesKey = key
-                                }
-
-                                // Update additional fields
-                                let fields = (importItem.additionalFields ?? []).map { importField in
-                                    CredentialField(
-                                        key: importField.key,
-                                        value: importField.value,
-                                        isSecret: importField.isSecret
-                                    )
-                                }
-
-                                // Save secret fields to keychain
-                                for field in fields where field.isSecret {
-                                    try self.keychainManager.save(field.value, for: field.keychainKey, context: self.authContext)
-                                }
-
-                                // Update credential
-                                var updatedCredential = existingCredential
-                                updatedCredential.title = importItem.title
-                                updatedCredential.category = importItem.category
-                                updatedCredential.url = importItem.url
-                                updatedCredential.username = importItem.username
-                                updatedCredential.accessTokenKeychainKey = accessTokenKey
-                                updatedCredential.recoveryCodesKeychainKey = recoveryCodesKey
-                                updatedCredential.additionalFields = fields.map { field in
-                                    if field.isSecret {
-                                        return CredentialField(
-                                            id: field.id,
-                                            key: field.key,
-                                            value: field.keychainKey,
-                                            isSecret: true
-                                        )
-                                    }
-                                    return field
-                                }
-                                updatedCredential.notes = importItem.notes
-                                updatedCredential.lastModified = Date()
-
-                                self.credentials[index] = updatedCredential
-                                updatedCount += 1
-                            } else {
-                                // Create new credential
-                                let credentialId = UUID()
-                                let passwordKey = Credential.passwordKeychainKey(for: credentialId)
-
-                                // Save password to keychain with authenticated context
-                                let password = importItem.password ?? ""
-                                try self.keychainManager.save(password, for: passwordKey, context: self.authContext)
-
-                                // Save access token if provided
-                                var accessTokenKey: String?
-                                if let accessToken = importItem.accessToken, !accessToken.isEmpty {
-                                    let key = Credential.accessTokenKeychainKey(for: credentialId)
-                                    try self.keychainManager.save(accessToken, for: key, context: self.authContext)
-                                    accessTokenKey = key
-                                }
-
-                                // Save recovery codes if provided
-                                var recoveryCodesKey: String?
-                                if let recoveryCodes = importItem.recoveryCodes, !recoveryCodes.isEmpty {
-                                    let key = Credential.recoveryCodesKeychainKey(for: credentialId)
-                                    try self.keychainManager.save(recoveryCodes, for: key, context: self.authContext)
-                                    recoveryCodesKey = key
-                                }
-
-                                // Process additional fields
-                                let fields = (importItem.additionalFields ?? []).map { importField in
-                                    CredentialField(
-                                        key: importField.key,
-                                        value: importField.value,
-                                        isSecret: importField.isSecret
-                                    )
-                                }
-
-                                // Save secret fields to keychain
-                                for field in fields where field.isSecret {
-                                    try self.keychainManager.save(field.value, for: field.keychainKey, context: self.authContext)
-                                }
-
-                                // Create credential
-                                let credential = Credential(
-                                    id: credentialId,
-                                    title: importItem.title,
-                                    category: importItem.category,
-                                    url: importItem.url,
-                                    username: importItem.username,
-                                    passwordKeychainKey: passwordKey,
-                                    accessTokenKeychainKey: accessTokenKey,
-                                    recoveryCodesKeychainKey: recoveryCodesKey,
-                                    additionalFields: fields.map { field in
-                                        if field.isSecret {
-                                            return CredentialField(
-                                                id: field.id,
-                                                key: field.key,
-                                                value: field.keychainKey,
-                                                isSecret: true
-                                            )
-                                        }
-                                        return field
-                                    },
-                                    notes: importItem.notes
-                                )
-
-                                        self.credentials.append(credential)
-                                        newCount += 1
-                                    }
-                                } catch {
-                                    // Track error and continue with other credentials
-                                    failedImports.append((importItem.title, error.localizedDescription))
-                                    print("Failed to import credential '\(importItem.title)': \(error.localizedDescription)")
-                                }
-                            }
-
-                                self.saveCredentials()
-                                self.isLoading = false
-
-                                // Show success toast or error alert
-                                if newCount == 0 && updatedCount == 0 && !failedImports.isEmpty {
-                                    // All imports failed - show error alert with details
-                                    let errorList = failedImports.prefix(5).map { "• \($0.title): \($0.error)" }.joined(separator: "\n")
-                                    self.alertQueue?.enqueue(
-                                        title: "Import Failed",
-                                        message: "Failed to import \(failedImports.count) credential\(failedImports.count == 1 ? "" : "s"):\n\n\(errorList)\(failedImports.count > 5 ? "\n\n...and \(failedImports.count - 5) more" : "")"
-                                    )
-                                } else {
-                                    // Some or all succeeded
-                                    var message: String
-                                    if newCount > 0 && updatedCount > 0 {
-                                        message = "Imported \(newCount) new, updated \(updatedCount) existing"
-                                    } else if newCount > 0 {
-                                        message = "Imported \(newCount) new credential\(newCount == 1 ? "" : "s")"
-                                    } else if updatedCount > 0 {
-                                        message = "Updated \(updatedCount) credential\(updatedCount == 1 ? "" : "s")"
-                                    } else {
-                                        message = "No credentials imported"
-                                    }
-
-                                    if !failedImports.isEmpty {
-                                        message += " (\(failedImports.count) failed)"
-                                    }
-
-                                    self.toastQueue?.enqueue(message: message)
-
-                                    // Show error details if some failed
-                                    if !failedImports.isEmpty {
-                                        let errorList = failedImports.prefix(5).map { "• \($0.title): \($0.error)" }.joined(separator: "\n")
-                                        self.alertQueue?.enqueue(
-                                            title: "Some Imports Failed",
-                                            message: "\(failedImports.count) credential\(failedImports.count == 1 ? "" : "s") failed to import:\n\n\(errorList)\(failedImports.count > 5 ? "\n\n...and \(failedImports.count - 5) more" : "")"
-                                        )
-                                    }
-                                }
-
-                            case .failure(let error):
-                                self.isLoading = false
-
-                                // Only show error alerts, not cancellation
-                                if case .userCancelled = error {
-                                    return
-                                }
-                                self.alertQueue?.enqueue(title: "Import Failed", message: error.localizedDescription)
-                            }
-                        }
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    self.alertQueue?.enqueue(title: "Authentication Required", message: "You must authenticate to import credentials")
-                }
-            }
-        }
-    }
-
-    // MARK: - Cleanup
-
-    func cleanup() {
-        // Remove orphaned keychain entries
-        for credential in credentials {
-            if !keychainManager.exists(credential.passwordKeychainKey) {
-                // Password missing in keychain, might need attention
-            }
-
-            for field in credential.additionalFields where field.isSecret {
-                if !keychainManager.exists(field.value) {
-                    // Field value missing in keychain
-                }
-            }
-        }
-    }
-
-    // MARK: - Clear All
-
-    /// Delete all credentials and their keychain entries
     func clearAll() {
-        // Delete all keychain entries
-        for credential in credentials {
-            // Delete password
-            try? keychainManager.delete(credential.passwordKeychainKey)
+        let old = credentials
+        credentials = []
+        do { try save() } catch {
+            credentials = old
+            alertQueue?.enqueue(title: "Delete Failed", message: error.localizedDescription)
+        }
+    }
 
-            // Delete access token if exists
-            if let accessTokenKey = credential.accessTokenKeychainKey {
-                try? keychainManager.delete(accessTokenKey)
-            }
+    /// `project`: nil = all, "" = no project.
+    func filtered(search: String, project: String?, category: String?) -> [Credential] {
+        credentials
+            .filter { project == nil || ($0.project ?? "") == project }
+            .filter { category == nil || $0.category == category }
+            .filter { $0.matches(search) }
+            .sorted { ($0.project ?? "~", $0.title.lowercased()) < ($1.project ?? "~", $1.title.lowercased()) }
+    }
 
-            // Delete recovery codes if exists
-            if let recoveryCodesKey = credential.recoveryCodesKeychainKey {
-                try? keychainManager.delete(recoveryCodesKey)
-            }
+    // MARK: Import / export
 
-            // Delete secret fields
-            for field in credential.additionalFields where field.isSecret {
-                try? keychainManager.delete(field.value)
+    var exportItems: [ImportCredential] { credentials.map(ImportCredential.init) }
+
+    /// Writes an `.enc` file sealed with the backup passphrase (Settings → Backup).
+    func exportCredentials() {
+        do {
+            let enc = JSONEncoder()
+            enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let sealed = try FileEncryption.shared.encrypt(try enc.encode(exportItems), context: auth.getAuthenticatedContext())
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "credentials-\(Date().formatted(.iso8601.year().month().day())).enc"
+            panel.title = "Export Credentials"
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            try sealed.write(to: url, options: .atomic)
+            toastQueue?.enqueue(message: "Exported \(credentials.count) credentials (encrypted)")
+        } catch {
+            alertQueue?.enqueue(title: "Export Failed", message: error.localizedDescription)
+        }
+    }
+
+    /// Reads `.enc` (backup passphrase) or plain JSON. Same title + project updates the existing item.
+    func importCredentials() {
+        ImportExportManager.shared.importJSON(ImportCredential.self, title: "Import Credentials", context: auth.getAuthenticatedContext()) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let items):
+                do {
+                    let (added, updated) = try self.merge(items.map(\.credential))
+                    self.toastQueue?.enqueue(message: "Imported \(added) new, updated \(updated)")
+                } catch {
+                    self.alertQueue?.enqueue(title: "Import Failed", message: error.localizedDescription)
+                }
+            case .failure(.userCancelled):
+                break
+            case .failure(let error):
+                self.alertQueue?.enqueue(title: "Import Failed", message: error.localizedDescription)
             }
         }
+    }
 
-        // Clear credentials array
-        credentials = []
-        saveCredentials()
+    @discardableResult
+    func merge(_ incoming: [Credential]) throws -> (added: Int, updated: Int) {
+        let old = credentials
+        var added = 0, updated = 0
+        for var c in incoming {
+            if let i = credentials.firstIndex(where: { $0.matchKey == c.matchKey }) {
+                c.id = credentials[i].id
+                c.createdAt = credentials[i].createdAt
+                credentials[i] = c
+                updated += 1
+            } else {
+                if credentials.contains(where: { $0.id == c.id }) { c.id = UUID() }
+                credentials.append(c)
+                added += 1
+            }
+        }
+        do { try save() } catch { credentials = old; throw error }
+        return (added, updated)
+    }
 
-        toastQueue?.enqueue(message: "All credentials cleared")
+    // MARK: Migration from v1 (UserDefaults metadata + one vault item per secret)
+
+    private struct V1Field: Codable { let id: UUID; let key: String; let value: String; let isSecret: Bool }
+    private struct V1Credential: Codable {
+        let id: UUID
+        let title: String
+        let category: String
+        let url: String?
+        let username: String?
+        let passwordKeychainKey: String
+        let accessTokenKeychainKey: String?
+        let recoveryCodesKeychainKey: String?
+        let additionalFields: [V1Field]
+        let notes: String?
+        let createdAt: Date
+        let lastModified: Date
+    }
+
+    private func migrateFromV1() throws {
+        guard let data = UserDefaults.standard.data(forKey: "credentials"),
+              let old = try? JSONDecoder().decode([V1Credential].self, from: data) else { return }
+        let keychain = KeychainManager.shared
+        let ctx = auth.getAuthenticatedContext()
+        var missing = 0
+        credentials = old.map { o in
+            var fields: [CredentialField] = []
+            var notes = o.notes ?? ""
+            func secret(_ name: String, _ key: String?) {
+                guard let key else { return }
+                if let v = try? keychain.retrieve(key, context: ctx) {
+                    if !v.isEmpty { fields.append(CredentialField(key: name, value: v, isSecret: true)) }
+                } else {
+                    missing += 1
+                    notes += (notes.isEmpty ? "" : "\n") + "\(name) could not be migrated."
+                }
+            }
+            secret("Password", o.passwordKeychainKey)
+            secret("Access Token", o.accessTokenKeychainKey)
+            secret("Recovery Codes", o.recoveryCodesKeychainKey)
+            for f in o.additionalFields {
+                if f.isSecret { secret(f.key, f.value) } else { fields.append(CredentialField(id: f.id, key: f.key, value: f.value, isSecret: false)) }
+            }
+            return Credential(id: o.id, title: o.title, category: o.category, url: o.url, username: o.username,
+                              fields: fields, notes: notes.isEmpty ? nil : notes, createdAt: o.createdAt, lastModified: o.lastModified)
+        }
+        try save()
+        Self.log.notice("migrated \(old.count) credentials to v2, \(missing) secrets missing")
+        // Saved: drop the old copies. Keep them all if any secret could not be read, so nothing is lost.
+        guard missing == 0 else { return }
+        for o in old {
+            for key in [o.passwordKeychainKey, o.accessTokenKeychainKey, o.recoveryCodesKeychainKey].compactMap({ $0 })
+                + o.additionalFields.filter(\.isSecret).map(\.value) {
+                try? keychain.delete(key)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: "credentials")
     }
 }

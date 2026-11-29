@@ -6,83 +6,41 @@
 //
 
 import Foundation
+import Security
 
 // MARK: - Credential Field
 
-struct CredentialField: Identifiable, Codable, Equatable {
-    let id: UUID
+struct CredentialField: Identifiable, Codable, Hashable {
+    var id = UUID()
     var key: String
-    var value: String           // Plain text value OR keychain key if isSecret
+    var value: String
     var isSecret: Bool
-
-    init(id: UUID = UUID(), key: String, value: String, isSecret: Bool) {
-        self.id = id
-        self.key = key
-        self.value = value
-        self.isSecret = isSecret
-    }
-
-    /// Get the keychain key for this field
-    var keychainKey: String {
-        "field-\(id.uuidString)"
-    }
 }
 
 // MARK: - Credential
 
-struct Credential: Identifiable, Codable, Equatable {
-    let id: UUID
+/// One credential. The whole list, secrets included, is stored as one sealed item in SecretVault.
+struct Credential: Identifiable, Codable, Equatable, Hashable {
+    var id = UUID()
     var title: String
+    var project: String?
     var category: String
-    var url: String?                        // Service URL/Server address
+    var url: String?
     var username: String?
-    var passwordKeychainKey: String         // Key to retrieve password from Keychain
-    var accessTokenKeychainKey: String?     // Key to retrieve access token from Keychain
-    var recoveryCodesKeychainKey: String?   // Key to retrieve recovery codes from Keychain
-    var additionalFields: [CredentialField]
+    var fields: [CredentialField] = []
     var notes: String?
-    let createdAt: Date
-    var lastModified: Date
+    var createdAt = Date()
+    var lastModified = Date()
 
-    init(
-        id: UUID = UUID(),
-        title: String,
-        category: String,
-        url: String? = nil,
-        username: String? = nil,
-        passwordKeychainKey: String,
-        accessTokenKeychainKey: String? = nil,
-        recoveryCodesKeychainKey: String? = nil,
-        additionalFields: [CredentialField] = [],
-        notes: String? = nil
-    ) {
-        self.id = id
-        self.title = title
-        self.category = category
-        self.url = url
-        self.username = username
-        self.passwordKeychainKey = passwordKeychainKey
-        self.accessTokenKeychainKey = accessTokenKeychainKey
-        self.recoveryCodesKeychainKey = recoveryCodesKeychainKey
-        self.additionalFields = additionalFields
-        self.notes = notes
-        self.createdAt = Date()
-        self.lastModified = Date()
+    /// Matching key for import: title + project, trimmed, case-insensitive.
+    var matchKey: String {
+        [title, project ?? ""].map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.joined(separator: "|")
     }
 
-    /// Get the keychain key for password
-    static func passwordKeychainKey(for credentialId: UUID) -> String {
-        "credential-password-\(credentialId.uuidString)"
-    }
-
-    /// Get the keychain key for access token
-    static func accessTokenKeychainKey(for credentialId: UUID) -> String {
-        "credential-accesstoken-\(credentialId.uuidString)"
-    }
-
-    /// Get the keychain key for recovery codes
-    static func recoveryCodesKeychainKey(for credentialId: UUID) -> String {
-        "credential-recoverycodes-\(credentialId.uuidString)"
+    func matches(_ search: String) -> Bool {
+        guard !search.isEmpty else { return true }
+        let haystack = [title, project, category, username, url, notes].compactMap { $0 } + fields.map(\.key)
+        return haystack.contains { $0.localizedCaseInsensitiveContains(search) }
     }
 }
 
@@ -97,13 +55,35 @@ struct CredentialCategory {
     static let applications = "Applications"
     static let other = "Other"
 
-    static let all = [
-        databases,
-        apiKeys,
-        ssh,
-        websites,
-        servers,
-        applications,
-        other
-    ]
+    static let all = [databases, apiKeys, ssh, websites, servers, applications, other]
+
+    static func icon(_ category: String) -> String {
+        switch category {
+        case databases: return "cylinder.fill"
+        case apiKeys: return "network"
+        case ssh: return "terminal.fill"
+        case websites: return "globe"
+        case servers: return "server.rack"
+        case applications: return "app.fill"
+        default: return "key.fill"
+        }
+    }
+}
+
+// MARK: - Password generator
+
+enum PasswordGenerator {
+    private static let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#%^*-_=+")
+
+    /// Random password from the system's secure random source. Rejection sampling keeps it unbiased.
+    static func make(length: Int = 24) -> String {
+        var out = ""
+        while out.count < length {
+            var byte: UInt8 = 0
+            guard SecRandomCopyBytes(kSecRandomDefault, 1, &byte) == errSecSuccess else { continue }
+            let limit = 256 - 256 % alphabet.count
+            if Int(byte) < limit { out.append(alphabet[Int(byte) % alphabet.count]) }
+        }
+        return out
+    }
 }
