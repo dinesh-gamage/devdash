@@ -96,19 +96,21 @@ struct HealthCheckResultsView: View {
     private func tile(_ title: String, _ icon: String, _ value: String?, since: String?) -> some View {
         let v = value ?? "—"
         let color = statusColor(v)
-        return VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
+        // Neutral when fine; only a failing check gets a coloured background.
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
                 Image(systemName: color == .green ? "checkmark.circle.fill" : color == .red ? "xmark.octagon.fill" : "circle.dashed")
-                Text(v.capitalized).fontWeight(.semibold)
+                    .foregroundStyle(color)
+                Text(title).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(v.capitalized).fontWeight(.medium).foregroundStyle(color == .green ? .primary : color)
             }
-            .font(.title3)
-            .foregroundStyle(color)
-            Text(since.map { "since " + Self.ago($0) } ?? " ").font(.caption2).foregroundStyle(.secondary)
+            .font(.callout)
+            if let since { Text("since " + Self.ago(since)).font(.caption2).foregroundStyle(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(color.opacity(color == .secondary ? 0.06 : 0.1), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(color == .red ? Color.red.opacity(0.12) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func statusColor(_ v: String) -> Color {
@@ -213,13 +215,15 @@ private struct StatChips: View {
             let free = 1 - root.fraction
             return chip("Disk", "internaldrive", free > 0.2 ? "Good" : free > 0.1 ? "Low" : "Almost full",
                         free > 0.2 ? .green : free > 0.1 ? .orange : .red,
-                        String(format: "%.0f%% free", free * 100), "\(bytes(root.totalBytes - root.usedBytes)) of \(bytes(root.totalBytes))")
+                        String(format: "%.0f%% free", free * 100), "\(bytes(root.totalBytes - root.usedBytes)) of \(bytes(root.totalBytes))",
+                        fraction: root.fraction, center: String(format: "%.0f%%", root.fraction * 100))
         }
         if let v = d.volumes.first, let pct = d.rootUsedPercent {
             let free = 1 - pct / 100, total = Int64(v.sizeGB) * 1_000_000_000
             return chip("Disk", "internaldrive", free > 0.2 ? "Good" : free > 0.1 ? "Low" : "Almost full",
                         free > 0.2 ? .green : free > 0.1 ? .orange : .red,
-                        String(format: "%.0f%% free", free * 100), "\(bytes(Int64(Double(total) * free))) of \(v.sizeGB) GB")
+                        String(format: "%.0f%% free", free * 100), "\(bytes(Int64(Double(total) * free))) of \(v.sizeGB) GB",
+                        fraction: pct / 100, center: String(format: "%.0f%%", pct))
         }
         return chip("Disk", "internaldrive", "Unknown", .secondary, "—", d.volumes.first.map { "\($0.sizeGB) GB disk" } ?? "")
     }
@@ -228,26 +232,36 @@ private struct StatChips: View {
         guard let t = d.memTotal, let u = d.memUsed, t > 0 else { return chip("Memory", "memorychip", "Unknown", .secondary, "—", "") }
         let f = Double(u) / Double(t)
         return chip("Memory", "memorychip", f < 0.8 ? "Good" : f < 0.9 ? "High" : "Critical", f < 0.8 ? .green : f < 0.9 ? .orange : .red,
-                    String(format: "%.0f%% used", f * 100), "\(bytes(u)) of \(bytes(t))")
+                    String(format: "%.0f%% used", f * 100), "\(bytes(u)) of \(bytes(t))",
+                    fraction: f, center: String(format: "%.0f%%", f * 100))
     }
 
     private var cpu: some View {
         guard let l = d.load1, let c = d.cpus, c > 0 else { return chip("CPU", "cpu", "Unknown", .secondary, "—", "") }
         let r = l / Double(c)
         return chip("CPU", "cpu", r < 0.7 ? "Good" : r < 1.5 ? "Busy" : "Overloaded", r < 0.7 ? .green : r < 1.5 ? .orange : .red,
-                    String(format: "load %.2f", l), "\(c) CPUs")
+                    String(format: "load %.2f", l), "\(c) CPUs",
+                    fraction: min(1, r), center: String(format: "%.0f%%", min(1, r) * 100))
     }
 
-    private func chip(_ title: String, _ icon: String, _ state: String, _ color: Color, _ value: String, _ detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
-            Text(state).font(.title3.weight(.semibold)).foregroundStyle(color)
-            Text(value).font(.callout.monospacedDigit().weight(.medium))
-            Text(detail.isEmpty ? " " : detail).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+    /// A ring of how full it is, the number in the middle, the state and sizes beside it. Colour only on the ring.
+    private func chip(_ title: String, _ icon: String, _ state: String, _ color: Color, _ value: String, _ detail: String,
+                      fraction: Double? = nil, center: String = "") -> some View {
+        HStack(spacing: 12) {
+            Ring(fraction: fraction ?? 0, color: color, line: 6) {
+                Text(center).font(.callout.weight(.semibold).monospacedDigit())
+            }
+            .frame(width: 64, height: 64)
+            VStack(alignment: .leading, spacing: 3) {
+                Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
+                Text(state).font(.callout.weight(.semibold)).foregroundStyle(color == .green ? .primary : color)
+                Text(value).font(.caption.monospacedDigit())
+                Text(detail.isEmpty ? " " : detail).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
-        .background(color.opacity(color == .secondary ? 0.06 : 0.1), in: RoundedRectangle(cornerRadius: 10))
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func bytes(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
