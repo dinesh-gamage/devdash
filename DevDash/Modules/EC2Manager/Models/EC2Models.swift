@@ -97,3 +97,42 @@ struct InstanceGroup: Codable, Identifiable, Hashable {
         tunnels = try container.decodeIfPresent([SSHTunnel].self, forKey: .tunnels) ?? []
     }
 }
+
+// MARK: - SSH config safety
+
+extension SSHConfig {
+    /// Options that make ssh run a local command or load another config. A shared group file must not carry them.
+    static let blockedOptions = ["proxycommand", "localcommand", "permitlocalcommand", "knownhostscommand",
+                                 "remotecommand", "include", "match"]
+
+    /// nil when safe to use. These values end up on an ssh command line, and for the terminal and tunnels
+    /// inside a shell command, so they must not be able to add options or shell code.
+    var problem: String? {
+        if username.range(of: #"^[A-Za-z_][A-Za-z0-9_.-]{0,31}$"#, options: .regularExpression) == nil {
+            return "Username \"\(username)\" is not a valid Linux user name."
+        }
+        if keyPath.rangeOfCharacter(from: CharacterSet(charactersIn: "\"`$\\\n\r")) != nil {
+            return "SSH key path contains characters that are not allowed (\" ` $ \\ or a line break)."
+        }
+        if customOptions.rangeOfCharacter(from: CharacterSet(charactersIn: ";&|`$()<>\"'\\\n\r")) != nil {
+            return "Custom options contain shell characters that are not allowed."
+        }
+        let lower = customOptions.lowercased()
+        if let bad = Self.blockedOptions.first(where: { lower.contains($0) }) {
+            return "Custom option \"\(bad)\" is not allowed: it can run commands on this Mac."
+        }
+        if customOptions.split(separator: " ").contains(where: { $0.hasPrefix("-F") }) {
+            return "Custom option -F (another ssh config file) is not allowed."
+        }
+        return nil
+    }
+}
+
+extension InstanceGroup {
+    /// The first unsafe SSH setting in the group or its instances.
+    var sshProblem: String? {
+        if let p = sshConfig?.problem { return "\(name): \(p)" }
+        for i in instances { if let p = i.sshConfig?.problem { return "\(name) / \(i.name): \(p)" } }
+        return nil
+    }
+}

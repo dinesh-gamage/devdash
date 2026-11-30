@@ -91,6 +91,11 @@ struct SSHConfigForm: View {
                     Text("Example: ~/.ssh/lucysaas.pem")
                         .font(.caption)
                         .foregroundColor(.secondary)
+                    if let problem = SSHConfig(username: username, keyPath: keyPath, customOptions: customOptions).problem {
+                        Label(problem, systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundColor(.red)
+                    }
                 }
             }
         }

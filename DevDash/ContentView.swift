@@ -347,7 +347,7 @@ struct ModuleCard: View {
 
 // MARK: - Shortcut Badge
 
-/// The module's global shortcut as a small key cap, e.g. ⌃⌥C. Nothing for modules without one.
+/// The module's global shortcut as a small key cap, e.g. ⇧⌥C. Nothing for modules without one.
 struct ShortcutBadge: View {
     let moduleID: String
 

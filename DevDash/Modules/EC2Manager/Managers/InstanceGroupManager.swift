@@ -18,6 +18,8 @@ class InstanceGroupManager: ObservableObject {
     @Published var isCheckingHealth: [UUID: Bool] = [:]
     @Published var instanceOutputs: [UUID: CommandOutputViewModel] = [:]
     @Published var instanceHealthData: [UUID: [String: Any]] = [:]
+    /// Why a check failed: console log findings plus live stats over SSH (session only).
+    @Published var instanceDiagnostics: [UUID: HealthDiagnostics] = [:]
     @Published private(set) var isLoading = false
 
     private weak var alertQueue: AlertQueue?
@@ -375,6 +377,14 @@ class InstanceGroupManager: ObservableObject {
                     fullLog += "[STDERR]\n\(errorOutput)\n"
                 }
 
+                let sshTarget = await MainActor.run { () -> (host: String, config: SSHConfig)? in
+                    guard let ip = instance.lastKnownIP, let cfg = self.resolveSSHConfig(instance: instance, group: group) else { return nil }
+                    return (ip, cfg)
+                }
+                let (diagnostics, diagLog) = await HealthDiagnostics.gather(instanceId: instance.instanceId, region: group.region,
+                                                                            env: environment, ssh: sshTarget)
+                fullLog += "\n" + diagLog
+
                 // Parse JSON response
                 var parsedData: [String: Any]? = nil
                 if exitCode == 0 && !output.isEmpty {
@@ -389,6 +399,7 @@ class InstanceGroupManager: ObservableObject {
                     self.isCheckingHealth[instance.id] = false
                     self.healthCheckTasks.removeValue(forKey: instance.id)
 
+                    self.instanceDiagnostics[instance.id] = diagnostics
                     // Store health data temporarily (session only)
                     if let parsedData = parsedData {
                         self.instanceHealthData[instance.id] = parsedData
@@ -539,6 +550,11 @@ class InstanceGroupManager: ObservableObject {
 
             switch result {
             case .success(let importedGroups):
+                if let problem = importedGroups.lazy.compactMap(\.sshProblem).first {
+                    self.isLoading = false
+                    self.alertQueue?.enqueue(title: "Import Refused", message: "Unsafe SSH settings in the file. \(problem)")
+                    return
+                }
                 var newCount = 0
                 var updatedCount = 0
 
@@ -593,8 +609,14 @@ class InstanceGroupManager: ObservableObject {
     }
 
     /// Resolve SSH config for an instance (instance config takes precedence over group)
+    /// Every ssh use goes through here, so an unsafe config (e.g. from an imported file) is refused once, here.
     func resolveSSHConfig(instance: EC2Instance, group: InstanceGroup) -> SSHConfig? {
-        return instance.sshConfig ?? group.sshConfig
+        guard let config = instance.sshConfig ?? group.sshConfig else { return nil }
+        if let problem = config.problem {
+            alertQueue?.enqueue(title: "Unsafe SSH Settings", message: problem + " Fix it in the SSH settings.")
+            return nil
+        }
+        return config
     }
 
     /// Start an SSH tunnel for a group

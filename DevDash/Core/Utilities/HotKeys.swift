@@ -11,9 +11,9 @@ import Carbon.HIToolbox
 
 @MainActor
 enum HotKeys {
-    /// ⌥D brings DevDash forward. ⌃⌥ + letter opens a module. ⌥Space toggles the stats panel (StatusItemController).
+    /// ⌥D brings DevDash forward. ⇧⌥ + letter opens a module. ⌥Space toggles the stats panel (StatusItemController).
     static let devDash = (key: kVK_ANSI_D, mods: optionKey)
-    static let moduleMods = controlKey | optionKey
+    static let moduleMods = shiftKey | optionKey
     static let modules: [(id: String, key: Int, label: String)] = [
         ("service-manager", kVK_ANSI_S, "S"),
         ("ec2-manager", kVK_ANSI_E, "E"),
@@ -39,9 +39,9 @@ enum HotKeys {
         }
     }
 
-    /// The shortcut text shown in tooltips, e.g. "⌃⌥C".
+    /// The shortcut text shown in tooltips, e.g. "⇧⌥C".
     static func label(for moduleID: String) -> String? {
-        modules.first { $0.id == moduleID }.map { "⌃⌥" + $0.label }
+        modules.first { $0.id == moduleID }.map { "⇧⌥" + $0.label }
     }
 
     static func register(id: UInt32, key: Int, mods: Int, action: @escaping () -> Void) {
