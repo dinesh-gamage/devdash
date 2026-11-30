@@ -163,7 +163,7 @@ final class StatusItemController {
 
     func toggle() {
         if let panel, panel.isVisible { panel.slideOut(); return }
-        let panel = self.panel ?? StatsPanel(content: StatsPanelView(onClose: { [weak self] in self?.panel?.slideOut() }))
+        let panel = self.panel ?? StatsPanel { StatsPanelView(onClose: { StatusItemController.shared.panel?.slideOut() }) }
         self.panel = panel
         panel.slideIn(on: item?.button?.window?.screen ?? NSScreen.main)
     }
@@ -178,8 +178,13 @@ final class StatusItemController {
 final class StatsPanel: NSPanel {
     static let width: CGFloat = 360
     private var clickMonitor: Any?
+    private let host: NSHostingView<AnyView>
+    private let makeContent: () -> AnyView
 
-    init<V: View>(content: V) {
+    /// The view is built on every open and dropped on close, so its timers and disk scans stop with the panel.
+    init<V: View>(content: @escaping () -> V) {
+        makeContent = { AnyView(content().frame(width: StatsPanel.width)) }
+        host = NSHostingView(rootView: AnyView(EmptyView()))
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         level = .statusBar
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
@@ -187,7 +192,6 @@ final class StatsPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = true
         isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: content.frame(width: Self.width))
         host.sizingOptions = []      // the panel sets its own size; long process names must not widen it
         let blur = NSVisualEffectView()
         blur.material = .hudWindow
@@ -211,6 +215,7 @@ final class StatsPanel: NSPanel {
         let shown = NSRect(x: area.maxX - Self.width - 8, y: area.minY + 8, width: Self.width, height: area.height - 16)
         setFrame(shown.offsetBy(dx: Self.width + 16, dy: 0), display: false)
         alphaValue = 0
+        host.rootView = makeContent()
         makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.18
@@ -232,6 +237,9 @@ final class StatsPanel: NSPanel {
             ctx.duration = 0.15
             animator().setFrame(hidden, display: true)
             animator().alphaValue = 0
-        }, completionHandler: { [weak self] in self?.orderOut(nil) })
+        }, completionHandler: { [weak self] in
+            self?.orderOut(nil)
+            self?.host.rootView = AnyView(EmptyView())
+        })
     }
 }

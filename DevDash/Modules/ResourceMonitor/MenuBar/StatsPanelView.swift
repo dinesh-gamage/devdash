@@ -2,7 +2,7 @@
 //  StatsPanelView.swift
 //  DevDash
 //
-//  Cards in the menu bar stats panel. Each card's arrow opens the Resource Monitor in DevDash.
+//  Cards in the menu bar stats panel. The view is rebuilt on every open and dropped on close (StatsPanel).
 //
 
 import SwiftUI
@@ -15,11 +15,22 @@ struct StatsPanelView: View {
     @ObservedObject private var docker = DockerManagerState.shared
     @State private var topCPU: [SystemProcess] = []
     @State private var topMemory: [SystemProcess] = []
+    @State private var battery: BatteryInfo?
+    @State private var volumes: [VolumeInfo] = []
+    @State private var breakdown: VolumeInfo?
     private let tick = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
     var body: some View {
+        if let v = breakdown {
+            DiskBreakdownView(volume: v) { breakdown = nil }
+        } else {
+            cards
+        }
+    }
+
+    private var cards: some View {
         let m = monitor.history.last
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("System").font(.headline)
@@ -30,21 +41,20 @@ struct StatsPanelView: View {
                 if let m {
                     card("CPU", value: percent(m.cpuUsagePercent)) {
                         spark(\.cpuUsagePercent, max: 100, color: .blue)
+                        thermal
                     }
                     card("Memory", value: "\(gb(m.memoryUsedGB)) of \(gb(m.memoryTotalGB))", valueColor: pressureColor(m.memoryPressure)) {
                         spark(\.memoryUsagePercent, max: 100, color: pressureColor(m.memoryPressure))
                         row("Pressure", m.memoryPressure >= 4 ? "Critical" : m.memoryPressure >= 2 ? "Warning" : "Normal")
                         row("Wired", gb(m.memoryWiredGB))
                         row("Compressed", gb(m.memoryCompressedGB))
-                        row("Swap used", gb(m.swapUsedGB))
                     }
+                    if m.swapUsedGB >= 0.05 { swapCard(m) }
                     card("Network", value: "↓ \(rate(m.networkDownloadMBps))  ↑ \(rate(m.networkUploadMBps))") {
                         spark(\.networkDownloadMBps, max: nil, color: .green)
                     }
-                    card("Disk", value: "\(String(format: "%.0f", m.diskFreeGB)) GB free") {
-                        row("Read", rate(m.diskReadMBps))
-                        row("Write", rate(m.diskWriteMBps))
-                    }
+                    if let battery { batteryCard(battery) }
+                    disksCard(m)
                 }
                 card("Top CPU", value: "") { ForEach(topCPU) { row($0.name, percent($0.cpuPercent)) } }
                 card("Top Memory", value: "") { ForEach(topMemory) { row($0.name, mb($0.memoryMB)) } }
@@ -57,12 +67,14 @@ struct StatsPanelView: View {
             }
             .padding(14)
         }
-        .onAppear(perform: refreshProcesses)
-        .onReceive(tick) { _ in refreshProcesses() }
+        .onAppear(perform: refresh)
+        .onReceive(tick) { _ in refresh() }
     }
 
     /// Process lists are the costly part, so they only refresh while the panel is open.
-    private func refreshProcesses() {
+    private func refresh() {
+        battery = BatteryInfo.read()
+        volumes = VolumeInfo.all()
         topCPU = monitor.getTopProcesses(sortBy: .cpu, limit: 5)
         topMemory = monitor.getTopProcesses(sortBy: .memory, limit: 5)
     }
@@ -102,6 +114,103 @@ struct StatsPanelView: View {
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
         .frame(height: 40)
+    }
+
+    // MARK: Swap, battery, disks
+
+    private func swapCard(_ m: SystemMetrics) -> some View {
+        let color: Color = m.swapUsedGB > 2 ? .red : .purple
+        return card("Swap", value: "\(gb(m.swapUsedGB)) of \(gb(m.swapTotalGB))", valueColor: m.swapUsedGB > 2 ? .red : .primary) {
+            HStack(spacing: 12) {
+                Ring(fraction: m.swapUsedGB / Swift.max(1, m.swapTotalGB), color: color, line: 5) {
+                    Text(percent(m.swapUsagePercent)).font(.caption2.monospacedDigit())
+                }
+                .frame(width: 44, height: 44)
+                spark(\.swapUsedGB, max: nil, color: color)
+            }
+        }
+    }
+
+    private func batteryCard(_ b: BatteryInfo) -> some View {
+        let color: Color = b.charging ? .green : b.percent <= 10 ? .red : b.percent <= 20 ? .orange : .green
+        let health = b.healthPercent ?? 0
+        return card("Battery", value: b.charging ? "Charging" : b.onAC ? "On power" : "On battery") {
+            HStack(spacing: 14) {
+                Ring(fraction: Double(b.percent) / 100, color: color, line: 7) {
+                    VStack(spacing: 0) {
+                        if b.charging { Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.green) }
+                        Text("\(b.percent)%").font(.callout.weight(.semibold).monospacedDigit())
+                    }
+                }
+                .frame(width: 64, height: 64)
+                VStack(alignment: .leading, spacing: 5) {
+                    stat("clock", b.minutesLeft.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "—", b.charging ? "to full" : "left")
+                    stat("arrow.triangle.2.circlepath", b.cycles.map(String.init) ?? "—", "cycles")
+                    stat("bolt", b.watts.map { String(format: "%.1f W", abs($0)) } ?? "—", b.watts ?? 0 < 0 ? "draw" : "in")
+                }
+                Spacer(minLength: 0)
+                if b.healthPercent != nil {
+                    Ring(fraction: Double(health) / 100, color: health >= 80 ? .green : health >= 60 ? .yellow : .red, line: 4) {
+                        VStack(spacing: 0) {
+                            Text("\(health)%").font(.caption.monospacedDigit())
+                            Text("health").font(.system(size: 8)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(width: 50, height: 50)
+                }
+            }
+        }
+        .help(b.temperatureC.map { String(format: "Temperature %.1f °C", $0) } ?? "")
+    }
+
+    /// The heat level macOS reports. It slows the Mac down from "Serious" up.
+    private var thermal: some View {
+        let (text, color): (String, Color) = switch ProcessInfo.processInfo.thermalState {
+        case .nominal: ("Normal", .green)
+        case .fair: ("Fair", .yellow)
+        case .serious: ("Serious", .orange)
+        default: ("Critical", .red)
+        }
+        return HStack(spacing: 4) {
+            Image(systemName: "thermometer.medium").foregroundStyle(color)
+            Text("Thermal").foregroundStyle(.secondary)
+            Spacer()
+            Text(text).foregroundStyle(color)
+        }
+        .font(.caption)
+    }
+
+    private func stat(_ icon: String, _ value: String, _ unit: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon).frame(width: 14).foregroundStyle(.secondary)
+            Text(value).monospacedDigit()
+            Text(unit).foregroundStyle(.secondary)
+        }
+        .font(.caption)
+    }
+
+    private func disksCard(_ m: SystemMetrics) -> some View {
+        card("Disks", value: "R \(rate(m.diskReadMBps))  W \(rate(m.diskWriteMBps))") {
+            ForEach(volumes) { v in
+                Button { breakdown = v } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Image(systemName: v.isInternal ? "internaldrive" : "externaldrive").foregroundStyle(.secondary)
+                            Text(v.name).lineLimit(1)
+                            Spacer()
+                            Text("\(bytesText(v.freeBytes)) free").monospacedDigit().foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .font(.caption)
+                        ProgressView(value: v.fraction)
+                            .tint(v.fraction > 0.9 ? .red : v.fraction > 0.8 ? .yellow : .blue)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("\(bytesText(v.usedBytes)) used of \(bytesText(v.totalBytes)). Click for a breakdown.")
+            }
+        }
     }
 
     private func pressureColor(_ level: Int) -> Color { level >= 4 ? .red : level >= 2 ? .yellow : .green }
