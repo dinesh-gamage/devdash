@@ -33,6 +33,7 @@ final class RepositoriesState: ObservableObject {
     @Published var selectedID: UUID?
     @Published var editing: Repository?
     @Published var showingRoots = false
+    @Published var showingVPN = false
     @Published var toDelete: Repository?
     private var forward: Any?
 
@@ -80,6 +81,7 @@ struct RepositoriesSidebarView: View {
                 ToolbarButtonConfig(icon: "square.and.arrow.down", help: "Import") { state.importFile() },
                 ToolbarButtonConfig(icon: "square.and.arrow.up", help: "Export") { state.exportFile() },
                 ToolbarButtonConfig(icon: "folder.badge.gearshape", help: "Folders to scan") { state.showingRoots = true },
+                ToolbarButtonConfig(icon: "lock.shield", help: "VPN for private git hosts") { state.showingVPN = true },
             ],
             items: state.manager.repos,
             emptyState: EmptyStateConfig(
@@ -118,6 +120,7 @@ struct RepositoriesSidebarView: View {
         .alertQueue(state.alertQueue)
         .sheet(item: $state.editing) { RepositoryEditor(repo: $0) }
         .sheet(isPresented: $state.showingRoots) { ScanRootsEditor() }
+        .sheet(isPresented: $state.showingVPN) { VPNSettingsSheet() }
         .alert("Remove Repository", isPresented: Binding(get: { state.toDelete != nil }, set: { if !$0 { state.toDelete = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) {

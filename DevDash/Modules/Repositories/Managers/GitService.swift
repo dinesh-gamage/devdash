@@ -255,6 +255,7 @@ enum GitService {
     }
 
     static func deleteRemote(_ path: String, _ branches: [GitBranch]) async -> [String] {
+        if let e = await VPN.ensure(path: path, remotes: branches.compactMap(\.remote)) { return [e] }
         var errors: [String] = []
         for b in branches {
             guard let remote = b.remote else { continue }
@@ -276,11 +277,72 @@ enum GitService {
         }
     }
 
-    static func fetchAll(_ path: String) async throws -> String {
-        let r = await git(path, ["fetch", "--all", "--prune", "--tags"])
-        guard r.exitCode == 0 else { throw NSError(domain: "git", code: 1, userInfo: [NSLocalizedDescriptionKey: r.stderr]) }
-        return r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)   // git fetch reports on stderr
+    /// Fetches the given remotes, pruning deleted branches. Returns errors per remote.
+    static func fetch(_ path: String, remotes: [String]) async -> [String] {
+        if let e = await VPN.ensure(path: path, remotes: remotes) { return [e] }
+        var errors: [String] = []
+        for r in remotes {
+            let res = await git(path, ["fetch", "--prune", "--tags", r])
+            if res.exitCode != 0 { errors.append("\(r): \(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))") }
+        }
+        return errors
     }
+
+    /// Pulls the current branch, fast-forward only (never makes a merge commit).
+    static func pull(_ path: String) async throws -> String {
+        if let e = await VPN.ensure(path: path, remotes: nil) { throw err(e) }
+        let r = await git(path, ["pull", "--ff-only"])
+        guard r.exitCode == 0 else { throw err(r.stderr.isEmpty ? r.stdout : r.stderr) }
+        return r.stdout
+    }
+
+    /// Pushes the current branch. Without an upstream: to `remote` (default origin) and sets it.
+    static func push(_ path: String, remote: String? = nil) async throws {
+        if let e = await VPN.ensure(path: path, remotes: remote.map { [$0] }) { throw err(e) }
+        let branch = await git(path, ["branch", "--show-current"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !branch.isEmpty else { throw err("Not on a branch (detached HEAD). Create a branch first.") }
+        let hasUpstream = await git(path, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).exitCode == 0
+        let args = hasUpstream && remote == nil ? ["push"] : ["push", "-u", remote ?? "origin", branch]
+        let r = await git(path, args)
+        guard r.exitCode == 0 else { throw err(r.stderr) }
+    }
+
+    /// Commits the given files only (new and deleted files included).
+    /// `oldPaths` are the old names of renamed files: committed (as removed), but not added.
+    static func commit(_ path: String, message: String, files: [String], oldPaths: [String] = []) async throws {
+        _ = try await check(path, ["add", "-A", "--"] + files)
+        _ = try await check(path, ["commit", "-m", message, "--"] + files + oldPaths)
+    }
+
+    /// New branch from any branch or commit; optionally switch to it.
+    static func createBranch(_ path: String, name: String, from start: String, checkout: Bool) async throws {
+        if checkout { _ = try await check(path, ["switch", "--no-track", "-c", name, start]) }
+        else { _ = try await check(path, ["branch", "--no-track", name, start]) }
+    }
+
+    static func err(_ text: String) -> NSError {
+        NSError(domain: "git", code: 1, userInfo: [NSLocalizedDescriptionKey: text.trimmingCharacters(in: .whitespacesAndNewlines)])
+    }
+
+    /// Creates a local branch that follows a remote branch, without switching to it.
+    static func createLocal(_ path: String, from b: GitBranch) async throws {
+        _ = try await check(path, ["branch", "--track", b.shortName, b.name])
+    }
+
+    /// Checks out a remote branch's commit without making a local branch (detached HEAD).
+    static func checkoutDetached(_ path: String, _ b: GitBranch) async throws {
+        _ = try await check(path, ["switch", "--detach", b.name])
+    }
+
+    struct LastCommit { let hash: String; let subject: String; let author: String; let date: Date }
+
+    static func lastCommit(_ path: String) async -> LastCommit? {
+        let f = await git(path, ["log", "-1", "--format=%h%x1f%s%x1f%an%x1f%at"]).stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\u{1f}")
+        guard f.count == 4 else { return nil }
+        return LastCommit(hash: f[0], subject: f[1], author: f[2], date: Date(timeIntervalSince1970: Double(f[3]) ?? 0))
+    }
+
 
     /// The shared git folder (for a worktree, the main repository's), whether it sits inside `path`,
     /// and how many worktrees use it.
@@ -556,4 +618,69 @@ enum GitService {
 
 extension Int64 {
     var bytesText: String { ByteCountFormatter.string(fromByteCount: self, countStyle: .file) }
+}
+
+// MARK: - VPN
+
+/// Some git hosts sit behind a VPN. Before a network git call, if a remote's host is one of them,
+/// make sure the linked VPN service (Service Manager) runs: start it and wait while the user types the
+/// VPN password in its own prompt.
+@MainActor
+enum VPN {
+    static var manager: RepositoryManager { RepositoriesState.shared.manager }
+
+    /// The linked service, else a service with "vpn" in its name.
+    static var service: ServiceInfo? {
+        let list = ServiceManagerState.shared.manager.servicesList
+        if let id = manager.vpnServiceID { return list.first { $0.id == id } }
+        return list.first { $0.name.localizedCaseInsensitiveContains("vpn") }
+    }
+
+    static func host(of url: String) -> String {
+        Repository.originKey(url).components(separatedBy: "/").first ?? ""
+    }
+
+    static func needsVPN(_ url: String) -> Bool {
+        let h = host(of: url)
+        return !h.isEmpty && manager.vpnHosts.contains { h == $0.lowercased() || h.hasSuffix("." + $0.lowercased()) }
+    }
+
+    /// Hosts of the given remotes (all remotes when nil) that need the VPN.
+    static func needed(path: String, remotes: [String]?) async -> Bool {
+        let list = await GitService.remotes(path)
+        return list.filter { remotes == nil || remotes!.contains($0.name) }.contains { needsVPN($0.fetchURL) || needsVPN($0.pushURL) }
+    }
+
+    static func isUp() async -> Bool? {
+        guard let s = service, let rt = ServiceManagerState.shared.manager.getRuntime(id: s.id) else { return nil }
+        await rt.checkStatus()
+        return rt.isRunning
+    }
+
+    /// nil when fine to go on, else why not.
+    static func ensure(path: String, remotes: [String]?) async -> String? {
+        guard await needed(path: path, remotes: remotes) else { return nil }
+        return await ensureUp()
+    }
+
+    static func ensure(url: String) async -> String? {
+        needsVPN(url) ? await ensureUp() : nil
+    }
+
+    static func ensureUp() async -> String? {
+        guard let s = service, let rt = ServiceManagerState.shared.manager.getRuntime(id: s.id) else {
+            return "This remote needs the VPN, and no VPN service is linked. Link one in Repositories › VPN."
+        }
+        await rt.checkStatus()
+        if rt.isRunning { return nil }
+        RepositoriesState.shared.toastQueue.enqueue(message: "Starting \(s.name). Enter the VPN password if asked.")
+        if rt.processingAction == nil { rt.start() }
+        let deadline = Date().addingTimeInterval(120)
+        while Date() < deadline {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if rt.isRunning { try? await Task.sleep(nanoseconds: 2_000_000_000); return nil }   // give routes a moment
+            if rt.processingAction == nil && !rt.hasLiveProcess && rt.startFailed { break }
+        }
+        return "\(s.name) did not start. Open it in Service Manager for its logs."
+    }
 }

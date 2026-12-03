@@ -15,14 +15,21 @@ struct RepoStorageView: View {
     @ObservedObject private var state = RepositoriesState.shared
     @State private var report: StorageReport?
     @State private var busy: String?
-    @State private var showFree = false
-    @State private var trashKind: StorageReport.Kind?
+    @State private var branches: [String] = []
+    @State private var tags: [String] = []
+    @State private var remoteRefs: [String] = []
+    @State private var ask: Ask?
+    @State private var showBranches = false
+
+    /// One confirmation at a time.
+    enum Ask: String, Identifiable { case compact, tags, remoteRefs, dependencies, build; var id: String { rawValue } }
 
     private var path: String { repo.path ?? "" }
+    private var manager: RepositoryManager { state.manager }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 22) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     if let r = report {
                         Text(r.totalBytes.bytesText).font(.title.weight(.semibold).monospacedDigit())
@@ -32,23 +39,22 @@ struct RepoStorageView: View {
                     }
                     if let busy { ProgressView().controlSize(.small); Text(busy).font(.caption).foregroundColor(.secondary) }
                     Spacer()
-                    Button { showFree = true } label: { Label("Free Up Space…", systemImage: "externaldrive.badge.minus") }
-                        .disabled(report == nil || busy != nil)
                     VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Measure again") { Task { await analyze() } }
                 }
                 if let r = report {
                     if !r.gitDirInside {
-                        Label("This folder is a worktree. Its Git history is in \(r.gitDir), shared with \(r.worktrees - 1) other worktree\(r.worktrees == 2 ? "" : "s").",
+                        Label("This folder is a worktree. Its Git history is in \(r.gitDir), shared with \(r.worktrees - 1) other worktree\(r.worktrees == 2 ? "" : "s"). Branches, tags and history changes below apply to all of them.",
                               systemImage: "info.circle")
                             .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     bar(r)
                     VStack(spacing: 0) {
                         ForEach(r.parts) { part in
-                            partRow(part, of: r.totalBytes)
+                            PartRow(part: part, total: r.totalBytes, root: path) { EmptyView() }
                             Divider()
                         }
                     }
+                    freeUp(r)
                     largest("Largest files in history", r.historyLargest,
                             "Committed on some branch at some point. They stay in Git history even after deletion. Removing them needs a history rewrite (git filter-repo), and everyone must clone again.",
                             history: true)
@@ -61,15 +67,102 @@ struct RepoStorageView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { await analyze() }
-        .sheet(isPresented: $showFree) {
-            if let r = report { FreeUpSpaceSheet(repo: repo, report: r) { Task { await analyze() } } }
+        .sheet(isPresented: $showBranches) {
+            DeleteBranchesSheet(repo: repo, names: branches) { Task { await analyze() } }
         }
-        .alert(item: $trashKind) { k in
-            Alert(title: Text("Move \(k.title.lowercased()) to the Trash?"),
-                  message: Text((report?.part(k)?.items.map(\.path).prefix(8).joined(separator: "\n") ?? "")
-                                + "\n\n" + (k == .dependencies ? "Install again to restore them." : "Build again to make them.")),
-                  primaryButton: .destructive(Text("Move to Trash")) { Task { await trash(k) } }, secondaryButton: .cancel())
+        .alert(item: $ask) { a in alert(a) }
+    }
+
+    // MARK: Free up space
+
+    /// Each way to free space, with what it removes and its own button. Nothing runs until its button is pressed.
+    private func freeUp(_ r: StorageReport) -> some View {
+        let loose = r.part(.loose)?.bytes ?? 0
+        let deps = r.part(.dependencies)?.bytes ?? 0
+        let build = r.part(.build)?.bytes ?? 0
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Ways to free up space").font(AppTheme.h3).padding(.bottom, 4)
+            Text("Nothing runs until you press its button. Each one asks first.").font(.caption).foregroundColor(.secondary).padding(.bottom, 8)
+            way("Compact the history", loose > 0 ? "\(loose.bytesText) of leftovers" : "No leftovers now",
+                "Removes leftovers and the data of deleted branches and tags, then repacks. Run it after the deletes below.",
+                "Compact", enabled: true) { ask = .compact }
+            way("Delete local branches", "\(branches.count) can be deleted",
+                "Every branch on this Mac except protected ones and checked-out ones. You pick which. Branches with commits on no remote need typing to confirm.",
+                "Choose…", enabled: !branches.isEmpty) { showBranches = true }
+            way("Delete local tags", "\(tags.count) tags",
+                "Tags that are also on the remote come back with the next Fetch. Tags only on this Mac are lost.",
+                "Delete…", enabled: !tags.isEmpty) { ask = .tags }
+            way("Forget unused remote branches", "\(remoteRefs.count) remote branches",
+                "Remote branches no local branch follows. Nothing changes on the server. They come back with the next Fetch.",
+                "Forget…", enabled: !remoteRefs.isEmpty) { ask = .remoteRefs }
+            way("Move installed dependencies to the Trash", deps > 0 ? deps.bytesText : "None",
+                "node_modules, packages and similar. Install again to restore them.",
+                "Move to Trash…", enabled: deps > 0) { ask = .dependencies }
+            way("Move build output to the Trash", build > 0 ? build.bytesText : "None",
+                "bin, obj, dist, build and caches. A build makes them again.",
+                "Move to Trash…", enabled: build > 0) { ask = .build }
         }
+        .padding(14)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func way(_ title: String, _ amount: String, _ hint: String, _ button: String, enabled: Bool, _ action: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.callout.weight(.semibold))
+                        Text(amount).font(.caption).foregroundColor(.secondary)
+                    }
+                    Text(hint).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Button(button, action: action).disabled(!enabled || busy != nil)
+            }
+            .padding(.vertical, 8)
+            Divider()
+        }
+    }
+
+    private func alert(_ a: Ask) -> Alert {
+        let r = report
+        switch a {
+        case .compact:
+            return Alert(title: Text("Compact the history?"), message: Text("Removes leftovers and repacks. Can take a minute on big repositories. Old reflog entries are dropped, so undoing recent resets is no longer possible."),
+                         primaryButton: .default(Text("Compact")) { Task { await work("Compacting…") { let f = await GitService.cleanUp(path); return "Compact freed \(f.bytesText)" } } },
+                         secondaryButton: .cancel())
+        case .tags:
+            return Alert(title: Text("Delete \(tags.count) local tags?"), message: Text("Tags only on this Mac are lost. Run Compact afterwards to get the space back."),
+                         primaryButton: .destructive(Text("Delete Tags")) { Task { await work("Deleting tags…") { await GitService.deleteTags(path, tags); return "Deleted \(tags.count) tags" } } },
+                         secondaryButton: .cancel())
+        case .remoteRefs:
+            return Alert(title: Text("Forget \(remoteRefs.count) remote branches?"), message: Text("Only this clone forgets them. They come back with the next Fetch. Run Compact afterwards to get the space back."),
+                         primaryButton: .destructive(Text("Forget")) { Task { await work("Forgetting remote branches…") { await GitService.deleteRefs(path, remoteRefs); return "Forgot \(remoteRefs.count) remote branches" } } },
+                         secondaryButton: .cancel())
+        case .dependencies, .build:
+            let kind: StorageReport.Kind = a == .dependencies ? .dependencies : .build
+            let items = r?.part(kind)?.items ?? []
+            return Alert(title: Text("Move \(items.count) folders to the Trash?"),
+                         message: Text(items.prefix(8).map(\.path).joined(separator: "\n") + (items.count > 8 ? "\n…" : "")
+                                       + "\n\n" + (a == .dependencies ? "Install again to restore them." : "Build again to make them.")),
+                         primaryButton: .destructive(Text("Move to Trash")) {
+                             Task {
+                                 await work("Moving to the Trash…") {
+                                     let errors = FileTrash.trash(items.map(\.path), in: path)
+                                     if !errors.isEmpty { state.alertQueue.enqueue(title: "Some Folders Were Not Moved", message: errors.joined(separator: "\n")) }
+                                     return "Moved to the Trash. Empty the Trash to get the space back."
+                                 }
+                             }
+                         }, secondaryButton: .cancel())
+        }
+    }
+
+    private func work(_ label: String, _ job: () async -> String) async {
+        busy = label
+        let msg = await job()
+        state.toastQueue.enqueue(message: msg)
+        busy = nil
+        await analyze()
     }
 
     // MARK: Parts
@@ -89,19 +182,6 @@ struct RepoStorageView: View {
         .clipShape(RoundedRectangle(cornerRadius: 4))
     }
 
-    private func partRow(_ p: StorageReport.Part, of total: Int64) -> some View {
-        PartRow(part: p, total: total, root: path) {
-            switch p.kind {
-            case .loose:
-                Button("Compact") { Task { await compact() } }.disabled(busy != nil)
-            case .dependencies, .build:
-                Button("Move to Trash") { trashKind = p.kind }.disabled(busy != nil)
-            default:
-                EmptyView()
-            }
-        }
-    }
-
     private func largest(_ title: String, _ items: [StorageReport.Item], _ hint: String, history: Bool) -> some View {
         DisclosureGroup {
             VStack(alignment: .leading, spacing: 6) {
@@ -114,8 +194,9 @@ struct RepoStorageView: View {
                         if item.removed { Badge("not in the code now", variant: .warning) }
                         Spacer()
                         if !history {
-                            Button { reveal(item.path) } label: { Image(systemName: "folder") }
-                                .buttonStyle(.plain).foregroundColor(.secondary).help("Show in Finder")
+                            IconAction("folder", "Show in Finder") {
+                                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (path as NSString).appendingPathComponent(item.path))])
+                            }
                         }
                     }
                 }
@@ -126,32 +207,16 @@ struct RepoStorageView: View {
         }
     }
 
-    // MARK: Actions
-
     private func analyze() async {
         busy = "Measuring…"
         report = await GitService.storage(path)
+        let r = await GitService.branches(path)
+        let inUse = await GitService.checkedOutBranches(path)
+        branches = r.branches.filter { !$0.isRemote && !$0.isCurrent && !inUse.contains($0.shortName) && !manager.isProtected($0.shortName, in: repo) }
+            .map(\.shortName)
+        tags = await GitService.tags(path)
+        remoteRefs = await GitService.unusedRemoteRefs(path)
         busy = nil
-    }
-
-    private func compact() async {
-        busy = "Compacting…"
-        let freed = await GitService.cleanUp(path)
-        state.toastQueue.enqueue(message: "Compact freed \(freed.bytesText)")
-        await analyze()
-    }
-
-    private func trash(_ k: StorageReport.Kind) async {
-        guard let items = report?.part(k)?.items else { return }
-        busy = "Moving to Trash…"
-        let errors = FreeUpSpaceSheet.trash(items.map(\.path), in: path)
-        if !errors.isEmpty { state.alertQueue.enqueue(title: "Some Items Were Not Moved", message: errors.joined(separator: "\n")) }
-        state.toastQueue.enqueue(message: "Moved to Trash. Empty the Trash to free the space.")
-        await analyze()
-    }
-
-    private func reveal(_ rel: String) {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (path as NSString).appendingPathComponent(rel))])
     }
 }
 
@@ -207,164 +272,87 @@ private struct PartRow<Action: View>: View {
     }
 }
 
-// MARK: - Free up space
+// MARK: - Delete branches
 
-/// Everything that frees space, in one place. Protected and current branches are never touched.
-/// Branches with commits on no remote need the word "delete" typed first.
-struct FreeUpSpaceSheet: View {
+/// Pick local branches to delete. Branches with commits on no remote are marked and need "delete" typed.
+struct DeleteBranchesSheet: View {
     @Environment(\.dismiss) private var dismiss
     let repo: Repository
-    let report: StorageReport
+    let names: [String]
     let onDone: () -> Void
-
-    @State private var branches: [String] = []
+    @State private var picked: Set<String> = []
     @State private var unpushed: [String: Int] = [:]
-    @State private var tags: [String] = []
-    @State private var remoteRefs: [String] = []
     @State private var loaded = false
-
-    @State private var delBranches = false
-    @State private var delTags = false
-    @State private var delRemote = false
-    @State private var compact = true
-    @State private var trashDeps = false
-    @State private var trashBuild = false
     @State private var typed = ""
-    @State private var working: String?
+    @State private var working = false
 
     private var path: String { repo.path ?? "" }
-    private var manager: RepositoryManager { RepositoriesState.shared.manager }
-    private var risky: [String] { branches.filter { (unpushed[$0] ?? 0) > 0 } }
-    private var needsTyping: Bool { delBranches && !risky.isEmpty }
-    private var removesRefs: Bool { (delBranches && !branches.isEmpty) || (delTags && !tags.isEmpty) || (delRemote && !remoteRefs.isEmpty) }
-    private var anything: Bool { removesRefs || compact || (trashDeps && deps > 0) || (trashBuild && build > 0) }
-    private var deps: Int64 { report.part(.dependencies)?.bytes ?? 0 }
-    private var build: Int64 { report.part(.build)?.bytes ?? 0 }
+    private var risky: [String] { picked.filter { (unpushed[$0] ?? 0) > 0 }.sorted() }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Free up space in \(repo.name)").font(.headline)
-            if !report.gitDirInside {
-                Label("This folder is a worktree. Branches, tags and history are shared with \(report.worktrees - 1) other worktree\(report.worktrees == 2 ? "" : "s"). Branches checked out there are kept.",
-                      systemImage: "info.circle")
-                    .font(.caption).foregroundColor(.orange).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Delete local branches").font(.headline)
+            Text("Copies on the remote stay. Protected and checked-out branches are not listed.").font(.caption).foregroundColor(.secondary)
+            HStack {
+                Button("All") { picked = Set(names) }.buttonStyle(.link)
+                Button("Only fully pushed") { picked = Set(names.filter { (unpushed[$0] ?? 0) == 0 }) }.buttonStyle(.link)
+                Button("None") { picked = [] }.buttonStyle(.link)
             }
-            if !loaded {
-                ProgressView().frame(maxWidth: .infinity)
-            } else {
-                Text("Git").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                option($delBranches, "Delete local branches (\(branches.count))",
-                       "Every branch on this Mac except protected ones and the one checked out. Copies on the remote stay.",
-                       disabled: branches.isEmpty)
-                if delBranches && !risky.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label("\(risky.count) of them have commits that are on no remote. Those commits will be lost.", systemImage: "exclamationmark.triangle.fill")
-                            .font(.caption.weight(.medium)).foregroundColor(.orange)
-                        Text(risky.map { "\($0) (\(unpushed[$0]!))" }.joined(separator: ", "))
-                            .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary).lineLimit(4)
+            .font(.caption)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(names, id: \.self) { n in
+                        Toggle(isOn: Binding(get: { picked.contains(n) }, set: { if $0 { picked.insert(n) } else { picked.remove(n) } })) {
+                            HStack(spacing: 6) {
+                                Text(n).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                                if let u = unpushed[n], u > 0 { Badge("\(u) not pushed", variant: .warning) }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
                     }
-                    .padding(.leading, 22)
                 }
-                option($delTags, "Delete local tags (\(tags.count))",
-                       "Tags that are also on the remote come back with the next Fetch. Tags only on this Mac are lost.",
-                       disabled: tags.isEmpty)
-                option($delRemote, "Forget remote branches you don't use (\(remoteRefs.count))",
-                       "Remote branches no local branch follows. Nothing changes on the server. They come back with the next Fetch.",
-                       disabled: remoteRefs.isEmpty)
-                option(Binding(get: { compact || removesRefs }, set: { compact = $0 }), "Compact the history",
-                       "Removes leftovers (\((report.part(.loose)?.bytes ?? 0).bytesText) now) and the data of whatever was deleted above, then repacks. Can take a minute.",
-                       disabled: removesRefs)
-                Text("Files").font(.caption.weight(.semibold)).foregroundColor(.secondary).padding(.top, 4)
-                option($trashDeps, "Move installed dependencies to the Trash (\(deps.bytesText))",
-                       "node_modules, packages and similar. Install again to restore them.", disabled: deps == 0)
-                option($trashBuild, "Move build output to the Trash (\(build.bytesText))",
-                       "bin, obj, dist, build and caches. A build makes them again.", disabled: build == 0)
-                Text("Protected branches and the checked-out branch are always kept. Uncommitted files are never touched.")
-                    .font(.caption).foregroundColor(.secondary)
-                if needsTyping {
-                    TypeToConfirm(word: "delete", text: $typed)
-                }
+            }
+            .frame(height: 260)
+            .overlay { if !loaded { ProgressView() } }
+            if !risky.isEmpty {
+                Label("\(risky.count) picked branch\(risky.count == 1 ? " has" : "es have") commits on no remote. Those commits will be lost.",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.medium)).foregroundColor(.orange)
+                TypeToConfirm(word: "delete", text: $typed)
             }
             HStack {
-                if let working { ProgressView().controlSize(.small); Text(working).font(.caption) }
+                if working { ProgressView().controlSize(.small) }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working != nil)
-                Button("Free Up Space") { Task { await run() } }
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Delete \(picked.count)") { Task { await run() } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!loaded || working != nil || !anything || (needsTyping && typed != "delete"))
+                    .disabled(picked.isEmpty || working || (!risky.isEmpty && typed != "delete"))
             }
         }
         .padding(20)
-        .frame(width: 560)
-        .task { await load() }
-    }
-
-    private func option(_ on: Binding<Bool>, _ title: String, _ hint: String, disabled: Bool) -> some View {
-        Toggle(isOn: on) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                Text(hint).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
+        .frame(width: 520)
+        .task {
+            for n in names { unpushed[n] = await GitService.unpushedCount(path, branch: n) }
+            picked = Set(names.filter { (unpushed[$0] ?? 0) == 0 })
+            loaded = true
         }
-        .toggleStyle(.checkbox)
-        .disabled(disabled || working != nil)
-    }
-
-    private func load() async {
-        let r = await GitService.branches(path)
-        let inUse = await GitService.checkedOutBranches(path)
-        branches = r.branches.filter { !$0.isRemote && !$0.isCurrent && !inUse.contains($0.shortName) && !manager.isProtected($0.shortName, in: repo) }
-            .map(\.shortName)
-        for b in branches { unpushed[b] = await GitService.unpushedCount(path, branch: b) }
-        tags = await GitService.tags(path)
-        remoteRefs = await GitService.unusedRemoteRefs(path)
-        loaded = true
     }
 
     private func run() async {
+        working = true
+        let list = picked.sorted()
+        let errors = await GitService.deleteLocal(path, list)
+        working = false
         let state = RepositoriesState.shared
-        let dir = await GitService.gitDir(path)
-        func size() async -> Int64 { await GitService.duBytes(path) + (dir.inside ? 0 : await GitService.duBytes(dir.dir)) }
-        let before = await size()
-        var notes: [String] = [], errors: [String] = []
-        if delBranches && !branches.isEmpty {
-            working = "Deleting \(branches.count) branches…"
-            let errs = await GitService.deleteLocal(path, branches)
-            errors += errs
-            notes.append("\(branches.count - errs.count) branches deleted")
-        }
-        if delTags && !tags.isEmpty {
-            working = "Deleting \(tags.count) tags…"
-            await GitService.deleteTags(path, tags)
-            notes.append("\(tags.count) tags deleted")
-        }
-        if delRemote && !remoteRefs.isEmpty {
-            working = "Forgetting \(remoteRefs.count) remote branches…"
-            await GitService.deleteRefs(path, remoteRefs)
-            notes.append("\(remoteRefs.count) remote branches forgotten")
-        }
-        if compact || removesRefs {
-            working = "Compacting…"
-            _ = await GitService.cleanUp(path)
-        }
-        var trashed = false
-        for (on, kind) in [(trashDeps, StorageReport.Kind.dependencies), (trashBuild, .build)] where on {
-            guard let items = report.part(kind)?.items, !items.isEmpty else { continue }
-            working = "Moving \(kind.title.lowercased()) to the Trash…"
-            errors += Self.trash(items.map(\.path), in: path)
-            trashed = true
-        }
-        let after = await size()
-        working = nil
-        notes.insert("Freed \(max(0, before - after).bytesText)", at: 0)
-        if trashed { notes.append("empty the Trash to get the space back") }
-        state.toastQueue.enqueue(message: notes.joined(separator: ", "))
-        if !errors.isEmpty { state.alertQueue.enqueue(title: "Some Steps Failed", message: errors.joined(separator: "\n")) }
+        state.toastQueue.enqueue(message: "Deleted \(list.count - errors.count) branches. Compact to get the space back.")
+        if !errors.isEmpty { state.alertQueue.enqueue(title: "Some Branches Were Not Deleted", message: errors.joined(separator: "\n")) }
         onDone()
         dismiss()
     }
+}
 
-    /// Moves repo-relative paths to the Trash. Only paths inside the repository. Returns errors.
+enum FileTrash {
+    /// Moves repo-relative paths to the Trash. Only paths inside the repository, never .git. Returns errors.
     static func trash(_ rels: [String], in root: String) -> [String] {
         let rootURL = URL(fileURLWithPath: root).standardizedFileURL
         var errors: [String] = []

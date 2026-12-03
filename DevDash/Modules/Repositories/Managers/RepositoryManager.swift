@@ -109,6 +109,16 @@ final class RepositoryManager: ObservableObject {
     }
     private static let protectedKey = "repositories.protectedBranches"
 
+    /// Service (in Service Manager) that brings up the VPN, and the git hosts behind it.
+    @Published var vpnServiceID: UUID? {
+        didSet { UserDefaults.standard.set(vpnServiceID?.uuidString, forKey: Self.vpnServiceKey) }
+    }
+    @Published var vpnHosts: [String] {
+        didSet { UserDefaults.standard.set(vpnHosts, forKey: Self.vpnHostsKey) }
+    }
+    private static let vpnServiceKey = "repositories.vpnService"
+    private static let vpnHostsKey = "repositories.vpnHosts"
+
     private static let key = "repositories"
     private static let rootsKey = "repositories.roots"
     private static let maxDepth = 20
@@ -120,6 +130,8 @@ final class RepositoryManager: ObservableObject {
         repos = StorageManager.shared.load(forKey: Self.key) ?? []
         protectedPatterns = UserDefaults.standard.stringArray(forKey: Self.protectedKey)
             ?? ["main", "master", "develop", "dev", "release/*"]
+        vpnHosts = UserDefaults.standard.stringArray(forKey: Self.vpnHostsKey) ?? ["source.iviva.com"]
+        vpnServiceID = UserDefaults.standard.string(forKey: Self.vpnServiceKey).flatMap(UUID.init)
     }
 
     // MARK: Protected branches

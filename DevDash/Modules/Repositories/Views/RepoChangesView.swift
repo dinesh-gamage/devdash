@@ -44,6 +44,45 @@ enum VSCode {
     }
 }
 
+/// A folder or file row in the changes tree. Single-child folder chains are joined ("src/app").
+struct ChangeNode: Identifiable {
+    let id: String
+    let name: String
+    let depth: Int
+    let change: GitChange?
+    let files: [String]      // every file path under a folder
+
+    static func flatten(_ changes: [GitChange], collapsed: Set<String>) -> [ChangeNode] {
+        final class Dir { var dirs: [String: Dir] = [:]; var files: [GitChange] = [] }
+        let root = Dir()
+        for c in changes {
+            var d = root
+            for part in c.path.split(separator: "/").dropLast().map(String.init) {
+                if d.dirs[part] == nil { d.dirs[part] = Dir() }
+                d = d.dirs[part]!
+            }
+            d.files.append(c)
+        }
+        func all(_ d: Dir) -> [String] { d.files.map(\.path) + d.dirs.values.flatMap(all) }
+        var out: [ChangeNode] = []
+        func walk(_ d: Dir, _ prefix: String, _ depth: Int) {
+            for key in d.dirs.keys.sorted() {
+                var name = key, sub = d.dirs[key]!, path = prefix + key
+                while sub.files.isEmpty, sub.dirs.count == 1, let (k, next) = sub.dirs.first {
+                    name += "/" + k; path += "/" + k; sub = next
+                }
+                out.append(ChangeNode(id: path + "/", name: name, depth: depth, change: nil, files: all(sub)))
+                if !collapsed.contains(path + "/") { walk(sub, path + "/", depth + 1) }
+            }
+            for f in d.files.sorted(by: { $0.path < $1.path }) {
+                out.append(ChangeNode(id: f.path, name: (f.path as NSString).lastPathComponent, depth: depth, change: f, files: [f.path]))
+            }
+        }
+        walk(root, "", 0)
+        return out
+    }
+}
+
 struct RepoChangesView: View {
     let repo: Repository
     @ObservedObject private var state = RepositoriesState.shared
@@ -51,13 +90,20 @@ struct RepoChangesView: View {
     @State private var selected: GitChange?
     @State private var diff = ""
     @State private var loading = true
+    @State private var collapsed: Set<String> = []
+    @State private var included: Set<String> = []
+    @State private var message = ""
+    @State private var busy: String?
 
     private var path: String { repo.path ?? "" }
 
     var body: some View {
         HSplitView {
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 8) {
+                    Toggle("", isOn: Binding(get: { !changes.isEmpty && included.count == changes.count },
+                                             set: { included = $0 ? Set(changes.map(\.path)) : [] }))
+                        .toggleStyle(.checkbox).labelsHidden().help("Include all in the commit")
                     Text(changes.isEmpty ? "No changes" : "\(changes.count) changed file\(changes.count == 1 ? "" : "s")")
                         .font(.callout.weight(.semibold))
                     Spacer()
@@ -65,28 +111,17 @@ struct RepoChangesView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 Divider()
-                List(changes, selection: Binding(get: { selected?.id }, set: { id in select(changes.first { $0.id == id }) })) { c in
-                    HStack(spacing: 8) {
-                        Text(c.label).font(.caption2.weight(.semibold)).foregroundColor(color(c)).frame(width: 58, alignment: .leading)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text((c.path as NSString).lastPathComponent).font(.callout).lineLimit(1)
-                            let dir = (c.path as NSString).deletingLastPathComponent
-                            if !dir.isEmpty { Text(dir).font(.caption2).foregroundColor(.secondary).lineLimit(1).truncationMode(.head) }
-                        }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(ChangeNode.flatten(changes, collapsed: collapsed)) { node($0) }
                     }
-                    .tag(c.id)
-                    .contextMenu {
-                        Button("Open in VS Code") { openFile(c) }
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (path as NSString).appendingPathComponent(c.path))])
-                        }
-                        Button("Copy Path") { copyToPasteboard(c.path) }
-                    }
+                    .padding(.vertical, 4)
                 }
-                .listStyle(.sidebar)
                 .overlay { if loading { ProgressView() } else if changes.isEmpty { Text("Working tree is clean").foregroundColor(.secondary) } }
+                Divider()
+                commitBox
             }
-            .frame(minWidth: 220, idealWidth: 280, maxWidth: 420)
+            .frame(minWidth: 240, idealWidth: 320, maxWidth: 460)
 
             VStack(spacing: 0) {
                 if let c = selected {
@@ -109,6 +144,59 @@ struct RepoChangesView: View {
         .task { await load() }
     }
 
+    private func node(_ n: ChangeNode) -> some View {
+        let on = n.files.allSatisfy(included.contains)
+        return HStack(spacing: 6) {
+            Toggle("", isOn: Binding(get: { on }, set: { v in
+                if v { included.formUnion(n.files) } else { included.subtract(n.files) }
+            }))
+            .toggleStyle(.checkbox).labelsHidden()
+            if let c = n.change {
+                Image(systemName: "doc").foregroundColor(.secondary).font(.caption)
+                Text(n.name).font(.callout).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text(c.label).font(.caption2.weight(.semibold)).foregroundColor(color(c))
+            } else {
+                Image(systemName: collapsed.contains(n.id) ? "chevron.right" : "chevron.down").font(.caption2).foregroundColor(.secondary).frame(width: 10)
+                Image(systemName: "folder.fill").foregroundColor(.secondary).font(.caption)
+                Text(n.name).font(.callout).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 4)
+                Text("\(n.files.count)").font(.caption2).foregroundColor(.secondary)
+            }
+        }
+        .padding(.leading, CGFloat(n.depth) * 14 + 10)
+        .padding(.trailing, 10)
+        .padding(.vertical, 3)
+        .background(n.change != nil && n.change?.id == selected?.id ? Color.accentColor.opacity(0.2) : .clear)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if let c = n.change { select(c) }
+            else if collapsed.contains(n.id) { collapsed.remove(n.id) } else { collapsed.insert(n.id) }
+        }
+        .contextMenu {
+            if let c = n.change {
+                Button("Open in VS Code") { openFile(c) }
+                Button("Show in Finder") { reveal(c.path) }
+                Button("Copy Path") { copyToPasteboard(c.path) }
+            }
+        }
+    }
+
+    private var commitBox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField("Commit message", text: $message, axis: .vertical)
+                .lineLimit(2...5).textFieldStyle(.roundedBorder)
+            HStack {
+                if let busy { ProgressView().controlSize(.small); Text(busy).font(.caption).foregroundColor(.secondary) }
+                Spacer()
+                Button("Commit \(included.count) File\(included.count == 1 ? "" : "s")") { Task { await commit() } }
+                    .disabled(included.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy != nil)
+                    .help("Commits only the ticked files")
+            }
+        }
+        .padding(10)
+    }
+
     private func color(_ c: GitChange) -> Color {
         switch c.label {
         case "New", "Added": .green
@@ -120,9 +208,25 @@ struct RepoChangesView: View {
 
     private func load() async {
         loading = true
+        let old = Set(changes.map(\.path))
         changes = await GitService.changes(path)
+        // New files start ticked; files the user unticked stay unticked.
+        included = included.intersection(changes.map(\.path)).union(changes.map(\.path).filter { !old.contains($0) })
         loading = false
         if let s = selected, let again = changes.first(where: { $0.id == s.id }) { select(again) } else { select(changes.first) }
+    }
+
+    private func commit() async {
+        let picked = changes.filter { included.contains($0.path) }
+        busy = "Committing…"
+        do {
+            try await GitService.commit(path, message: message.trimmingCharacters(in: .whitespacesAndNewlines),
+                                        files: picked.map(\.path), oldPaths: picked.compactMap(\.oldPath))
+            message = ""
+            state.toastQueue.enqueue(message: "Committed \(included.count) file\(included.count == 1 ? "" : "s")")
+        } catch { state.alertQueue.enqueue(title: "Commit Failed", message: error.localizedDescription) }
+        busy = nil
+        await load()
     }
 
     private func select(_ c: GitChange?) {
@@ -130,6 +234,10 @@ struct RepoChangesView: View {
         diff = ""
         guard let c else { return }
         Task { diff = await GitService.diff(path, c) }
+    }
+
+    private func reveal(_ rel: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (path as NSString).appendingPathComponent(rel))])
     }
 
     private func openFile(_ c: GitChange) {

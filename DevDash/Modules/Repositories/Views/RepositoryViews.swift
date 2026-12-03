@@ -14,6 +14,11 @@ struct RepositoryDetailView: View {
     @ObservedObject private var state = RepositoriesState.shared
     @State private var tab = RepoTab.overview
     @State private var status: GitStatus?
+    @State private var last: GitService.LastCommit?
+    @State private var remotes: [GitRemote] = []
+    @State private var fetching: String?
+    @State private var showAddRemote = false
+    @State private var removeRemote: GitRemote?
     @State private var confirmTrash = false
 
     private var manager: RepositoryManager { state.manager }
@@ -49,7 +54,19 @@ struct RepositoryDetailView: View {
             case .storage: RepoStorageView(repo: repo)
             }
         }
-        .task(id: tab) { if repo.isCloned, let p = repo.path { status = await GitService.status(p) } }
+        .task(id: tab) { await refresh() }
+        .sheet(isPresented: $showAddRemote) { AddRemoteSheet(path: repo.path ?? "") { Task { await refresh() } } }
+        .alert(item: $removeRemote) { r in
+            Alert(title: Text("Remove remote '\(r.name)'?"), message: Text("Only this clone forgets it. Nothing changes on the server."),
+                  primaryButton: .destructive(Text("Remove")) {
+                      Task {
+                          do { _ = try await GitService.check(repo.path ?? "", ["remote", "remove", r.name]) } catch {
+                              state.alertQueue.enqueue(title: "Couldn't Remove Remote", message: error.localizedDescription)
+                          }
+                          await refresh()
+                      }
+                  }, secondaryButton: .cancel())
+        }
         .alert("Move the folder to the Trash?", isPresented: $confirmTrash) {
             Button("Cancel", role: .cancel) {}
             Button("Move to Trash", role: .destructive) {
@@ -62,14 +79,22 @@ struct RepositoryDetailView: View {
         }
     }
 
+    private func refresh() async {
+        guard repo.isCloned, let p = repo.path else { return }
+        status = await GitService.status(p)
+        last = await GitService.lastCommit(p)
+        remotes = await GitService.remotes(p)
+    }
+
     private var overview: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                VStack(alignment: .leading, spacing: 8) {
-                    infoRow("link", repo.origin.isEmpty ? "No origin" : repo.origin, copyable: !repo.origin.isEmpty)
-                    infoRow("folder", repo.path ?? "No local folder", copyable: repo.path != nil)
-                    if let status { statusRow(status) }
-                    if repo.isCloned { workspaceRow }
+            VStack(alignment: .leading, spacing: 16) {
+                if repo.isCloned { actionBar }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 380), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
+                    if repo.isCloned, let status { statusCard(status) }
+                    if repo.isCloned { remotesCard }
+                    locationCard
+                    if repo.isCloned { workspaceCard }
                 }
                 notes
                 envSection
@@ -79,32 +104,165 @@ struct RepositoryDetailView: View {
         }
     }
 
-    /// Branch, ahead/behind, uncommitted changes, stashes.
-    private func statusRow(_ s: GitStatus) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.branch").foregroundColor(.secondary).frame(width: 18)
-            Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.callout, design: .monospaced))
-            if let up = s.upstream {
-                Text("→ \(up)").font(.callout).foregroundColor(.secondary)
-                if s.ahead > 0 { Badge("↑\(s.ahead) to push", variant: .primary) }
-                if s.behind > 0 { Badge("↓\(s.behind) to pull", variant: .warning) }
-            } else if !s.detached {
-                Badge("no upstream", variant: .secondary)
+    // MARK: Cards
+
+    private func card<Content: View, Trailing: View>(_ title: String, _ icon: String, @ViewBuilder trailing: () -> Trailing,
+                                                      @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundColor(.secondary)
+                Text(title).font(.callout.weight(.semibold))
+                Spacer()
+                trailing()
             }
-            if s.changed + s.untracked > 0 {
-                Button { tab = .changes } label: {
-                    HStack(spacing: 4) {
-                        if s.changed > 0 { Badge("\(s.changed) changed", variant: .warning) }
-                        if s.untracked > 0 { Badge("\(s.untracked) new", variant: .secondary) }
-                        Text("View").font(.caption)
+            content()
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func card<Content: View>(_ title: String, _ icon: String, @ViewBuilder _ content: () -> Content) -> some View {
+        card(title, icon, trailing: { EmptyView() }, content)
+    }
+
+    /// Open in VS Code / Finder / Terminal, and copy.
+    private var actionBar: some View {
+        let path = repo.path ?? ""
+        return HStack(spacing: 8) {
+            Button { openInVSCode([VSCode.target(for: repo) ?? path]) } label: {
+                Label(repo.workspace.map { "VS Code (\((($0 as NSString).lastPathComponent as NSString).deletingPathExtension))" } ?? "VS Code",
+                      systemImage: "chevron.left.forwardslash.chevron.right")
+            }
+            .help(repo.workspace == nil ? "Open the folder in VS Code" : "Open the linked workspace in VS Code")
+            Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } label: { Label("Finder", systemImage: "folder") }
+            Button { terminal("cd \(ShellCommand.quote(path))") } label: { Label("Terminal", systemImage: "terminal") }
+            Menu {
+                Button("Folder Path") { copyToPasteboard(path) }
+                Button("cd Command") { copyToPasteboard("cd \(ShellCommand.quote(path))") }
+                if !repo.origin.isEmpty {
+                    Button("Origin URL") { copyToPasteboard(repo.origin) }
+                    Button("Clone Command") { copyToPasteboard(repo.cloneCommand) }
+                }
+                if let b = status?.branch, !b.isEmpty { Button("Branch Name (\(b))") { copyToPasteboard(b) } }
+                if let h = last?.hash { Button("Last Commit Hash (\(h))") { copyToPasteboard(h) } }
+            } label: { Label("Copy", systemImage: "doc.on.doc") }
+            .fixedSize()
+        }
+        .controlSize(.large)
+    }
+
+    private func statusCard(_ s: GitStatus) -> some View {
+        card("Status", "arrow.triangle.branch") {
+            HStack(spacing: 6) {
+                Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.body, design: .monospaced).weight(.medium)).lineLimit(1)
+                IconAction("doc.on.doc", "Copy branch name") { copyToPasteboard(s.branch) }
+            }
+            if !s.detached && !remotes.isEmpty {
+                HStack(spacing: 8) {
+                    Button { Task { await sync("Pulling…") { _ = try await GitService.pull(repo.path ?? "") } } } label: { Label("Pull", systemImage: "arrow.down") }
+                        .help("Fast-forward only, never a merge commit")
+                    Button { Task { await sync("Pushing…") { try await GitService.push(repo.path ?? "") } } } label: { Label("Push", systemImage: "arrow.up") }
+                        .help(s.upstream == nil ? "Push to origin and set the upstream" : "Push to \(s.upstream!)")
+                    if let fetching { ProgressView().controlSize(.small); Text(fetching).font(.caption).foregroundColor(.secondary) }
+                }
+                .disabled(fetching != nil)
+            }
+            if let up = s.upstream {
+                HStack(spacing: 6) {
+                    Text("Follows \(up)").font(.callout).foregroundColor(.secondary)
+                    if s.ahead == 0 && s.behind == 0 { Text("· in sync").font(.callout).foregroundColor(.secondary) }
+                    if s.ahead > 0 { Badge("\(s.ahead) to push", variant: .primary) }
+                    if s.behind > 0 { Badge("\(s.behind) to pull", variant: .warning) }
+                }
+            } else if !s.detached {
+                Text("Not pushed to a remote yet").font(.callout).foregroundColor(.secondary)
+            }
+            HStack(spacing: 6) {
+                if s.changed + s.untracked == 0 {
+                    Label("No uncommitted changes", systemImage: "checkmark.circle").font(.callout).foregroundColor(.secondary)
+                } else {
+                    if s.changed > 0 { Badge("\(s.changed) changed", variant: .warning) }
+                    if s.untracked > 0 { Badge("\(s.untracked) new", variant: .secondary) }
+                    Button("View Changes") { tab = .changes }.buttonStyle(.link)
+                }
+                if s.stashes > 0 { Badge("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", variant: .secondary) }
+            }
+            if let last {
+                Divider()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(last.subject).font(.callout).lineLimit(2)
+                    Text("\(last.author) · \(last.date.formatted(.relative(presentation: .named))) · \(last.hash)")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+            }
+        }
+    }
+
+    private var remotesCard: some View {
+        card("Remotes", "network", trailing: {
+            if let fetching { ProgressView().controlSize(.small); Text(fetching).font(.caption).foregroundColor(.secondary) }
+            IconAction("plus", "Add a remote") { showAddRemote = true }
+        }) {
+            if remotes.isEmpty { Text("None. This repository is local only.").font(.callout).foregroundColor(.secondary) }
+            ForEach(remotes) { r in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 2) {
+                        Text(r.name).font(.callout.weight(.semibold))
+                        if VPN.needsVPN(r.fetchURL) {
+                            Badge("VPN", icon: "lock.shield", variant: .secondary).padding(.leading, 6)
+                                .help("Behind the VPN. DevDash starts \(VPN.service?.name ?? "the VPN service") before fetch, pull and push.")
+                        }
+                        Spacer()
+                        IconAction("arrow.down.circle", "Fetch \(r.name)", disabled: fetching != nil) { Task { await fetch(r.name) } }
+                        IconAction("doc.on.doc", "Copy URL") { copyToPasteboard(r.fetchURL) }
+                        if let web = r.webURL { IconAction("safari", "Open \(web.absoluteString)") { NSWorkspace.shared.open(web) } }
+                        IconAction("trash", "Remove remote", tint: .red) { removeRemote = r }
+                    }
+                    Text(r.fetchURL).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                    if r.pushURL != r.fetchURL {
+                        Text("push: \(r.pushURL)").font(.system(.caption, design: .monospaced)).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                .buttonStyle(.link)
-                .help("See the changes")
             }
-            if s.stashes > 0 { Badge("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", variant: .secondary) }
-            if s.changed == 0 && s.untracked == 0 { Text("clean").font(.caption).foregroundColor(.secondary) }
         }
+    }
+
+    private var locationCard: some View {
+        card("Location", "mappin.and.ellipse") {
+            copyRow("Folder", repo.path ?? "Not cloned", copy: repo.path)
+            copyRow("Origin", repo.origin.isEmpty ? "None" : repo.origin, copy: repo.origin.isEmpty ? nil : repo.origin)
+            if !repo.isCloned && !repo.origin.isEmpty {
+                VariantButton("Clone…", icon: "square.and.arrow.down", variant: .primary) { cloneInto() }
+            }
+        }
+    }
+
+    private func copyRow(_ label: String, _ text: String, copy: String?) -> some View {
+        HStack(spacing: 8) {
+            Text(label).font(.caption).foregroundColor(.secondary).frame(width: 48, alignment: .leading)
+            Text(text).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 0)
+            if let copy { IconAction("doc.on.doc", "Copy \(label.lowercased())") { copyToPasteboard(copy) } }
+        }
+    }
+
+    private func sync(_ label: String, _ job: () async throws -> Void) async {
+        fetching = label
+        do { try await job(); state.toastQueue.enqueue(message: label.replacingOccurrences(of: "ing…", with: "ed")) }
+        catch { state.alertQueue.enqueue(title: "git", message: error.localizedDescription) }
+        fetching = nil
+        await refresh()
+    }
+
+    private func fetch(_ remote: String) async {
+        fetching = "Fetching \(remote)…"
+        let errs = await GitService.fetch(repo.path ?? "", remotes: [remote])
+        fetching = nil
+        if errs.isEmpty { state.toastQueue.enqueue(message: "Fetched \(remote)") }
+        else { state.alertQueue.enqueue(title: "Fetch Failed", message: errs.joined(separator: "\n")) }
+        await refresh()
     }
 
     // MARK: Header
@@ -114,19 +272,11 @@ struct RepositoryDetailView: View {
             Image(systemName: "arrow.triangle.branch").font(.title2).foregroundColor(repo.isCloned ? .cyan : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(repo.name).font(AppTheme.h1)
-                Text(repo.isCloned ? "Cloned" : "Not cloned").font(.callout).foregroundColor(.secondary)
+                Text(repo.isCloned ? (status.map { $0.detached ? "Detached HEAD" : "On \($0.branch)" } ?? "Cloned") : "Not cloned")
+                    .font(.callout).foregroundColor(.secondary)
             }
             Spacer()
-            if repo.isCloned, let path = repo.path {
-                VariantButton(icon: "chevron.left.forwardslash.chevron.right", variant: .primary,
-                              tooltip: repo.workspace.map { "Open \(($0 as NSString).lastPathComponent) in VS Code" } ?? "Open in VS Code") {
-                    openInVSCode([VSCode.target(for: repo) ?? path])
-                }
-                VariantButton(icon: "terminal", variant: .primary, tooltip: "Open in Terminal") { terminal("cd \(ShellCommand.quote(path))") }
-                VariantButton(icon: "folder", variant: .primary, tooltip: "Show in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                }
-            } else if !repo.origin.isEmpty {
+            if !repo.isCloned && !repo.origin.isEmpty {
                 VariantButton("Clone…", icon: "square.and.arrow.down", variant: .primary) { cloneInto() }
             }
             VariantButton(icon: "pencil", variant: .primary, tooltip: "Edit") { state.editing = repo }
@@ -137,33 +287,33 @@ struct RepositoryDetailView: View {
     }
 
     /// The linked .code-workspace, or workspaces found for this repo to link.
-    private var workspaceRow: some View {
+    private var workspaceCard: some View {
         let found = VSCode.workspaces(for: repo).filter { $0 != repo.workspace }
-        return HStack(spacing: 8) {
-            Image(systemName: "rectangle.3.group").foregroundColor(.secondary).frame(width: 18)
+        return card("VS Code workspace", "rectangle.3.group") {
             if let w = repo.workspace {
-                Text(w).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                if !FileManager.default.fileExists(atPath: w) { Badge("missing", variant: .danger) }
+                HStack(spacing: 6) {
+                    Text(w).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    if !FileManager.default.fileExists(atPath: w) { Badge("missing", variant: .danger) }
+                    Spacer(minLength: 0)
+                    IconAction("arrow.up.forward.app", "Open workspace") { openInVSCode([w]) }
+                    IconAction("link.badge.plus", "Choose another") { chooseWorkspace() }
+                    IconAction("xmark.circle", "Unlink") { setWorkspace(nil) }
+                }
             } else {
-                Text("No VS Code workspace linked").font(.callout).foregroundColor(.secondary)
+                Text("None linked. VS Code opens the folder.").font(.callout).foregroundColor(.secondary)
             }
-            Menu {
-                if let w = repo.workspace {
-                    Button("Open Workspace") { openInVSCode([w]) }
-                    if let p = repo.path { Button("Open Folder Instead") { openInVSCode([p]) } }
-                    Divider()
+            ForEach(found, id: \.self) { f in
+                HStack(spacing: 6) {
+                    Text("Found").font(.caption).foregroundColor(.secondary)
+                    Text((f as NSString).lastPathComponent).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        .help(f)
+                    Spacer(minLength: 0)
+                    Button("Link") { setWorkspace(f) }.buttonStyle(.link)
                 }
-                if !found.isEmpty {
-                    Section("Found") {
-                        ForEach(found, id: \.self) { f in Button("Link \((f as NSString).lastPathComponent)") { setWorkspace(f) } }
-                    }
-                }
-                Button("Choose Workspace File…") { chooseWorkspace() }
-                if repo.workspace != nil { Button("Unlink") { setWorkspace(nil) } }
-            } label: {
-                Text(repo.workspace == nil ? (found.isEmpty ? "Link…" : "Link (\(found.count) found)") : "Change")
             }
-            .menuStyle(.borderlessButton).fixedSize()
+            if repo.workspace == nil {
+                Button("Choose Workspace File…") { chooseWorkspace() }.buttonStyle(.link)
+            }
         }
     }
 
@@ -183,17 +333,6 @@ struct RepositoryDetailView: View {
 
     private func openInVSCode(_ paths: [String]) {
         if !VSCode.open(paths) { state.alertQueue.enqueue(title: "VS Code Not Found", message: "Install Visual Studio Code to open repositories from here.") }
-    }
-
-    private func infoRow(_ icon: String, _ text: String, copyable: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).foregroundColor(.secondary).frame(width: 18)
-            Text(text).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-            if copyable {
-                Button { copyToPasteboard(text) } label: { Image(systemName: "doc.on.doc") }
-                    .buttonStyle(.plain).foregroundColor(.secondary).help("Copy")
-            }
-        }
     }
 
     // MARK: Notes
@@ -360,6 +499,16 @@ struct RepositoryDetailView: View {
         panel.canCreateDirectories = true
         panel.directoryURL = URL(fileURLWithPath: manager.roots.first ?? NSHomeDirectory())
         guard panel.runModal() == .OK, let dir = panel.url?.path else { return }
+        Task {
+            if let e = await VPN.ensure(url: repo.origin) {
+                state.alertQueue.enqueue(title: "VPN Not Running", message: e)
+                return
+            }
+            clone(into: dir)
+        }
+    }
+
+    private func clone(into dir: String) {
         var r = repo
         r.path = (dir as NSString).appendingPathComponent(Repository.originKey(repo.origin).components(separatedBy: "/").last ?? repo.name)
         manager.upsert(r)
