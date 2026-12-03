@@ -32,7 +32,7 @@ struct HealthCheckResultsView: View {
             HStack(alignment: .top, spacing: 20) {
                 VStack(alignment: .leading, spacing: 16) {
                     tiles
-                    if let d = diagnostics { StatChips(d: d) }
+                    if let d = diagnostics { StatChips(d: d, running: instanceState == "running") }
                     if !currentFindings.isEmpty { DiagnosisCard(findings: currentFindings) }
                     events
                     Spacer(minLength: 0)
@@ -51,6 +51,8 @@ struct HealthCheckResultsView: View {
         .frame(height: hasIssues ? 760 : nil)
     }
 
+    private var instanceState: String? { (status?["InstanceState"] as? [String: Any])?["Name"] as? String }
+
     private var overall: (String, Color) {
         guard let status else { return ("No data", .secondary) }
         let states = ["SystemStatus", "InstanceStatus", "AttachedEbsStatus"].compactMap { (status[$0] as? [String: Any])?["Status"] as? String }
@@ -62,12 +64,16 @@ struct HealthCheckResultsView: View {
 
     // MARK: Status tiles
 
+    /// The four AWS checks as one list: state icon, name, value on the right, and since when if failing.
     private var tiles: some View {
-        HStack(spacing: 10) {
-            tile("Instance", "power", (status?["InstanceState"] as? [String: Any])?["Name"] as? String, since: nil)
-            tile("AWS system", "cloud", check("SystemStatus").0, since: check("SystemStatus").1)
-            tile("Operating system", "cpu", check("InstanceStatus").0, since: check("InstanceStatus").1)
-            tile("Disk (EBS)", "internaldrive", check("AttachedEbsStatus").0, since: check("AttachedEbsStatus").1)
+        InfoBox {
+            checkRow("Instance", "power", instanceState, since: nil)
+            Divider()
+            checkRow("AWS system", "cloud", check("SystemStatus").0, since: check("SystemStatus").1)
+            Divider()
+            checkRow("Operating system", "cpu", check("InstanceStatus").0, since: check("InstanceStatus").1)
+            Divider()
+            checkRow("Disk (EBS)", "internaldrive", check("AttachedEbsStatus").0, since: check("AttachedEbsStatus").1)
         }
     }
 
@@ -78,31 +84,38 @@ struct HealthCheckResultsView: View {
         return (s?["Status"] as? String, since)
     }
 
-    private func tile(_ title: String, _ icon: String, _ value: String?, since: String?) -> some View {
-        let v = value ?? "—"
-        let color = statusColor(v)
-        // Neutral when fine; only a failing check gets a coloured background.
-        return VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Image(systemName: color == .green ? "checkmark.circle.fill" : color == .red ? "xmark.octagon.fill" : "circle.dashed")
-                    .foregroundStyle(color)
-                Text(title).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                Text(v.capitalized).fontWeight(.medium).foregroundStyle(color == .green ? .primary : color)
-            }
-            .font(.callout)
-            if let since { Text("since " + Self.ago(since)).font(.caption2).foregroundStyle(.secondary) }
+    /// "not-applicable" (a stopped instance) reads as "Not checked"; nothing at all as "No data".
+    private func label(_ v: String?) -> String {
+        guard let v else { return "No data" }
+        switch v.lowercased() {
+        case "not-applicable": return "Not checked"
+        case "insufficient-data": return "Not enough data"
+        default: return v.replacingOccurrences(of: "-", with: " ").capitalized
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(color == .red ? Color.red.opacity(0.12) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func checkRow(_ title: String, _ icon: String, _ value: String?, since: String?) -> some View {
+        let color = statusColor(value ?? "")
+        return HStack(spacing: 10) {
+            Image(systemName: icon).foregroundStyle(.secondary).frame(width: 18)
+            Text(title).font(.callout)
+            Spacer(minLength: 12)
+            if let since { Text("since " + Self.ago(since)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            Image(systemName: color == .green ? "checkmark.circle.fill" : color == .red ? "xmark.octagon.fill"
+                  : color == .orange ? "clock.fill" : "minus.circle")
+                .foregroundStyle(color)
+            Text(label(value)).font(.callout.weight(.medium)).foregroundStyle(color == .secondary ? .secondary : .primary)
+                .frame(minWidth: 96, alignment: .leading)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .frame(minHeight: 40)
     }
 
     private func statusColor(_ v: String) -> Color {
         switch v.lowercased() {
         case "ok", "passed", "running": .green
-        case "impaired", "failed", "insufficient-data": .red
-        case "initializing", "pending", "stopping": .orange
+        case "impaired", "failed": .red
+        case "initializing", "pending", "stopping", "insufficient-data": .orange
         default: .secondary
         }
     }
@@ -176,77 +189,133 @@ private struct DiagnosisCard: View {
     }
 }
 
-/// Disk, memory and CPU as three chips: a status word, the percentage, and the real sizes.
+/// Disk, memory and CPU. With live numbers: a ring each. Without any: one plain box that says why,
+/// with what is still known (disk size), instead of three empty rings.
 private struct StatChips: View {
     let d: HealthDiagnostics
+    let running: Bool
+
+    private var rootDisk: HealthDiagnostics.Disk? {
+        d.disks.first(where: { $0.mount == "/" }) ?? d.disks.max(by: { $0.totalBytes < $1.totalBytes })
+    }
+    private var hasDisk: Bool { rootDisk != nil || (d.volumes.first != nil && d.rootUsedPercent != nil) }
+    private var hasAny: Bool { hasDisk || d.memTotal != nil || d.load1 != nil }
+
+    /// Why there are no live numbers, in plain words.
+    private var reason: String {
+        if !running { return "The instance is not running, so there are no live numbers." }
+        guard let e = d.sshError else { return "No live numbers." }
+        if e.localizedCaseInsensitiveContains("timed out") { return "Could not reach it over SSH (timed out). Live numbers need SSH." }
+        if e.localizedCaseInsensitiveContains("permission denied") { return "SSH refused the key. Live numbers need SSH." }
+        if e.localizedCaseInsensitiveContains("not set up") { return "SSH is not set up for this instance. Live numbers need SSH." }
+        return "Live numbers need SSH: " + e.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                disk
-                memory
-                cpu
+        if hasAny {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 10) {
+                    disk
+                    memory
+                    cpu
+                }
+                if d.memTotal == nil || d.load1 == nil {
+                    Label(reason, systemImage: "info.circle").font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            if d.memTotal == nil, let e = d.sshError {
-                Label("Live numbers need SSH: \(e)", systemImage: "info.circle")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        } else {
+            InfoBox {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: running ? "wifi.exclamationmark" : "moon.zzz").foregroundStyle(.secondary).frame(width: 18)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Disk, memory and CPU").font(.callout.weight(.semibold))
+                        Text(reason).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14)
+                if !d.volumes.isEmpty {
+                    Divider()
+                    ForEach(Array(d.volumes.enumerated()), id: \.element.id) { i, v in
+                        if i > 0 { Divider() }
+                        infoLine("Disk \(v.device)", "\(v.sizeGB) GB \(v.type)", mono: true)
+                    }
+                }
             }
         }
     }
 
-    private var disk: some View {
+    @ViewBuilder private var disk: some View {
         // The root disk; CloudWatch percentage when SSH is down; size alone as a last resort.
-        if let root = d.disks.first(where: { $0.mount == "/" }) ?? d.disks.max(by: { $0.totalBytes < $1.totalBytes }) {
+        if let root = rootDisk {
             let free = 1 - root.fraction
-            return chip("Disk", "internaldrive", free > 0.2 ? "Good" : free > 0.1 ? "Low" : "Almost full",
-                        free > 0.2 ? .green : free > 0.1 ? .orange : .red,
-                        String(format: "%.0f%% free", free * 100), "\(bytes(root.totalBytes - root.usedBytes)) of \(bytes(root.totalBytes))",
-                        fraction: root.fraction, center: String(format: "%.0f%%", root.fraction * 100))
+            card("Disk", "internaldrive", free > 0.2 ? "Good" : free > 0.1 ? "Low" : "Almost full",
+                 free > 0.2 ? .green : free > 0.1 ? .orange : .red,
+                 String(format: "%.0f%% free", free * 100), "\(bytes(root.totalBytes - root.usedBytes)) free of \(bytes(root.totalBytes))",
+                 fraction: root.fraction, center: String(format: "%.0f%%", root.fraction * 100))
+        } else if let v = d.volumes.first, let pct = d.rootUsedPercent {
+            let free = 1 - pct / 100
+            card("Disk", "internaldrive", free > 0.2 ? "Good" : free > 0.1 ? "Low" : "Almost full",
+                 free > 0.2 ? .green : free > 0.1 ? .orange : .red,
+                 String(format: "%.0f%% free", free * 100), "of \(v.sizeGB) GB (CloudWatch)",
+                 fraction: pct / 100, center: String(format: "%.0f%%", pct))
+        } else {
+            card("Disk", "internaldrive", "No data", .secondary, "—", d.volumes.first.map { "\($0.sizeGB) GB disk" } ?? "")
         }
-        if let v = d.volumes.first, let pct = d.rootUsedPercent {
-            let free = 1 - pct / 100, total = Int64(v.sizeGB) * 1_000_000_000
-            return chip("Disk", "internaldrive", free > 0.2 ? "Good" : free > 0.1 ? "Low" : "Almost full",
-                        free > 0.2 ? .green : free > 0.1 ? .orange : .red,
-                        String(format: "%.0f%% free", free * 100), "\(bytes(Int64(Double(total) * free))) of \(v.sizeGB) GB",
-                        fraction: pct / 100, center: String(format: "%.0f%%", pct))
+    }
+
+    @ViewBuilder private var memory: some View {
+        if let t = d.memTotal, let u = d.memUsed, t > 0 {
+            let f = Double(u) / Double(t)
+            card("Memory", "memorychip", f < 0.8 ? "Good" : f < 0.9 ? "High" : "Critical", f < 0.8 ? .green : f < 0.9 ? .orange : .red,
+                 String(format: "%.0f%% used", f * 100), "\(bytes(u)) of \(bytes(t))",
+                 fraction: f, center: String(format: "%.0f%%", f * 100))
+        } else {
+            card("Memory", "memorychip", "No data", .secondary, "—", "")
         }
-        return chip("Disk", "internaldrive", "Unknown", .secondary, "—", d.volumes.first.map { "\($0.sizeGB) GB disk" } ?? "")
     }
 
-    private var memory: some View {
-        guard let t = d.memTotal, let u = d.memUsed, t > 0 else { return chip("Memory", "memorychip", "Unknown", .secondary, "—", "") }
-        let f = Double(u) / Double(t)
-        return chip("Memory", "memorychip", f < 0.8 ? "Good" : f < 0.9 ? "High" : "Critical", f < 0.8 ? .green : f < 0.9 ? .orange : .red,
-                    String(format: "%.0f%% used", f * 100), "\(bytes(u)) of \(bytes(t))",
-                    fraction: f, center: String(format: "%.0f%%", f * 100))
+    @ViewBuilder private var cpu: some View {
+        if let l = d.load1, let c = d.cpus, c > 0 {
+            let r = l / Double(c)
+            card("CPU", "cpu", r < 0.7 ? "Good" : r < 1.5 ? "Busy" : "Overloaded", r < 0.7 ? .green : r < 1.5 ? .orange : .red,
+                 String(format: "load %.2f", l), "\(c) CPU\(c == 1 ? "" : "s")",
+                 fraction: min(1, r), center: String(format: "%.0f%%", min(1, r) * 100))
+        } else {
+            card("CPU", "cpu", "No data", .secondary, "—", "")
+        }
     }
 
-    private var cpu: some View {
-        guard let l = d.load1, let c = d.cpus, c > 0 else { return chip("CPU", "cpu", "Unknown", .secondary, "—", "") }
-        let r = l / Double(c)
-        return chip("CPU", "cpu", r < 0.7 ? "Good" : r < 1.5 ? "Busy" : "Overloaded", r < 0.7 ? .green : r < 1.5 ? .orange : .red,
-                    String(format: "load %.2f", l), "\(c) CPUs",
-                    fraction: min(1, r), center: String(format: "%.0f%%", min(1, r) * 100))
-    }
-
-    /// A ring of how full it is, the number in the middle, the state and sizes beside it. Colour only on the ring.
-    private func chip(_ title: String, _ icon: String, _ state: String, _ color: Color, _ value: String, _ detail: String,
+    /// Ring with the number inside, then title, state and sizes. A card without data gets a dashed ring.
+    private func card(_ title: String, _ icon: String, _ state: String, _ color: Color, _ value: String, _ detail: String,
                       fraction: Double? = nil, center: String = "") -> some View {
-        HStack(spacing: 12) {
-            Ring(fraction: fraction ?? 0, color: color, line: 6) {
-                Text(center).font(.callout.weight(.semibold).monospacedDigit())
+        HStack(alignment: .top, spacing: 12) {
+            Group {
+                if fraction != nil {
+                    Ring(fraction: fraction ?? 0, color: color, line: 6) {
+                        Text(center).font(.callout.weight(.semibold).monospacedDigit())
+                    }
+                } else {
+                    Circle().strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
+                        .overlay(Text("—").foregroundStyle(.secondary))
+                }
             }
-            .frame(width: 64, height: 64)
+            .frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 3) {
                 Label(title, systemImage: icon).font(.caption).foregroundStyle(.secondary)
-                Text(state).font(.callout.weight(.semibold)).foregroundStyle(color == .green ? .primary : color)
-                Text(value).font(.caption.monospacedDigit())
-                Text(detail.isEmpty ? " " : detail).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                Text(state).font(.callout.weight(.semibold)).foregroundStyle(color == .green || color == .secondary ? .primary : color)
+                if value != "—" { Text(value).font(.caption.monospacedDigit()) }
+                if !detail.isEmpty {
+                    Text(detail).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 0)
         }
         .padding(12)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func bytes(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
