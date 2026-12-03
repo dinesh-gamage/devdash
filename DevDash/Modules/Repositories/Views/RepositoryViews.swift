@@ -122,7 +122,7 @@ struct RepositoryDetailView: View {
                             }
                         }
                     } else if !repo.origin.isEmpty {
-                        Button { cloneInto() } label: { Label("Clone…", systemImage: "square.and.arrow.down") }
+                        Button { cloneInto() } label: { Label("Clone", systemImage: "square.and.arrow.down") }
                             .buttonStyle(.borderedProminent)
                     }
                     if ovTask != .idle { TaskStatusView(state: ovTask) }
@@ -330,7 +330,7 @@ struct RepositoryDetailView: View {
                     ActionTiles {
                         ActionTile("Copy Origin", "link") { copyToPasteboard(repo.origin); ovTask = .done("Copied the origin") }
                         ActionTile("Copy Clone", "square.and.arrow.down") { copyToPasteboard(repo.cloneCommand); ovTask = .done("Copied the clone command") }
-                        if !repo.isCloned { ActionTile("Clone…", "arrow.down.to.line") { cloneInto() } }
+                        if !repo.isCloned { ActionTile("Clone", "arrow.down.to.line") { cloneInto() } }
                     }
                 }
                 TaskStatusView(state: ovTask)
@@ -380,7 +380,7 @@ struct RepositoryDetailView: View {
             }
             Spacer()
             if !repo.isCloned && !repo.origin.isEmpty {
-                VariantButton("Clone…", icon: "square.and.arrow.down", variant: .primary) { cloneInto() }
+                VariantButton("Clone", icon: "square.and.arrow.down", variant: .primary) { cloneInto() }
             }
             VariantButton(icon: "pencil", variant: .primary, tooltip: "Edit") { state.editing = repo }
             if repo.isCloned {
@@ -421,7 +421,7 @@ struct RepositoryDetailView: View {
                 }
             }
             if repo.workspace == nil {
-                Button { chooseWorkspace() } label: { Label("Choose Workspace File…", systemImage: "folder") }
+                Button { chooseWorkspace() } label: { Label("Choose Workspace File", systemImage: "folder") }
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
@@ -645,7 +645,7 @@ struct RepositoryEditor: View {
             FormField(label: "Local folder", hint: "Empty if not cloned. A scan fills it in.") {
                 HStack {
                     TextField("~/eutech/repos/repo", text: $path).textFieldStyle(.roundedBorder)
-                    Button("Browse…") {
+                    Button("Browse") {
                         let p = NSOpenPanel()
                         p.canChooseFiles = false
                         p.canChooseDirectories = true
@@ -790,7 +790,7 @@ struct EnvFileSheet: View {
                 Toggle("Reveal secrets", isOn: $reveal).toggleStyle(.checkbox).disabled(repo.secretEnv.isEmpty)
                 Spacer()
                 Button("Copy") { copyToPasteboard(RepositoryManager.dotenv(env.values, mask: reveal ? [] : Set(repo.secretEnv.keys))) }
-                Button("Save .env…") { Task { await save(env.values) } }
+                Button("Save .env") { Task { await save(env.values) } }
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }

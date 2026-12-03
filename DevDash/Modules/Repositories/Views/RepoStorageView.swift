@@ -173,22 +173,22 @@ struct RepoStorageView: View {
         return FoldBox("Free up space" + (quick > 0 ? " · up to \(quick.bytesText) right away" : "")) {
             way("Compact the history", loose > 0 ? "\(loose.bytesText) of leftovers" : "No leftovers now",
                 "Removes leftovers and the data of deleted branches and tags, then repacks. Run it after the deletes below.",
-                "Compact…", enabled: true) { ask = .compact }
+                "Compact", enabled: true) { ask = .compact }
             way("Delete local branches", "\(branches.count) can be deleted",
                 "You pick which. Protected and checked-out branches are never listed.",
-                "Choose…", enabled: !branches.isEmpty) { showBranches = true }
+                "Choose", enabled: !branches.isEmpty) { showBranches = true }
             way("Delete local tags", "\(tags.count) tags",
                 "Tags on a remote come back with the next Fetch. Tags only on this Mac are lost.",
-                "Delete…", enabled: !tags.isEmpty) { ask = .tags }
+                "Delete", enabled: !tags.isEmpty) { ask = .tags }
             way("Forget unused remote branches", "\(remoteRefs.count) remote branches",
                 "Ones no local branch follows. Nothing changes on the server.",
-                "Forget…", enabled: !remoteRefs.isEmpty) { ask = .remoteRefs }
+                "Forget", enabled: !remoteRefs.isEmpty) { ask = .remoteRefs }
             way("Move dependencies to the Trash", deps > 0 ? deps.bytesText : "None",
                 "node_modules, packages and similar. Install again to restore them.",
-                "Move to Trash…", enabled: deps > 0) { ask = .dependencies }
+                "Move to Trash", enabled: deps > 0) { ask = .dependencies }
             way("Move build output to the Trash", build > 0 ? build.bytesText : "None",
                 "bin, obj, dist, build and caches. A build makes them again.",
-                "Move to Trash…", enabled: build > 0) { ask = .build }
+                "Move to Trash", enabled: build > 0) { ask = .build }
         }
     }
 
@@ -204,8 +204,10 @@ struct RepoStorageView: View {
                     Text(hint).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
-                Button(button, action: action)
+                Button(action: action) { Text(button).lineLimit(1).fixedSize() }
                     .buttonStyle(.bordered).tint(.red)
+                    .fixedSize()
+                    .layoutPriority(1)
                     .disabled(!enabled || busy != nil)
                     .help(busy != nil ? "Wait until \(busy!.lowercased().replacingOccurrences(of: "…", with: "")) is done" : "")
             }

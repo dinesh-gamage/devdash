@@ -1500,8 +1500,9 @@ private struct ActionTileLabel: View {
     var body: some View {
         VStack(spacing: 4) {
             Image(systemName: icon).font(.system(size: 16)).frame(height: 20)
-            Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+            Text(title).font(.caption2).lineLimit(1).fixedSize()
         }
+        .padding(.horizontal, 8)
         .foregroundColor(tint ?? .primary)
         .frame(maxWidth: .infinity, minHeight: 52)
         .background((tint ?? .primary).opacity(hover ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 8))
