@@ -149,6 +149,14 @@ struct DockerManagerSidebarView: View {
         ) { section, isSelected in
             row(section, isSelected: isSelected)
         }
+        // Fill the counts as soon as an engine is up, not only when its page is opened.
+        .task(id: runningEngines) {
+            await state.manager.refreshContainersList()
+            for e in runningEngines {
+                await state.manager.scan(e)
+                await state.manager.refreshImages(e)
+            }
+        }
         .sheet(isPresented: $state.showingAddContainer) {
             AddContainerView(manager: state.manager, engine: state.selectedEngine)
         }
@@ -194,6 +202,10 @@ struct DockerManagerSidebarView: View {
         }
     }
 
+    private var runningEngines: [ContainerEngine] { ContainerEngine.allCases.filter { state.isRunning($0) } }
+
+    private func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+
     private func row(_ section: DockerSection, isSelected: Bool) -> ModuleSidebarListItem {
         let engine = section.engine
         let select = { state.selectedSection = section }
@@ -214,7 +226,11 @@ struct DockerManagerSidebarView: View {
             return ModuleSidebarListItem(
                 icon: .image(systemName: "shippingbox", color: .accentColor),
                 title: "Containers",
-                subtitle: "\(state.manager.containers(for: engine).count) containers",
+                subtitle: {
+                    let list = state.manager.containers(for: engine)
+                    let up = list.filter { $0.status == .running }.count
+                    return list.isEmpty ? "None added" : "\(up) of \(plural(list.count, "container")) running"
+                }(),
                 badge: found > 0 ? Badge("\(found) new", variant: .warning) : nil,
                 isSelected: isSelected,
                 indent: 20,
@@ -224,7 +240,7 @@ struct DockerManagerSidebarView: View {
             return ModuleSidebarListItem(
                 icon: .image(systemName: "cube.fill", color: .accentColor),
                 title: "Images",
-                subtitle: "\(state.manager.images[engine]?.count ?? 0) images",
+                subtitle: state.manager.images[engine].map { plural($0.count, "image") } ?? (state.isRunning(engine) ? "Loading" : "Engine stopped"),
                 isSelected: isSelected,
                 indent: 20,
                 onTap: select
