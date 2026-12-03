@@ -101,7 +101,7 @@ private struct ControlCard<Buttons: View>: View {
             }
             .layoutPriority(1)
             Spacer(minLength: 4)
-            HStack(spacing: 6) { buttons() }
+            HStack(spacing: 8) { buttons() }
                 .controlSize(.small)
                 .fixedSize()
         }
@@ -117,12 +117,36 @@ private struct ControlCard<Buttons: View>: View {
     }
 }
 
-/// Small labelled button. Stop gets a red tint.
+/// Square icon button with an instant tooltip. Stop is red, Start green, the rest neutral.
 private func controlButton(_ title: String, icon: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
-    Button(action: action) { Label(title, systemImage: icon).labelStyle(.titleAndIcon) }
-        .buttonStyle(.bordered)
-        .tint(destructive ? .red : nil)
+    Button(action: action) { Image(systemName: icon) }
+        .buttonStyle(ControlIconButtonStyle(color: destructive ? .red : icon == "play.fill" ? .green : .primary))
         .pointerStyle(.link)
+        .tip(title)
+        .accessibilityLabel(title)
+}
+
+private struct ControlIconButtonStyle: ButtonStyle {
+    let color: Color
+    @State private var hovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(color == .primary ? Color.primary.opacity(0.85) : color)
+            .frame(width: 32, height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(color == .primary ? Color.primary.opacity(hovering ? 0.16 : 0.09) : color.opacity(hovering ? 0.28 : 0.16))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(color == .primary ? Color.primary.opacity(0.15) : color.opacity(0.45), lineWidth: 1)
+            )
+            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.1), value: hovering)
+    }
 }
 
 private struct StackControlCard: View {
