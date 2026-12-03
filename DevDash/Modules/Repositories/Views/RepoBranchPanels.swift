@@ -60,8 +60,6 @@ struct RepoBranchesView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            toolbar
-            Divider()
             HStack(spacing: 0) {
                 list
                 if let panel {
@@ -75,25 +73,46 @@ struct RepoBranchesView: View {
         .task { await reload() }
     }
 
-    // MARK: Toolbar
+    // MARK: Header
 
-    private var toolbar: some View {
-        HStack(spacing: 8) {
-            TextField("Find a branch", text: $filter).textFieldStyle(.roundedBorder).frame(minWidth: 120, maxWidth: 220)
-            Spacer(minLength: 8)
-            task("New Branch", "plus", .newBranch(all.first(where: \.isCurrent)?.name ?? base ?? "HEAD"))
-            task("Pull", "arrow.down", .pull)
-            task("Push", "arrow.up", .push)
-            task("Fetch", "arrow.down.circle", .fetch)
-            task("Tidy Up", "trash", .tidy)
-            task("Protected", "lock", .protected)
-            task("Remote Branches", "network", .remotes)
-            Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
-                .help("Reload")
+    /// Counts and chips on the left, task tiles on the right (same layout as Overview).
+    private var header: some View {
+        let localAll = items.filter { $0.local != nil }
+        let gone = localAll.filter { group(of: $0) == .gone }.count
+        let merged = localAll.filter { group(of: $0) == .merged }.count
+        let prot = localAll.filter { group(of: $0) == .protected }.count
+        let current = items.first(where: \.isCurrent)?.name
+        return HStack(alignment: .top, spacing: 24) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text("\(localAll.count) local branch\(localAll.count == 1 ? "" : "es")").font(.title3.weight(.semibold))
+                    ChipRow(chips: [
+                        merged > 0 ? ("\(merged) merged", .green) : nil,
+                        gone > 0 ? ("\(gone) gone on remote", .orange) : nil,
+                        prot > 0 ? ("\(prot) protected", .secondary) : nil,
+                    ].compactMap { $0 })
+                }
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.branch").font(.caption)
+                    Text([current.map { "On \($0)" }, base.map { "base \($0)" },
+                          remotes.isEmpty ? nil : "\(remotes.count) remote\(remotes.count == 1 ? "" : "s")"]
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .lineLimit(1)
+                }
+                .font(.callout).foregroundColor(.secondary)
+            }
+            .frame(minHeight: 64, alignment: .top)
+            Spacer(minLength: 16)
+            HStack(spacing: 10) {
+                task("New Branch", "plus", .newBranch(all.first(where: \.isCurrent)?.name ?? base ?? "HEAD"))
+                task("Pull", "arrow.down", .pull)
+                task("Push", "arrow.up", .push)
+                task("Fetch", "arrow.down.circle", .fetch)
+                task("Tidy Up", "sparkles", .tidy)
+                task("Remotes", "network", .remotes)
+                task("Protected", "lock", .protected)
+            }
         }
-        .controlSize(.small)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
     }
 
     private func task(_ title: String, _ icon: String, _ p: BranchPanel) -> some View {
@@ -104,9 +123,9 @@ struct RepoBranchesView: View {
             default: return panel == p
             }
         }()
-        return Button { open(on ? nil : p) } label: { Label(title, systemImage: icon) }
-            .buttonStyle(.bordered)
-            .tint(on ? .accentColor : nil)
+        return ActionTile(title, icon, tint: on ? .accentColor : nil) { open(on ? nil : p) }
+            .frame(width: 88)
+            .background(on ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func open(_ p: BranchPanel?) {
@@ -117,19 +136,37 @@ struct RepoBranchesView: View {
 
     private var list: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                ForEach(Group.allCases, id: \.self) { g in
-                    let rows = local.filter { group(of: $0) == g }
-                    if !rows.isEmpty {
-                        FoldSection(title: g.rawValue, count: rows.count, startOpen: g == .current || !filter.isEmpty) {
-                            ForEach(rows) { row($0) }
+            VStack(alignment: .leading, spacing: 24) {
+                header
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass").foregroundColor(.secondary)
+                        TextField("Find a branch", text: $filter).textFieldStyle(.plain)
+                        if !filter.isEmpty {
+                            Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
+                                .buttonStyle(.plain)
                         }
-                        .id(g.rawValue + filter.isEmpty.description)
                     }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+                    VStack(alignment: .leading, spacing: 0) {
+                        let groups = Group.allCases.map { g in (g, local.filter { group(of: $0) == g }) }.filter { !$0.1.isEmpty }
+                        ForEach(Array(groups.enumerated()), id: \.offset) { n, pair in
+                            if n > 0 { Divider() }
+                            FoldSection(title: pair.0.rawValue, count: pair.1.count, startOpen: pair.0 == .current || !filter.isEmpty) {
+                                ForEach(pair.1) { row($0) }
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 10)
+                            .id(pair.0.rawValue + filter.isEmpty.description)
+                        }
+                        if local.isEmpty {
+                            Text(items.isEmpty ? "Loading…" : "No local branch matches").foregroundColor(.secondary).padding(14)
+                        }
+                    }
+                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
                 }
-                if local.isEmpty { Text(items.isEmpty ? "Loading…" : "No local branch matches").foregroundColor(.secondary) }
             }
-            .padding(16)
+            .padding(28)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -146,9 +183,9 @@ struct RepoBranchesView: View {
                 .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 70, alignment: .trailing)
             Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary.opacity(selected ? 1 : 0.4))
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 9)
         .padding(.horizontal, 10)
-        .background(selected ? Color.accentColor.opacity(0.18) : i.isCurrent ? Color.accentColor.opacity(0.06) : .clear,
+        .background(selected ? Color.accentColor.opacity(0.18) : .clear,
                     in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onTapGesture { open(selected ? nil : .local(i.name)) }
