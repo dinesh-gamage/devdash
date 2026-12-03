@@ -677,8 +677,7 @@ struct RepositoryEditor: View {
                             HStack(spacing: 10) {
                                 TextField("KEY", text: $v.key).textFieldStyle(.app).font(.system(.body, design: .monospaced)).frame(maxWidth: 200)
                                 TextField("value", text: $v.value).textFieldStyle(.app)
-                                Button { envVars.removeAll { $0.id == v.id } } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
-                                    .buttonStyle(.plain)
+                                RemoveRowButton { envVars.removeAll { $0.id == v.id } }
                             }
                         }
                         Button { envVars.append(EnvVar(key: "", value: "")) } label: { Label("Add Variable", systemImage: "plus") }
@@ -769,8 +768,7 @@ struct ScanRootsEditor: View {
                 HStack {
                     Text(root).font(.system(.callout, design: .monospaced))
                     Spacer()
-                    Button { state.manager.roots.remove(at: i) } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
-                        .buttonStyle(.plain)
+                    RemoveRowButton { state.manager.roots.remove(at: i) }
                 }
             }
             Button {

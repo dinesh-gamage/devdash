@@ -48,10 +48,7 @@ struct SecretVarsEditor: View {
                     .labelsHidden()
                     .frame(maxWidth: 140)
                     if !compact {
-                        Button { vars.removeAll { $0.id == v.id } } label: {
-                            Image(systemName: "minus.circle.fill").foregroundColor(.red)
-                        }
-                        .buttonStyle(.plain)
+                        RemoveRowButton { vars.removeAll { $0.id == v.id } }
                     }
                 }
             }
