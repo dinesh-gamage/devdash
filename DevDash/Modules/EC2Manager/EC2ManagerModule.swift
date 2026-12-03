@@ -101,7 +101,7 @@ struct EC2ManagerSidebarView: View {
     var body: some View {
         ModuleSidebarList(
             toolbarButtons: [
-                ToolbarButtonConfig(icon: "plus.circle", help: "Add Group") {
+                ToolbarButtonConfig(icon: "plus.circle", help: "New Group") {
                     state.showingAddGroup = true
                 },
                 ToolbarButtonConfig(icon: "square.and.arrow.down", help: "Import Groups") {
@@ -110,7 +110,7 @@ struct EC2ManagerSidebarView: View {
                 ToolbarButtonConfig(icon: "square.and.arrow.up", help: "Export Groups") {
                     state.manager.exportGroups()
                 },
-                ToolbarButtonConfig(icon: "curlybraces", help: "Edit JSON") {
+                ToolbarButtonConfig(icon: "curlybraces", help: "Edit as JSON") {
                     state.showingJSONEditor = true
                 }
             ],
@@ -119,7 +119,7 @@ struct EC2ManagerSidebarView: View {
                 icon: "cloud",
                 title: "No Instance Groups",
                 subtitle: "Add a group to get started",
-                buttonText: "Add Group",
+                buttonText: "New Group",
                 buttonIcon: "plus",
                 buttonAction: { state.showingAddGroup = true }
             ),
@@ -131,14 +131,14 @@ struct EC2ManagerSidebarView: View {
             return ModuleSidebarListItem(
                 icon: .none,
                 title: group.name,
-                subtitle: "\(group.region) • \(group.instances.count) instances",
+                subtitle: "\(group.region) · \(group.instances.count) instance\(group.instances.count == 1 ? "" : "s")",
                 badge: recentCount > 0 ? Badge("\(recentCount)", variant: .primary) : nil,
                 actions: [
-                    ListItemAction(icon: "pencil", variant: .primary, tooltip: "Edit") {
+                    ListItemAction(icon: "pencil", variant: .primary, tooltip: "Edit group") {
                         state.groupToEdit = group
                         state.showingEditGroup = true
                     },
-                    ListItemAction(icon: "trash", variant: .danger, tooltip: "Delete") {
+                    ListItemAction(icon: "trash", variant: .danger, tooltip: "Delete group") {
                         state.groupToDelete = group
                         state.showingDeleteGroupConfirmation = true
                     }
@@ -159,27 +159,20 @@ struct EC2ManagerSidebarView: View {
             InstanceGroupJSONEditorView(manager: state.manager)
         }
         .alertQueue(state.alertQueue)
-        .alert("Delete Group", isPresented: $state.showingDeleteGroupConfirmation) {
-            Button("Cancel", role: .cancel) {
-                state.groupToDelete = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let group = state.groupToDelete,
-                   let index = state.manager.groups.firstIndex(where: { $0.id == group.id }) {
-                    let groupName = group.name
-                    // Clear selection if deleting selected group
-                    if state.selectedGroup == group {
-                        state.selectedGroup = nil
-                    }
-                    state.manager.deleteGroup(at: IndexSet(integer: index))
-                    state.toastQueue.enqueue(message: "'\(groupName)' deleted")
-                    state.groupToDelete = nil
+        .confirmAlert("Delete \(state.groupToDelete?.name ?? "group")?", isPresented: $state.showingDeleteGroupConfirmation,
+                      message: "Deletes the group and its \(state.groupToDelete?.instances.count ?? 0) instance(s) from DevDash. Nothing changes on AWS.",
+                      word: "delete", action: "Delete") {
+            if let group = state.groupToDelete,
+               let index = state.manager.groups.firstIndex(where: { $0.id == group.id }) {
+                let groupName = group.name
+                // Clear selection if deleting selected group
+                if state.selectedGroup?.id == group.id {
+                    state.selectedGroup = nil
                 }
+                state.manager.deleteGroup(at: IndexSet(integer: index))
+                state.toastQueue.enqueue(message: "'\(groupName)' deleted")
             }
-        } message: {
-            if let group = state.groupToDelete {
-                Text("Are you sure you want to delete '\(group.name)'? This will also delete all \(group.instances.count) instance(s) in this group.")
-            }
+            state.groupToDelete = nil
         }
         .onAppear {
             AppTheme.AccentColor.shared.set(.orange)
@@ -195,19 +188,20 @@ struct EC2ManagerDetailView: View {
     var body: some View {
         if let group = state.selectedGroup {
             InstanceGroupDetailView(manager: state.manager, groupId: group.id)
+                .id(group.id)
         } else {
-            VStack(spacing: 16) {
+            VStack(spacing: 12) {
                 Image(systemName: "cloud")
-                    .font(.system(size: 64))
+                    .font(.system(size: 44))
                     .foregroundColor(.secondary)
-
                 Text("Select an Instance Group")
-                    .font(.title2)
+                    .font(.title3.weight(.semibold))
+                Text("Pick a group in the sidebar to see its instances and tunnels.")
+                    .font(.callout)
                     .foregroundColor(.secondary)
-
-                Text("Choose a group from the sidebar to view instances")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                Button { state.showingAddGroup = true } label: { Label("New Group", systemImage: "plus") }
+                    .controlSize(.large)
+                    .padding(.top, 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }

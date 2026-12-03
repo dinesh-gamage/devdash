@@ -2,10 +2,33 @@
 //  AddInstanceView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-20.
+//  Add an EC2 instance to a group, and the fields it shares with Edit.
 //
 
 import SwiftUI
+
+/// Name and instance ID.
+struct InstanceFields: View {
+    @Binding var name: String
+    @Binding var instanceId: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 16) {
+            FormField(label: "Name") {
+                TextField("web-1", text: $name).textFieldStyle(.app)
+            }
+            FormField(label: "Instance ID") {
+                TextField("i-0123456789abcdef0", text: $instanceId)
+                    .textFieldStyle(.app)
+                    .font(.system(.body, design: .monospaced))
+            }
+        }
+    }
+
+    static func isValid(name: String, instanceId: String) -> Bool {
+        !name.trimmingCharacters(in: .whitespaces).isEmpty && !instanceId.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+}
 
 struct AddInstanceView: View {
     @Environment(\.dismiss) var dismiss
@@ -16,42 +39,22 @@ struct AddInstanceView: View {
     @State private var instanceId = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Instance Details") {
-                    TextField("Name", text: $name)
-                        .textFieldStyle(.app)
-
-                    TextField("Instance ID (e.g., i-0123456789abcdef0)", text: $instanceId)
-                        .textFieldStyle(.app)
-                        .font(.system(.body, design: .monospaced))
-                }
-
-                Section {
-                    Text("This instance will be added to the '\(group.name)' group.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Add EC2 Instance")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { addInstance() }
-                        .disabled(name.isEmpty || instanceId.isEmpty)
-                }
-            }
+        SheetForm("Add Instance", subtitle: "Adds it to \(group.name) (\(group.region)). Fetch its IP after adding.", width: 620) {
+            InstanceFields(name: $name, instanceId: $instanceId)
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Add") { addInstance() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!InstanceFields.isValid(name: name, instanceId: instanceId))
         }
-        .frame(minWidth: 500, minHeight: 250)
     }
 
     private func addInstance() {
         let instance = EC2Instance(
-            name: name,
-            instanceId: instanceId
+            name: name.trimmingCharacters(in: .whitespaces),
+            instanceId: instanceId.trimmingCharacters(in: .whitespaces)
         )
         manager.addInstance(groupId: group.id, instance: instance)
         dismiss()

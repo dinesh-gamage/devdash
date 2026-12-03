@@ -2,7 +2,7 @@
 //  EditInstanceGroupView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-20.
+//  Edit an instance group: same form as New.
 //
 
 import SwiftUI
@@ -10,7 +10,6 @@ import SwiftUI
 struct EditInstanceGroupView: View {
     @Environment(\.dismiss) var dismiss
     @ObservedObject var manager: InstanceGroupManager
-    @ObservedObject var awsVaultState = AWSVaultManagerState.shared
     let group: InstanceGroup
 
     @State private var name: String
@@ -28,70 +27,28 @@ struct EditInstanceGroupView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Group Details") {
-                    TextField("Name", text: $name)
-                        .textFieldStyle(.app)
-
-                    TextField("AWS Region (e.g., ap-southeast-1)", text: $region)
-                        .textFieldStyle(.app)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Picker("AWS Profile", selection: $awsProfile) {
-                            Text("Select a profile").tag("")
-                            ForEach(awsVaultState.manager.getProfileNames(), id: \.self) { profileName in
-                                Text(profileName).tag(profileName)
-                            }
-                        }
-                        .pickerStyle(.menu)
-
-                        if awsVaultState.manager.getProfileNames().isEmpty {
-                            Text("No profiles found. Add profiles in AWS Vault Manager.")
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        }
-                    }
-                }
-
-                Section("SSH Configuration") {
-                    SSHConfigForm(config: $sshConfig)
-
-                    Text("This SSH configuration will be inherited by all instances in this group unless overridden.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-
-                Section {
-                    Text("Group contains \(group.instances.count) instance(s).")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-            }
-            .formStyle(.grouped)
-            .navigationTitle("Edit Instance Group")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { saveGroup() }
-                        .disabled(name.isEmpty || region.isEmpty || awsProfile.isEmpty)
-                }
-            }
+        SheetForm("Edit \(group.name)",
+                  subtitle: "\(group.instances.count) instance\(group.instances.count == 1 ? "" : "s") and \(group.tunnels.count) tunnel\(group.tunnels.count == 1 ? "" : "s") stay as they are.",
+                  width: 640, scrolls: true) {
+            InstanceGroupForm(name: $name, region: $region, awsProfile: $awsProfile, sshConfig: $sshConfig)
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") { saveGroup() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!InstanceGroupForm.isValid(name: name, region: region, awsProfile: awsProfile))
         }
-        .frame(minWidth: 500, minHeight: 300)
+        .frame(minHeight: 380, idealHeight: 520)
     }
 
     private func saveGroup() {
-        let updatedGroup = InstanceGroup(
-            id: group.id,
-            name: name,
-            region: region,
-            awsProfile: awsProfile,
-            instances: group.instances,
-            sshConfig: sshConfig
-        )
+        // Start from the live group so IPs fetched while the sheet was open are kept
+        var updatedGroup = manager.groups.first(where: { $0.id == group.id }) ?? group
+        updatedGroup.name = name
+        updatedGroup.region = region
+        updatedGroup.awsProfile = awsProfile
+        updatedGroup.sshConfig = sshConfig
         manager.updateGroup(groupId: group.id, newGroup: updatedGroup)
         dismiss()
     }

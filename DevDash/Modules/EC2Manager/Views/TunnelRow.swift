@@ -2,221 +2,148 @@
 //  TunnelRow.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-22.
+//  One SSH tunnel as a list row, and its side panel with actions, details and logs.
 //
 
 import SwiftUI
+
+/// Shared facts about a tunnel, read from the manager.
+private struct TunnelFacts {
+    let bastion: EC2Instance?
+    let runtime: TunnelRuntime?
+    let fetchingIP: Bool
+
+    @MainActor
+    init(_ tunnel: SSHTunnel, _ group: InstanceGroup, _ manager: InstanceGroupManager) {
+        bastion = group.instances.first(where: { $0.id == tunnel.bastionInstanceId })
+        runtime = manager.getTunnelRuntime(tunnelId: tunnel.id)
+        fetchingIP = bastion.map { manager.isFetching[$0.id] == true } ?? false
+    }
+
+    @MainActor var connected: Bool { runtime?.isConnected ?? false }
+    var hasIP: Bool { bastion?.lastKnownIP != nil }
+
+    @MainActor var status: (String, Color) {
+        if connected { return ("Connected", .green) }
+        if runtime?.connectionError != nil { return ("Failed", .red) }
+        return ("Stopped", .secondary)
+    }
+
+    @MainActor var dot: Color {
+        if connected { return AppTheme.statusRunning }
+        if runtime?.connectionError != nil { return AppTheme.statusStopped }
+        return Color.secondary.opacity(0.4)
+    }
+}
 
 struct TunnelRow: View {
     let tunnel: SSHTunnel
     let group: InstanceGroup
     @ObservedObject var manager: InstanceGroupManager
-
-    @State private var showingLogs = false
-
-    var bastionInstance: EC2Instance? {
-        group.instances.first(where: { $0.id == tunnel.bastionInstanceId })
-    }
-
-    var runtime: TunnelRuntime? {
-        manager.getTunnelRuntime(tunnelId: tunnel.id)
-    }
-
-    var isConnected: Bool {
-        runtime?.isConnected ?? false
-    }
-
-    var bastionHasIP: Bool {
-        bastionInstance?.lastKnownIP != nil
-    }
-
-    var isFetchingIP: Bool {
-        if let instance = bastionInstance {
-            return manager.isFetching[instance.id] == true
-        }
-        return false
-    }
+    var selected = false
+    let open: () -> Void
 
     var body: some View {
+        let f = TunnelFacts(tunnel, group, manager)
         HStack(spacing: 12) {
-            // Status indicator
-            Circle()
-                .fill(statusColor)
-                .frame(width: 10, height: 10)
-
-            // Tunnel info
-            VStack(alignment: .leading, spacing: 4) {
-                Text(tunnel.name)
-                    .font(.body)
-                    .fontWeight(.medium)
-
-                HStack(spacing: 8) {
-                    Text("127.0.0.1:\(tunnel.localPort)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .font(.system(.caption, design: .monospaced))
-
-                    Image(systemName: "arrow.right")
-                        .font(.caption2)
-                        .foregroundColor(.secondary)
-
-                    Text("\(tunnel.remoteHost):\(tunnel.remotePort)")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .font(.system(.caption, design: .monospaced))
+            Circle().fill(f.dot).frame(width: 9, height: 9).frame(width: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tunnel.name).font(.callout.weight(.medium)).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text("localhost:\(tunnel.localPort)")
+                    Image(systemName: "arrow.right").font(.caption2)
+                    Text("\(tunnel.remoteHost):\(tunnel.remotePort)").lineLimit(1).truncationMode(.middle)
+                    if let b = f.bastion { Text("via \(b.name)") }
                 }
-
-                // Bastion instance indicator
-                if let bastion = bastionInstance {
-                    HStack(spacing: 4) {
-                        Image(systemName: "server.rack")
-                            .font(.caption2)
-                            .foregroundColor(.secondary)
-                        Text("via \(bastion.name)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                } else {
-                    HStack(spacing: 4) {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.caption2)
-                            .foregroundColor(.orange)
-                        Text("Bastion instance not found")
-                            .font(.caption)
-                            .foregroundColor(.orange)
-                    }
-                }
+                .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
             }
-
-            Spacer()
-
-            // Actions
-            HStack(spacing: 6) {
-                // Copy localhost address
-                InlineCopyableText("localhost:\(tunnel.localPort)")
-
-                // View logs button (only if runtime exists)
-                if runtime != nil {
-                    VariantButton(icon: "terminal", variant: .secondary, tooltip: "View Logs") {
-                        showingLogs = true
-                    }
-                }
-
-                // Conditional buttons based on state
-                if isConnected {
-                    // Only show Stop when connected
-                    VariantButton("Stop", icon: "stop.fill", variant: .danger) {
-                        manager.stopTunnel(tunnelId: tunnel.id)
-                    }
-                } else if let bastion = bastionInstance {
-                    // Show Fetch IP button if no IP or both Fetch and Start if IP exists
-                    if isFetchingIP {
-                        ProgressView()
-                            .scaleEffect(0.7)
-                    } else {
-                        VariantButton(icon: "arrow.down.circle", variant: .primary, tooltip: "Fetch IP") {
-                            manager.fetchInstanceIP(group: group, instance: bastion)
-                        }
-
-                        if bastionHasIP {
-                            VariantButton("Start", icon: "play.fill", variant: .primary) {
-                                manager.startTunnel(tunnel: tunnel, group: group)
-                            }
-                        }
-                    }
-                }
+            Spacer(minLength: 12)
+            if f.bastion == nil {
+                ChipRow(chips: [("Bastion missing", .orange)])
+            } else if f.connected {
+                Button { copyToPasteboard("localhost:\(tunnel.localPort)") } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.plain).foregroundColor(.secondary).pointerStyle(.link).tip("Copy localhost:\(tunnel.localPort)")
+                Button { manager.stopTunnel(tunnelId: tunnel.id) } label: { Label("Stop", systemImage: "stop.fill") }
+                    .tint(.red)
+            } else if f.fetchingIP {
+                ProgressView().controlSize(.small)
+            } else if f.hasIP {
+                Button { manager.startTunnel(tunnel: tunnel, group: group) } label: { Label("Start", systemImage: "play.fill") }
+            } else if let b = f.bastion {
+                Button { manager.fetchInstanceIP(group: group, instance: b) } label: { Label("Fetch IP", systemImage: "arrow.down.circle") }
             }
+            Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
-        .background(Color.primary.opacity(0.03))
-        .cornerRadius(8)
-        .sheet(isPresented: $showingLogs) {
-            if let runtime = runtime {
-                TunnelLogsView(tunnel: tunnel, runtime: runtime)
-            }
-        }
-    }
-
-    private var statusColor: Color {
-        if let runtime = runtime {
-            if runtime.isConnected {
-                return .green
-            } else if runtime.connectionError != nil {
-                return .red
-            }
-        }
-        return .gray
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(minHeight: 48)
+        .background(selected ? Color.accentColor.opacity(0.1) : .clear)
+        .contentShape(Rectangle())
+        .pointerStyle(.link)
+        .onTapGesture(perform: open)
     }
 }
 
-// MARK: - Tunnel Logs View
+// MARK: - Side panel
 
-struct TunnelLogsView: View {
-    @Environment(\.dismiss) var dismiss
+struct TunnelPanel: View {
     let tunnel: SSHTunnel
+    let group: InstanceGroup
+    @ObservedObject var manager: InstanceGroupManager
+    let close: () -> Void
+    let edit: () -> Void
+    let delete: () -> Void
+
+    var body: some View {
+        let f = TunnelFacts(tunnel, group, manager)
+        SidePanel(icon: "point.3.connected.trianglepath.dotted", color: .orange, title: tunnel.name,
+                  subtitle: "localhost:\(tunnel.localPort) to \(tunnel.remoteHost):\(tunnel.remotePort)", close: close) {
+            ChipRow(chips: [
+                f.status,
+                (":\(tunnel.localPort)", .secondary),
+                f.bastion == nil ? ("Bastion missing", .orange) : nil,
+            ].compactMap { $0 })
+            ActionTiles {
+                if f.connected {
+                    ActionTile("Stop", "stop.fill", tint: .red) { manager.stopTunnel(tunnelId: tunnel.id) }
+                    ActionTile("Copy", "doc.on.doc") { copyToPasteboard("localhost:\(tunnel.localPort)") }
+                } else {
+                    ActionTile("Start", "play.fill", tint: .accentColor, disabled: !f.hasIP || f.fetchingIP) {
+                        manager.startTunnel(tunnel: tunnel, group: group)
+                    }
+                }
+                if let b = f.bastion {
+                    ActionTile("Fetch IP", "arrow.down.circle", disabled: f.fetchingIP) {
+                        manager.fetchInstanceIP(group: group, instance: b)
+                    }
+                }
+                ActionTile("Edit", "pencil", action: edit)
+                ActionTile("Delete", "trash", tint: .red, action: delete)
+            }
+            if f.fetchingIP { TaskStatusView(state: .running("Fetching the bastion IP")) }
+            if f.bastion == nil {
+                Notice("The bastion instance is no longer in this group. Pick another one in Edit.")
+            } else if !f.hasIP && !f.connected {
+                Notice("The bastion has no IP yet. Fetch it first, then Start.", color: .secondary, icon: "info.circle")
+            }
+            InfoBox {
+                infoLine("Local", "localhost:\(tunnel.localPort)", mono: true)
+                Divider()
+                infoLine("Remote", "\(tunnel.remoteHost):\(tunnel.remotePort)", mono: true)
+                Divider()
+                infoLine("Bastion", f.bastion?.name ?? "Missing", color: f.bastion == nil ? .orange : .primary)
+                if let ip = f.bastion?.lastKnownIP { Divider(); infoLine("Bastion IP", ip, mono: true) }
+            }
+            if let runtime = f.runtime { TunnelLog(runtime: runtime) }
+        }
+    }
+}
+
+/// Error and log lines of a running or failed tunnel.
+private struct TunnelLog: View {
     @ObservedObject var runtime: TunnelRuntime
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    // Connection status
-                    HStack {
-                        Circle()
-                            .fill(runtime.isConnected ? Color.green : Color.gray)
-                            .frame(width: 8, height: 8)
-
-                        Text(runtime.isConnected ? "Connected" : "Disconnected")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-
-                        Spacer()
-                    }
-                    .padding(.horizontal)
-                    .padding(.top, 8)
-
-                    // Error message if any
-                    if let error = runtime.connectionError {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundColor(.orange)
-
-                            Text(error)
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        }
-                        .padding()
-                        .background(Color.orange.opacity(0.1))
-                        .cornerRadius(8)
-                        .padding(.horizontal)
-                    }
-
-                    // Logs
-                    if runtime.logs.isEmpty {
-                        Text("No logs yet")
-                            .foregroundColor(.secondary)
-                            .padding()
-                    } else {
-                        Text(runtime.logs)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Color.primary.opacity(0.03))
-                            .cornerRadius(8)
-                            .padding(.horizontal)
-                    }
-                }
-                .padding(.bottom)
-            }
-            .navigationTitle("\(tunnel.name) Logs")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-        }
-        .frame(minWidth: 600, minHeight: 400)
+        if let error = runtime.connectionError { TaskStatusView(state: .failed(error)) }
+        OutputLog(text: runtime.logs)
     }
 }

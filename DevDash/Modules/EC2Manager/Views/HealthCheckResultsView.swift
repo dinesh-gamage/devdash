@@ -25,11 +25,12 @@ struct HealthCheckResultsView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider()
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 14) {
+        let (label, color) = overall
+        SheetForm("Health of \(instance.name)",
+                  subtitle: [instance.instanceId, status?["AvailabilityZone"] as? String].compactMap { $0 }.joined(separator: " · "),
+                  width: hasIssues ? 1240 : 700) {
+            HStack(alignment: .top, spacing: 20) {
+                VStack(alignment: .leading, spacing: 16) {
                     tiles
                     if let d = diagnostics { StatChips(d: d) }
                     if !currentFindings.isEmpty { DiagnosisCard(findings: currentFindings) }
@@ -39,31 +40,15 @@ struct HealthCheckResultsView: View {
                 .frame(width: 640)
                 if hasIssues { ConsolePanel(d: diagnostics) }
             }
-            .padding(20)
-        }
-        .frame(width: hasIssues ? 1240 : 680, height: hasIssues ? 720 : nil)
-    }
-
-    // MARK: Header
-
-    private var header: some View {
-        let (label, color) = overall
-        return HStack(spacing: 12) {
-            Image(systemName: "server.rack").font(.title2).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(instance.name).font(.title2.weight(.semibold))
-                Text([instance.instanceId, status?["AvailabilityZone"] as? String].compactMap { $0 }.joined(separator: " · "))
-                    .font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            Text(label)
-                .font(.callout.weight(.semibold))
-                .padding(.horizontal, 10).padding(.vertical, 4)
-                .background(color.opacity(0.18), in: Capsule())
-                .foregroundStyle(color)
+        } footer: {
+            Label(label, systemImage: color == .green ? "checkmark.circle.fill" : color == .red ? "xmark.octagon.fill" : "info.circle")
+                .font(.callout.weight(.semibold)).foregroundStyle(color)
             Spacer()
-            Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            Button("Done") { dismiss() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
         }
-        .padding(20)
+        .frame(height: hasIssues ? 760 : nil)
     }
 
     private var overall: (String, Color) {
@@ -156,12 +141,12 @@ private struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: icon).font(.headline)
+            Label(title, systemImage: icon).font(.callout.weight(.semibold))
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -276,13 +261,14 @@ private struct ConsolePanel: View {
         let flagged = Set(d?.findings.map(\.evidence) ?? [])
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Console log", systemImage: "terminal").font(.headline)
+                Label("Console log", systemImage: "terminal").font(.callout.weight(.semibold))
                 Text("last \(lines.count) lines").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(d?.consoleTail ?? "", forType: .string)
                 } label: { Label("Copy", systemImage: "doc.on.doc") }
+                .controlSize(.regular)
                 .disabled(lines.isEmpty)
             }
             if lines.isEmpty {

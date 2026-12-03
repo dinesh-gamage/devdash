@@ -2,7 +2,7 @@
 //  EditInstanceView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-20.
+//  Edit an EC2 instance: name and ID up top, SSH and the last fetch folded.
 //
 
 import SwiftUI
@@ -27,65 +27,32 @@ struct EditInstanceView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Instance Details") {
-                    TextField("Name", text: $name)
-                        .textFieldStyle(.app)
-
-                    TextField("Instance ID (e.g., i-0123456789abcdef0)", text: $instanceId)
-                        .textFieldStyle(.app)
-                        .font(.system(.body, design: .monospaced))
-                }
-
-                Section("Cached Data") {
-                    if let ip = instance.lastKnownIP {
-                        HStack {
-                            Text("Last Known IP:")
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Text(ip)
-                                .font(.system(.body, design: .monospaced))
-                        }
-                    }
-
+        SheetForm("Edit \(instance.name)", subtitle: "An instance in \(group.name) (\(group.region)).", width: 640, scrolls: true) {
+            InstanceFields(name: $name, instanceId: $instanceId)
+            FoldBox("SSH", summary: SSHConfigForm.summary(sshConfig, inherited: group.sshConfig), icon: "terminal",
+                    startOpen: sshConfig != nil) {
+                Divider()
+                SSHConfigForm(config: $sshConfig, showInheritedHint: true, inheritedConfig: group.sshConfig)
+                    .padding(14)
+            }
+            if instance.lastKnownIP != nil || instance.lastFetched != nil {
+                FoldBox("Last fetch", summary: instance.lastKnownIP, icon: "clock") {
+                    if let ip = instance.lastKnownIP { Divider(); infoLine("Public IP", ip, mono: true) }
                     if let date = instance.lastFetched {
-                        HStack {
-                            Text("Last Fetched:")
-                                .foregroundColor(.secondary)
-                            Spacer()
-                            Text(date, style: .relative)
-                        }
+                        Divider()
+                        infoRow("Fetched") { Text(date, style: .relative).font(.callout) }
                     }
                 }
-
-                Section("SSH Configuration") {
-                    SSHConfigForm(
-                        config: $sshConfig,
-                        showInheritedHint: true,
-                        inheritedConfig: group.sshConfig
-                    )
-                }
-
-                Section {
-                    Text("Editing instance in '\(group.name)' group.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
             }
-            .formStyle(.grouped)
-            .navigationTitle("Edit EC2 Instance")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { saveInstance() }
-                        .disabled(name.isEmpty || instanceId.isEmpty)
-                }
-            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") { saveInstance() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!InstanceFields.isValid(name: name, instanceId: instanceId))
         }
-        .frame(minWidth: 600, minHeight: 400)
+        .frame(minHeight: 300, idealHeight: 420)
     }
 
     private func saveInstance() {

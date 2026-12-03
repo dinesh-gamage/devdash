@@ -2,7 +2,8 @@
 //  InstanceGroupDetailView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-20.
+//  One instance group: summary with chips on the left, action tiles on the right,
+//  then the instances and tunnels as roomy lists. A row opens its details in a side panel.
 //
 
 import SwiftUI
@@ -12,365 +13,424 @@ struct InstanceGroupDetailView: View {
     @ObservedObject var state = EC2ManagerState.shared
     let groupId: UUID
 
-    @State private var instanceOutputToView: EC2Instance? = nil
-    @State private var showingOutput = false
+    enum Panel: Equatable { case instance(UUID), tunnel(UUID) }
 
-    // Compute current group from manager's live data
+    @State private var panel: Panel?
+    @State private var outputInstanceID: UUID?
+    @State private var confirmDeleteGroup = false
+    @State private var instanceToDelete: EC2Instance?
+    @State private var instanceToRestart: EC2Instance?
+    @State private var tunnelToDelete: SSHTunnel?
+    @State private var confirmDeleteInstance = false
+    @State private var confirmRestart = false
+    @State private var confirmDeleteTunnel = false
+
     var group: InstanceGroup? {
         manager.groups.first(where: { $0.id == groupId })
     }
 
     var body: some View {
-        if let group = group {
-            VStack(alignment: .leading, spacing: 0) {
-                // Header
-                ModuleDetailHeader(
-                    title: group.name,
-                    metadata: [
-                        MetadataRow(icon: "globe", label: "Region", value: group.region),
-                        MetadataRow(icon: "key", label: "Profile", value: group.awsProfile)
-                    ],
-                    actionButtons: {
-                        HStack(spacing: 12) {
-                            VariantButton("Add Instance", icon: "plus", variant: .primary) {
-                                state.selectedGroupForInstance = group
-                                state.showingAddInstance = true
-                            }
-
-                            VariantButton("Edit Group", icon: "pencil", variant: .secondary) {
-                                state.groupToEdit = group
-                                state.showingEditGroup = true
-                            }
-                        }
-                    }
-                )
-
-                Divider()
-
-                // Conditional: Show output panel OR instance table
-                if showingOutput,
-                   let instance = instanceOutputToView,
-                   let outputViewModel = manager.instanceOutputs[instance.id] {
-                    // Output panel with custom title
-                    CommandOutputView(dataSource: outputViewModel) {
-                        Button(action: {
-                            showingOutput = false
-                            instanceOutputToView = nil
-                        }) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "chevron.left")
-                                    .font(.caption)
-                                Text("\(instance.name) Output")
-                                    .font(.headline)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } else {
-                    // Instance Table
-                    Table(group.instances) {
-                TableColumn("Name") { instance in
-                    Text(instance.name)
-                        .font(.body)
+        if let group {
+            content(group)
+                .task {
+                    // Pick up tunnels left running by an earlier DevDash session
+                    await manager.adoptRunningTunnels()
                 }
-                .width(min: 100, ideal: 120, max: 200)
-
-                TableColumn("Instance ID") { instance in
-                    InlineCopyableText(instance.instanceId, monospaced: true)
-                }
-                .width(min: 150, ideal: 180, max: 250)
-
-                TableColumn("Last Known IP") { instance in
-                    if manager.isFetching[instance.id] == true {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .scaleEffect(0.7)
-                            Text("Fetching...")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                        }
-                    } else if let error = instance.fetchError {
-                        Badge("Error", variant: .danger)
-                            .help(error)
-                    } else if let ip = instance.lastKnownIP {
-                        InlineCopyableText(ip, monospaced: true)
-                    } else {
-                        Text("—")
-                            .foregroundColor(.secondary)
+                .sheet(isPresented: $state.showingAddInstance) {
+                    if let selectedGroup = state.selectedGroupForInstance {
+                        AddInstanceView(manager: manager, group: selectedGroup)
                     }
                 }
-                .width(min: 120, ideal: 200, max: 300)
-
-                TableColumn("Last Fetched") { instance in
-                    if manager.isFetching[instance.id] == true {
-                        Text("Fetching...")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    } else if let date = instance.lastFetched {
-                        RelativeTimeText(date: date)
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    } else {
-                        Text("Never")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
+                .sheet(isPresented: $state.showingEditInstance) {
+                    if let selectedGroup = state.selectedGroupForInstance, let instance = state.instanceToEdit {
+                        EditInstanceView(manager: manager, group: selectedGroup, instance: instance)
                     }
                 }
-                .width(min: 80, ideal: 100, max: 120)
-
-                TableColumn("Actions") { instance in
-                    HStack(spacing: 6) {
-                        if manager.isFetching[instance.id] == true {
-                            ProgressView()
-                                .scaleEffect(0.7)
-                        } else {
-                            VariantButton(icon: "arrow.down.circle", variant: .primary, tooltip: "Fetch IP") {
-                                manager.fetchInstanceIP(group: group, instance: instance)
-                            }
-                        }
-
-                        if manager.isRestarting[instance.id] == true {
-                            ProgressView()
-                                .scaleEffect(0.7)
-                        } else {
-                            VariantButton(icon: "power.circle", variant: .danger, tooltip: "Restart Instance") {
-                                state.selectedGroupForInstance = group
-                                state.instanceToRestart = instance
-                                state.restartConfirmationText = ""
-                                state.showingRestartInstanceConfirmation = true
-                            }
-                        }
-
-                        if manager.isCheckingHealth[instance.id] == true {
-                            ProgressView()
-                                .scaleEffect(0.7)
-                        } else {
-                            VariantButton(icon: "stethoscope", variant: .primary, tooltip: "Health Check") {
-                                state.healthCheckInstance = instance
-                                manager.checkInstanceHealth(group: group, instance: instance) { healthData in
-                                    state.healthCheckData = healthData
-                                    state.showingHealthCheckResults = true
-                                }
-                            }
-                        }
-
-                        // View Health Check button (only if health data exists)
-                        if manager.instanceHealthData[instance.id] != nil {
-                            VariantButton(icon: "chart.bar.doc.horizontal", variant: .secondary, tooltip: "View Health Check") {
-                                state.healthCheckInstance = instance
-                                state.healthCheckData = manager.instanceHealthData[instance.id]
-                                state.showingHealthCheckResults = true
-                            }
-                        }
-
-                        // View Output button (only if output exists)
-                        if manager.instanceOutputs[instance.id] != nil {
-                            VariantButton(icon: "terminal", variant: .secondary, tooltip: "View Output") {
-                                instanceOutputToView = instance
-                                showingOutput = true
-                            }
-                        }
-
-                        // SSH button (only if IP exists and SSH is configured)
-                        if instance.lastKnownIP != nil &&
-                           manager.resolveSSHConfig(instance: instance, group: group) != nil {
-                            VariantButton(icon: "terminal.fill", variant: .primary, tooltip: "Open SSH Terminal") {
-                                manager.openSSHTerminal(instance: instance, group: group)
-                            }
-                        }
+                .sheet(isPresented: $state.showingHealthCheckResults) {
+                    if let instance = state.healthCheckInstance {
+                        HealthCheckResultsView(instance: instance, healthData: state.healthCheckData,
+                                               diagnostics: manager.instanceDiagnostics[instance.id])
                     }
                 }
-                .width(min: 250, ideal: 250, max: 250)
-
-                TableColumn("") { instance in
-                    HStack(spacing: 6) {
-                        VariantButton(icon: "pencil", variant: .secondary, tooltip: "Edit Instance") {
-                            state.selectedGroupForInstance = group
-                            state.instanceToEdit = instance
-                            state.showingEditInstance = true
-                        }
-
-                        VariantButton(icon: "trash", variant: .danger, tooltip: "Delete Instance") {
-                            state.selectedGroupForInstance = group
-                            state.instanceToDelete = instance
-                            state.showingDeleteInstanceConfirmation = true
-                        }
+                .sheet(isPresented: $state.showingAddTunnel) {
+                    if let selectedGroup = state.selectedGroupForTunnel {
+                        AddTunnelView(manager: manager, group: selectedGroup)
                     }
                 }
-                .width(min: 80, ideal: 80, max: 80)
-                    }
-                    .padding()
-
-                    // Tunnels Section
-                    if !group.tunnels.isEmpty {
-                        Divider()
-                            .padding(.horizontal)
-
-                        VStack(alignment: .leading, spacing: 16) {
-                            HStack {
-                                Text("SSH Tunnels")
-                                    .font(.headline)
-
-                                Spacer()
-
-                                VariantButton("Add Tunnel", icon: "plus", variant: .primary) {
-                                    state.selectedGroupForTunnel = group
-                                    state.showingAddTunnel = true
-                                }
-                            }
-                            .padding(.horizontal)
-
-                            ForEach(group.tunnels) { tunnel in
-                                TunnelRow(
-                                    tunnel: tunnel,
-                                    group: group,
-                                    manager: manager
-                                )
-                                .padding(.horizontal)
-                                .contextMenu {
-                                    Button(action: {
-                                        state.selectedGroupForTunnel = group
-                                        state.tunnelToEdit = tunnel
-                                        state.showingEditTunnel = true
-                                    }) {
-                                        Label("Edit", systemImage: "pencil")
-                                    }
-
-                                    Button(role: .destructive, action: {
-                                        state.selectedGroupForTunnel = group
-                                        state.tunnelToDelete = tunnel
-                                        state.showingDeleteTunnelConfirmation = true
-                                    }) {
-                                        Label("Delete", systemImage: "trash")
-                                    }
-                                }
-                            }
-                        }
-                        .padding(.vertical)
-                    } else {
-                        Divider()
-                            .padding(.horizontal)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Text("SSH Tunnels")
-                                    .font(.headline)
-
-                                Spacer()
-
-                                VariantButton("Add Tunnel", icon: "plus", variant: .primary) {
-                                    state.selectedGroupForTunnel = group
-                                    state.showingAddTunnel = true
-                                }
-                            }
-                            .padding(.horizontal)
-
-                            Text("No tunnels configured")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal)
-                        }
-                        .padding(.vertical)
+                .sheet(isPresented: $state.showingEditTunnel) {
+                    if let selectedGroup = state.selectedGroupForTunnel, let tunnel = state.tunnelToEdit {
+                        EditTunnelView(manager: manager, group: selectedGroup, tunnel: tunnel)
                     }
                 }
-            }
-            .task {
-                // Pick up tunnels left running by an earlier DevDash session
-                await manager.adoptRunningTunnels()
-            }
-            .sheet(isPresented: $state.showingAddInstance) {
-            if let selectedGroup = state.selectedGroupForInstance {
-                AddInstanceView(manager: manager, group: selectedGroup)
-            }
-        }
-        .sheet(isPresented: $state.showingEditInstance) {
-            if let selectedGroup = state.selectedGroupForInstance,
-               let instance = state.instanceToEdit {
-                EditInstanceView(manager: manager, group: selectedGroup, instance: instance)
-            }
-        }
-        .alert("Delete Instance", isPresented: $state.showingDeleteInstanceConfirmation) {
-            Button("Cancel", role: .cancel) {
-                state.instanceToDelete = nil
-                state.selectedGroupForInstance = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let selectedGroup = state.selectedGroupForInstance,
-                   let instance = state.instanceToDelete {
-                    manager.deleteInstance(groupId: selectedGroup.id, instanceId: instance.id)
-                    state.instanceToDelete = nil
-                    state.selectedGroupForInstance = nil
+                .confirmAlert("Delete \(instanceToDelete?.name ?? "instance")?", isPresented: $confirmDeleteInstance,
+                              message: "Removes \(instanceToDelete?.instanceId ?? "it") from this group in DevDash. The EC2 instance itself is not touched.",
+                              word: "delete", action: "Delete") {
+                    if let instance = instanceToDelete {
+                        if panel == .instance(instance.id) { panel = nil }
+                        manager.deleteInstance(groupId: group.id, instanceId: instance.id)
+                    }
+                    instanceToDelete = nil
                 }
-            }
-        } message: {
-            if let instance = state.instanceToDelete {
-                Text("Are you sure you want to delete '\(instance.name)' (\(instance.instanceId))?")
-            }
-        }
-        .alert("Restart Instance", isPresented: $state.showingRestartInstanceConfirmation) {
-            TextField("Type 'confirm' to restart", text: $state.restartConfirmationText)
-            Button("Cancel", role: .cancel) {
-                state.instanceToRestart = nil
-                state.selectedGroupForInstance = nil
-                state.restartConfirmationText = ""
-            }
-            Button("Restart", role: .destructive) {
-                if let selectedGroup = state.selectedGroupForInstance,
-                   let instance = state.instanceToRestart {
-                    manager.restartInstance(group: selectedGroup, instance: instance)
-                    state.instanceToRestart = nil
-                    state.selectedGroupForInstance = nil
-                    state.restartConfirmationText = ""
+                .confirmAlert("Restart \(instanceToRestart?.name ?? "instance")?", isPresented: $confirmRestart,
+                              message: "Stops and starts \(instanceToRestart?.instanceId ?? "the instance") on AWS. It is unavailable until it is back up.",
+                              word: "restart", action: "Restart") {
+                    if let instance = instanceToRestart {
+                        manager.restartInstance(group: group, instance: instance)
+                    }
+                    instanceToRestart = nil
                 }
-            }
-            .disabled(state.restartConfirmationText.lowercased() != "confirm")
-        } message: {
-            if let instance = state.instanceToRestart {
-                Text("This will stop and restart '\(instance.name)' (\(instance.instanceId)). The instance will be temporarily unavailable.\n\nType 'confirm' to proceed.")
-            }
-        }
-        .sheet(isPresented: $state.showingHealthCheckResults) {
-            if let instance = state.healthCheckInstance {
-                HealthCheckResultsView(instance: instance, healthData: state.healthCheckData,
-                                       diagnostics: manager.instanceDiagnostics[instance.id])
-            }
-        }
-        .sheet(isPresented: $state.showingAddTunnel) {
-            if let selectedGroup = state.selectedGroupForTunnel {
-                AddTunnelView(manager: manager, group: selectedGroup)
-            }
-        }
-        .sheet(isPresented: $state.showingEditTunnel) {
-            if let selectedGroup = state.selectedGroupForTunnel,
-               let tunnel = state.tunnelToEdit {
-                EditTunnelView(manager: manager, group: selectedGroup, tunnel: tunnel)
-            }
-        }
-        .alert("Delete Tunnel", isPresented: $state.showingDeleteTunnelConfirmation) {
-            Button("Cancel", role: .cancel) {
-                state.tunnelToDelete = nil
-                state.selectedGroupForTunnel = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let selectedGroup = state.selectedGroupForTunnel,
-                   let tunnel = state.tunnelToDelete {
-                    manager.deleteTunnel(groupId: selectedGroup.id, tunnelId: tunnel.id)
-                    state.tunnelToDelete = nil
-                    state.selectedGroupForTunnel = nil
+                .confirmAlert("Delete \(tunnelToDelete?.name ?? "tunnel")?", isPresented: $confirmDeleteTunnel,
+                              message: "Removes the tunnel from this group. A running tunnel is stopped first.",
+                              word: "delete", action: "Delete") {
+                    if let tunnel = tunnelToDelete {
+                        if panel == .tunnel(tunnel.id) { panel = nil }
+                        manager.deleteTunnel(groupId: group.id, tunnelId: tunnel.id)
+                    }
+                    tunnelToDelete = nil
                 }
-            }
-        } message: {
-            if let tunnel = state.tunnelToDelete {
-                Text("Are you sure you want to delete the tunnel '\(tunnel.name)'?")
-            }
-        }
+                .confirmAlert("Delete \(group.name)?", isPresented: $confirmDeleteGroup,
+                              message: "Deletes the group and its \(group.instances.count) instance\(group.instances.count == 1 ? "" : "s") from DevDash. Nothing changes on AWS.",
+                              word: "delete", action: "Delete") {
+                    deleteGroup(group)
+                }
         } else {
-            // Fallback if group not found
-            VStack {
-                Text("Group not found")
-                    .foregroundColor(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text("Group not found").foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    // MARK: Layout
+
+    @ViewBuilder
+    private func content(_ group: InstanceGroup) -> some View {
+        if let id = outputInstanceID, let instance = group.instances.first(where: { $0.id == id }),
+           let output = manager.instanceOutputs[id] {
+            CommandOutputView(dataSource: output) {
+                Button { outputInstanceID = nil } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.left").font(.caption)
+                        Text("\(instance.name) Output").font(.headline)
+                    }
+                }
+                .buttonStyle(.plain).pointerStyle(.link).tip("Back to the group")
+            }
+        } else {
+            HStack(spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 24) {
+                                summary(group).fixedSize()
+                                Spacer(minLength: 16)
+                                HStack(spacing: 10) { tiles(group) }
+                            }
+                            VStack(alignment: .leading, spacing: 18) {
+                                summary(group)
+                                FlowLayout(spacing: 10) { tiles(group) }
+                            }
+                        }
+                        if let problem = group.sshProblem {
+                            Notice(problem + " SSH and tunnels stay off until it is fixed.", color: .red)
+                        }
+                        instancesSection(group)
+                        tunnelsSection(group)
+                    }
+                    .padding(.horizontal, 24).padding(.vertical, 20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let panel {
+                    Divider()
+                    sidePanel(panel, group)
+                        .frame(width: 460)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .animation(.easeInOut(duration: 0.15), value: panel)
+        }
+    }
+
+    // MARK: Summary and tiles
+
+    private func summary(_ group: InstanceGroup) -> some View {
+        let withIP = group.instances.filter { $0.lastKnownIP != nil && $0.fetchError == nil }.count
+        let errors = group.instances.filter { $0.fetchError != nil }.count
+        let up = group.tunnels.filter { manager.getTunnelRuntime(tunnelId: $0.id)?.isConnected == true }.count
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "cloud.fill").foregroundColor(.orange)
+                Text(group.name).font(.title2.weight(.semibold)).lineLimit(1)
+            }
+            ChipRow(chips: [
+                (group.region, .secondary),
+                (group.awsProfile, .secondary),
+                ("\(group.instances.count) instance\(group.instances.count == 1 ? "" : "s")", .secondary),
+                withIP > 0 ? ("\(withIP) with IP", .green) : nil,
+                errors > 0 ? ("\(errors) failed", .red) : nil,
+                up > 0 ? ("\(up) tunnel\(up == 1 ? "" : "s") up", .green) : nil,
+            ].compactMap { $0 })
+            Group {
+                if let ssh = group.sshConfig {
+                    Text("SSH as \(ssh.username)" + (ssh.keyPath.isEmpty ? "" : " with \(ssh.keyPath)"))
+                } else {
+                    Text("No SSH settings for this group")
+                }
+            }
+            .font(.callout).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder
+    private func tiles(_ group: InstanceGroup) -> some View {
+        tile("Add Instance", "plus") {
+            state.selectedGroupForInstance = group
+            state.showingAddInstance = true
+        }
+        tile("Add Tunnel", "point.3.connected.trianglepath.dotted") {
+            state.selectedGroupForTunnel = group
+            state.showingAddTunnel = true
+        }
+        tile("Edit", "pencil") {
+            state.groupToEdit = group
+            state.showingEditGroup = true
+        }
+        tile("Delete", "trash", tint: .red) { confirmDeleteGroup = true }
+    }
+
+    private func tile(_ title: String, _ icon: String, tint: Color? = nil, disabled: Bool = false, _ action: @escaping () -> Void) -> some View {
+        ActionTile(title, icon, tint: tint, disabled: disabled, action: action).frame(width: 88)
+    }
+
+    // MARK: Instances
+
+    private func instancesSection(_ group: InstanceGroup) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("Instances", count: group.instances.count)
+            InfoBox {
+                if group.instances.isEmpty {
+                    emptyRow("No instances yet. Add one with its instance ID.", button: "Add Instance") {
+                        state.selectedGroupForInstance = group
+                        state.showingAddInstance = true
+                    }
+                }
+                ForEach(Array(group.instances.enumerated()), id: \.element.id) { i, instance in
+                    if i > 0 { Divider().padding(.leading, 40) }
+                    instanceRow(instance, group)
+                }
+            }
+        }
+    }
+
+    private func instanceRow(_ instance: EC2Instance, _ group: InstanceGroup) -> some View {
+        let fetching = manager.isFetching[instance.id] == true
+        let selected = panel == .instance(instance.id)
+        return HStack(spacing: 12) {
+            Circle().fill(instanceColor(instance)).frame(width: 9, height: 9).frame(width: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(instance.name).font(.callout.weight(.medium)).lineLimit(1)
+                Text(instance.instanceId).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            busyChip(instance)
+            if fetching {
+                ProgressView().controlSize(.small)
+            } else if instance.fetchError != nil {
+                ChipRow(chips: [("Fetch failed", .red)])
+            } else if let ip = instance.lastKnownIP {
+                Text(ip).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                Button { copyToPasteboard(ip) } label: { Image(systemName: "doc.on.doc") }
+                    .buttonStyle(.plain).foregroundColor(.secondary).pointerStyle(.link).tip("Copy IP")
+            } else {
+                Text("No IP yet").font(.callout).foregroundColor(.secondary)
+            }
+            Group {
+                if let date = instance.lastFetched, !fetching {
+                    RelativeTimeText(date: date)
+                } else {
+                    Text(fetching ? "" : "Never")
+                }
+            }
+            .font(.caption).foregroundColor(.secondary).frame(width: 70, alignment: .trailing)
+            Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(minHeight: 48)
+        .background(selected ? Color.accentColor.opacity(0.1) : .clear)
+        .contentShape(Rectangle())
+        .pointerStyle(.link)
+        .onTapGesture { panel = selected ? nil : .instance(instance.id) }
+    }
+
+    @ViewBuilder
+    private func busyChip(_ instance: EC2Instance) -> some View {
+        if manager.isRestarting[instance.id] == true {
+            ChipRow(chips: [("Restarting", .orange)])
+        } else if manager.isCheckingHealth[instance.id] == true {
+            ChipRow(chips: [("Checking", .orange)])
+        }
+    }
+
+    private func instanceColor(_ instance: EC2Instance) -> Color {
+        if instance.fetchError != nil { return AppTheme.statusStopped }
+        if instance.lastKnownIP != nil { return AppTheme.statusRunning }
+        return Color.secondary.opacity(0.4)
+    }
+
+    // MARK: Tunnels
+
+    private func tunnelsSection(_ group: InstanceGroup) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionHeader("SSH Tunnels", count: group.tunnels.count)
+            InfoBox {
+                if group.tunnels.isEmpty {
+                    emptyRow("No tunnels yet. A tunnel forwards a local port through an instance.", button: "Add Tunnel") {
+                        state.selectedGroupForTunnel = group
+                        state.showingAddTunnel = true
+                    }
+                }
+                ForEach(Array(group.tunnels.enumerated()), id: \.element.id) { i, tunnel in
+                    if i > 0 { Divider().padding(.leading, 40) }
+                    TunnelRow(tunnel: tunnel, group: group, manager: manager, selected: panel == .tunnel(tunnel.id)) {
+                        panel = panel == .tunnel(tunnel.id) ? nil : .tunnel(tunnel.id)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Side panel
+
+    @ViewBuilder
+    private func sidePanel(_ p: Panel, _ group: InstanceGroup) -> some View {
+        switch p {
+        case .instance(let id):
+            if let instance = group.instances.first(where: { $0.id == id }) {
+                instancePanel(instance, group)
+            } else {
+                Color.clear.onAppear { panel = nil }
+            }
+        case .tunnel(let id):
+            if let tunnel = group.tunnels.first(where: { $0.id == id }) {
+                TunnelPanel(tunnel: tunnel, group: group, manager: manager, close: { panel = nil },
+                            edit: {
+                                state.selectedGroupForTunnel = group
+                                state.tunnelToEdit = tunnel
+                                state.showingEditTunnel = true
+                            },
+                            delete: { tunnelToDelete = tunnel; confirmDeleteTunnel = true })
+            } else {
+                Color.clear.onAppear { panel = nil }
+            }
+        }
+    }
+
+    private func instancePanel(_ instance: EC2Instance, _ group: InstanceGroup) -> some View {
+        let fetching = manager.isFetching[instance.id] == true
+        let restarting = manager.isRestarting[instance.id] == true
+        let checking = manager.isCheckingHealth[instance.id] == true
+        let ssh = instance.sshConfig ?? group.sshConfig
+        let canSSH = instance.lastKnownIP != nil && ssh != nil && ssh?.problem == nil
+        return SidePanel(icon: "server.rack", color: .orange, title: instance.name, subtitle: instance.instanceId,
+                         close: { panel = nil }) {
+            ChipRow(chips: [
+                instance.fetchError != nil ? ("Fetch failed", .red)
+                    : instance.lastKnownIP != nil ? ("Has IP", .green) : ("No IP yet", .secondary),
+                restarting ? ("Restarting", .orange) : nil,
+                checking ? ("Checking health", .orange) : nil,
+                instance.sshConfig != nil ? ("Own SSH", .secondary) : nil,
+            ].compactMap { $0 })
+            ActionTiles {
+                ActionTile("Fetch IP", "arrow.down.circle", tint: .accentColor, disabled: fetching) {
+                    manager.fetchInstanceIP(group: group, instance: instance)
+                }
+                ActionTile("SSH", "terminal.fill", disabled: !canSSH) {
+                    manager.openSSHTerminal(instance: instance, group: group)
+                }
+                ActionTile("Health", "stethoscope", disabled: checking) {
+                    state.healthCheckInstance = instance
+                    manager.checkInstanceHealth(group: group, instance: instance) { healthData in
+                        state.healthCheckData = healthData
+                        state.showingHealthCheckResults = true
+                    }
+                }
+                if manager.instanceHealthData[instance.id] != nil {
+                    ActionTile("Last Health", "chart.bar.doc.horizontal") {
+                        state.healthCheckInstance = instance
+                        state.healthCheckData = manager.instanceHealthData[instance.id]
+                        state.showingHealthCheckResults = true
+                    }
+                }
+                if manager.instanceOutputs[instance.id] != nil {
+                    ActionTile("Output", "terminal") { outputInstanceID = instance.id }
+                }
+                ActionTile("Edit", "pencil") {
+                    state.selectedGroupForInstance = group
+                    state.instanceToEdit = instance
+                    state.showingEditInstance = true
+                }
+                ActionTile("Restart", "power", tint: .red, disabled: restarting) { instanceToRestart = instance; confirmRestart = true }
+                ActionTile("Delete", "trash", tint: .red) { instanceToDelete = instance; confirmDeleteInstance = true }
+            }
+            if fetching { TaskStatusView(state: .running("Fetching the public IP")) }
+            if restarting { TaskStatusView(state: .running("Restarting the instance")) }
+            if checking { TaskStatusView(state: .running("Running the health check")) }
+            if let error = instance.fetchError, !fetching { TaskStatusView(state: .failed(error)) }
+            InfoBox {
+                copyLine("Instance ID", instance.instanceId)
+                Divider()
+                if let ip = instance.lastKnownIP { copyLine("Public IP", ip) } else { infoLine("Public IP", "None yet", color: .secondary) }
+                Divider()
+                infoRow("Last fetched") {
+                    if let date = instance.lastFetched { RelativeTimeText(date: date).font(.callout) }
+                    else { Text("Never").font(.callout).foregroundColor(.secondary) }
+                }
+            }
+            InfoBox {
+                if let ssh {
+                    infoLine("SSH user", ssh.username, mono: true)
+                    Divider()
+                    infoLine("Key", ssh.keyPath.isEmpty ? "Default" : ssh.keyPath, mono: true)
+                    if !ssh.customOptions.isEmpty { Divider(); infoLine("Options", ssh.customOptions, mono: true) }
+                    Divider()
+                    infoLine("From", instance.sshConfig != nil ? "This instance" : "The group", color: .secondary)
+                } else {
+                    infoLine("SSH", "Not set. Add it in Edit.", color: .secondary)
+                }
+            }
+            if let problem = ssh?.problem { Notice(problem, color: .red) }
+        }
+    }
+
+    // MARK: Helpers
+
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.callout.weight(.semibold))
+            Text("\(count)").font(.callout).foregroundColor(.secondary)
+        }
+    }
+
+    private func emptyRow(_ text: String, button: String, _ action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Text(text).font(.callout).foregroundColor(.secondary)
+            Spacer(minLength: 12)
+            Button(action: action) { Label(button, systemImage: "plus") }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .frame(minHeight: 48)
+    }
+
+    private func copyLine(_ label: String, _ value: String) -> some View {
+        infoRow(label) {
+            Text(value).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            Button { copyToPasteboard(value) } label: { Image(systemName: "doc.on.doc") }
+                .buttonStyle(.plain).foregroundColor(.secondary).pointerStyle(.link).tip("Copy")
+        }
+    }
+
+    private func deleteGroup(_ group: InstanceGroup) {
+        guard let index = manager.groups.firstIndex(where: { $0.id == group.id }) else { return }
+        let name = group.name
+        if state.selectedGroup?.id == group.id { state.selectedGroup = nil }
+        manager.deleteGroup(at: IndexSet(integer: index))
+        state.toastQueue.enqueue(message: "'\(name)' deleted")
     }
 }

@@ -2,7 +2,7 @@
 //  InstanceGroupJSONEditorView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-20.
+//  All instance groups as JSON. Save replaces them all, with a typed confirm when groups would be deleted.
 //
 
 import SwiftUI
@@ -15,50 +15,47 @@ struct InstanceGroupJSONEditorView: View {
     @State private var jsonText: String = ""
     @State private var errorMessage: String?
     @State private var isValidJSON: Bool = true
+    @State private var confirmRemove = false
+
+    private var parsed: [InstanceGroup]? {
+        jsonText.data(using: .utf8).flatMap { try? JSONDecoder().decode([InstanceGroup].self, from: $0) }
+    }
+    /// Groups that Save would delete because they are no longer in the text.
+    private var removed: [String] {
+        guard let groups = parsed else { return [] }
+        let keep = Set(groups.map(\.id))
+        return manager.groups.filter { !keep.contains($0.id) }.map(\.name).sorted()
+    }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                // Error banner
-                if let error = errorMessage {
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.red)
-                        Text(error)
-                            .font(.caption)
-                            .foregroundColor(.red)
-                        Spacer()
-                    }
-                    .padding()
-                    .background(AppTheme.errorBackground)
-                }
-
-                // JSON Editor
-                PlainTextEditor(text: $jsonText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onChange(of: jsonText) { oldValue, newValue in
-                        validateJSON()
-                    }
+        SheetForm("Instance Groups as JSON", subtitle: "Every group with its instances and tunnels. Edit with care: Save replaces them all.", width: 760) {
+            PlainTextEditor(text: $jsonText)
+                .frame(minHeight: 440, maxHeight: .infinity)
+                .padding(6)
+                .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8)
+                    .stroke(isValidJSON ? Color.primary.opacity(0.18) : Color.red.opacity(0.7), lineWidth: isValidJSON ? 1 : 1.5))
+                .onChange(of: jsonText) { _, _ in validateJSON() }
+            if let error = errorMessage { Notice(error, color: .red) }
+            else if !removed.isEmpty { Notice("Save deletes \(removed.count) group\(removed.count == 1 ? "" : "s"): \(removed.joined(separator: ", ")).") }
+        } footer: {
+            if isValidJSON, let n = parsed?.count {
+                Label("Valid · \(n) group\(n == 1 ? "" : "s")", systemImage: "checkmark.circle.fill").foregroundColor(.green).font(.callout)
+            } else {
+                Label("Not valid", systemImage: "xmark.octagon.fill").foregroundColor(.red).font(.callout)
             }
-            .navigationTitle("Edit Instance Groups JSON")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        saveJSON()
-                    }
-                    .disabled(!isValidJSON)
-                }
-            }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") { if removed.isEmpty { saveJSON() } else { confirmRemove = true } }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValidJSON)
         }
-        .frame(minWidth: 700, minHeight: 500)
-        .onAppear {
-            loadJSON()
-        }
+        .frame(minHeight: 600)
+        .confirmAlert("Delete \(removed.count) group\(removed.count == 1 ? "" : "s")?", isPresented: $confirmRemove,
+                      message: "\(removed.joined(separator: ", ")) \(removed.count == 1 ? "is" : "are") not in the JSON any more. Save removes \(removed.count == 1 ? "it" : "them") and \(removed.count == 1 ? "its" : "their") instances from DevDash.",
+                      word: "delete", action: "Save") { saveJSON() }
+        .onAppear { loadJSON() }
     }
 
     func loadJSON() {

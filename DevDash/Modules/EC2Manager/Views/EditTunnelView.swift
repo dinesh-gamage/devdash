@@ -2,7 +2,7 @@
 //  EditTunnelView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-22.
+//  Edit an SSH tunnel.
 //
 
 import SwiftUI
@@ -24,20 +24,16 @@ struct EditTunnelView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetForm("Edit \(tunnel.name)", subtitle: "Saving stops the tunnel if it is running. Start it again after.", width: 680) {
             TunnelForm(tunnel: $editedTunnel, isValid: $isValid, instances: group.instances)
-                .navigationTitle("Edit Tunnel")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Save") { saveTunnel() }
-                            .disabled(!isValid)
-                    }
-                }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") { saveTunnel() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValid)
         }
-        .frame(minWidth: 500, minHeight: 450)
     }
 
     private func saveTunnel() {

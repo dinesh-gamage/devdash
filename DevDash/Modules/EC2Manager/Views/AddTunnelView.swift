@@ -2,7 +2,7 @@
 //  AddTunnelView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-22.
+//  New SSH tunnel sheet.
 //
 
 import SwiftUI
@@ -12,7 +12,6 @@ struct AddTunnelView: View {
     @ObservedObject var manager: InstanceGroupManager
     let group: InstanceGroup
 
-    // Initialize with a placeholder UUID that will be replaced
     @State private var tunnel: SSHTunnel
     @State private var isValid = false
 
@@ -32,20 +31,16 @@ struct AddTunnelView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetForm("New Tunnel", subtitle: "Forwards a port on this Mac to a host that only \(group.name) can reach.", width: 680) {
             TunnelForm(tunnel: $tunnel, isValid: $isValid, instances: group.instances)
-                .navigationTitle("Add Tunnel")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { dismiss() }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Add") { addTunnel() }
-                            .disabled(!isValid)
-                    }
-                }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Add") { addTunnel() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValid)
         }
-        .frame(minWidth: 500, minHeight: 450)
     }
 
     private func addTunnel() {

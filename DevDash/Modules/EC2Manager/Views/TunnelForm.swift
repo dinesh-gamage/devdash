@@ -2,7 +2,7 @@
 //  TunnelForm.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-22.
+//  Fields for an SSH tunnel. Placed inside a SheetForm by Add and Edit.
 //
 
 import SwiftUI
@@ -32,69 +32,65 @@ struct TunnelForm: View {
     }
 
     var body: some View {
-        Form {
-            Section("Tunnel Details") {
-                FormField(label: "Name") {
-                    TextField("", text: $name)
-                        .textFieldStyle(.app)
-                        .onChange(of: name) { _, _ in updateTunnel() }
-                }
-
-                FormField(label: "Bastion Instance") {
-                    if instances.isEmpty {
-                        Text("No instances available in this group")
-                            .foregroundColor(.secondary)
-                            .font(.caption)
-                    } else {
-                        Picker("", selection: $selectedBastionId) {
-                            Text("Select instance...").tag(nil as UUID?)
+        HStack(alignment: .top, spacing: 16) {
+            FormField(label: "Name") {
+                TextField("MongoDB", text: $name)
+                    .textFieldStyle(.app)
+                    .onChange(of: name) { _, _ in updateTunnel() }
+            }
+            FormField(label: "Through instance (bastion)") {
+                if instances.isEmpty {
+                    Text("No instances in this group yet").font(.callout).foregroundColor(.orange)
+                        .frame(minHeight: 30, alignment: .leading)
+                } else {
+                    HStack {
+                        Picker(selection: $selectedBastionId) {
+                            Text("Select an instance").tag(nil as UUID?)
                             ForEach(instances) { instance in
                                 Text(instance.name).tag(instance.id as UUID?)
                             }
-                        }
+                        } label: { EmptyView() }
+                        .labelsHidden().fixedSize()
                         .onChange(of: selectedBastionId) { _, _ in updateTunnel() }
+                        Spacer(minLength: 0)
                     }
-                }
-
-                FormField(label: "Local Port") {
-                    TextField("", text: $localPort)
-                        .textFieldStyle(.app)
-                        .onChange(of: localPort) { _, _ in updateTunnel() }
-                }
-
-                FormField(label: "Remote Host") {
-                    TextField("", text: $remoteHost)
-                        .textFieldStyle(.app)
-                        .onChange(of: remoteHost) { _, _ in updateTunnel() }
-                }
-
-                FormField(label: "Remote Port") {
-                    TextField("", text: $remotePort)
-                        .textFieldStyle(.app)
-                        .onChange(of: remotePort) { _, _ in updateTunnel() }
-                }
-            }
-
-            Section {
-                if let bastionId = selectedBastionId,
-                   let bastion = instances.first(where: { $0.id == bastionId }) {
-                    Text("The tunnel will forward connections from 127.0.0.1:\(localPort.isEmpty ? "LOCAL_PORT" : localPort) to \(remoteHost.isEmpty ? "REMOTE_HOST" : remoteHost):\(remotePort.isEmpty ? "REMOTE_PORT" : remotePort) through \(bastion.name).")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                } else {
-                    Text("The tunnel will forward connections from 127.0.0.1:\(localPort.isEmpty ? "LOCAL_PORT" : localPort) to \(remoteHost.isEmpty ? "REMOTE_HOST" : remoteHost):\(remotePort.isEmpty ? "REMOTE_PORT" : remotePort) through the selected bastion instance.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-
-                if !validationMessage.isEmpty {
-                    Text(validationMessage)
-                        .font(.caption)
-                        .foregroundColor(.orange)
                 }
             }
         }
-        .formStyle(.grouped)
+
+        HStack(alignment: .top, spacing: 16) {
+            FormField(label: "Local port", width: 130) {
+                TextField("10000", text: $localPort)
+                    .textFieldStyle(.app)
+                    .font(.system(.body, design: .monospaced))
+                    .onChange(of: localPort) { _, _ in updateTunnel() }
+            }
+            FormField(label: "Remote host") {
+                TextField("db.internal", text: $remoteHost)
+                    .textFieldStyle(.app)
+                    .font(.system(.body, design: .monospaced))
+                    .onChange(of: remoteHost) { _, _ in updateTunnel() }
+            }
+            FormField(label: "Remote port", width: 130) {
+                TextField("27017", text: $remotePort)
+                    .textFieldStyle(.app)
+                    .font(.system(.body, design: .monospaced))
+                    .onChange(of: remotePort) { _, _ in updateTunnel() }
+            }
+        }
+
+        Label(previewText, systemImage: "arrow.right.circle")
+            .font(.callout).foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+
+        if !validationMessage.isEmpty {
+            Notice(validationMessage)
+        }
+    }
+
+    private var previewText: String {
+        let bastion = selectedBastionId.flatMap { id in instances.first(where: { $0.id == id }) }?.name ?? "the bastion"
+        return "localhost:\(localPort.isEmpty ? "LOCAL_PORT" : localPort) goes to \(remoteHost.isEmpty ? "REMOTE_HOST" : remoteHost):\(remotePort.isEmpty ? "REMOTE_PORT" : remotePort) through \(bastion)."
     }
 
     private var validationMessage: String {
