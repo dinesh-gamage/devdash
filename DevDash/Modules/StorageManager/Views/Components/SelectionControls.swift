@@ -46,6 +46,8 @@ struct SelectAllRow: View {
     var allLabel = "Select all"
     let selectAll: () -> Void
     let selectNone: () -> Void
+    /// Shown as a small red button once something is selected.
+    var cleanUp: (() -> Void)? = nil
 
     private var state: StorageTriState { StorageTriState(selected: selected, total: total) }
 
@@ -62,6 +64,10 @@ struct SelectAllRow: View {
             Spacer(minLength: 12)
             if selected > 0 {
                 Button("Select None", action: selectNone).buttonStyle(.link).pointerStyle(.link)
+                if let cleanUp {
+                    Button(role: .destructive, action: cleanUp) { Label("Clean Up", systemImage: "trash") }
+                        .buttonStyle(.bordered).tint(.red).controlSize(.regular)
+                }
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 6)

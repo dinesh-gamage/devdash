@@ -149,8 +149,6 @@ struct StorageManagerDetailView: View {
             tile(hasScanned ? "Scan Again" : "Scan", hasScanned ? "arrow.clockwise" : "magnifyingglass",
                  disabled: manager.isProcessing) { startScan() }
         }
-        tile("Clean Up", "trash", tint: .red,
-             disabled: manager.selectedItemsCount == 0 || isScanning || manager.isProcessing) { confirmClean = true }
         tile("Settings", "gearshape") { openSettings() }
     }
 
@@ -215,7 +213,8 @@ struct StorageManagerDetailView: View {
                         total: totalItems,
                         selectedSize: manager.selectedItemsSize,
                         selectAll: { manager.selectAll() },
-                        selectNone: { manager.deselectAll() }
+                        selectNone: { manager.deselectAll() },
+                        cleanUp: isScanning || manager.isProcessing ? nil : { confirmClean = true }
                     )
                     ForEach(Array(found.enumerated()), id: \.element) { i, category in
                         Divider()
