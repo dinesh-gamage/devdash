@@ -87,7 +87,7 @@ struct ScriptDetailView: View {
             VariantButton(icon: "macwindow", variant: .secondary, tooltip: "Run in Terminal") {
                 state.runInTerminal(script, args: args)
             }
-            VariantButton("Edit", icon: "pencil", variant: .primary) { editing = true }
+            VariantButton(icon: "pencil", variant: .primary, tooltip: "Edit") { editing = true }
             VariantButton(icon: "folder", variant: .secondary, tooltip: "Show in Finder") { library.reveal(script) }
         }
         .padding(.horizontal, 16)
