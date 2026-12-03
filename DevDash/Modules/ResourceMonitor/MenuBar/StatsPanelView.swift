@@ -29,15 +29,17 @@ struct StatsPanelView: View {
         } else {
             VStack(spacing: 0) {
                 HStack {
-                    Picker("", selection: $tab) {
+                    Picker(selection: $tab) {
                         ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }
+                    } label: { EmptyView() }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
                     Spacer()
                     Button(action: onClose) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                         .buttonStyle(.plain)
+                        .pointerStyle(.link)
+                        .tip("Close")
                 }
                 .padding([.horizontal, .top], 14)
                 .padding(.bottom, 4)
@@ -146,7 +148,7 @@ struct StatsPanelView: View {
                 Ring(fraction: Double(b.percent) / 100, color: color, line: 7) {
                     VStack(spacing: 0) {
                         if b.charging { Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.green) }
-                        Text("\(b.percent)%").font(.callout.weight(.semibold).monospacedDigit())
+                        Text(verbatim: "\(b.percent)%").font(.callout.weight(.semibold).monospacedDigit())
                     }
                 }
                 .frame(width: 64, height: 64)
@@ -157,9 +159,9 @@ struct StatsPanelView: View {
                 }
                 Spacer(minLength: 0)
                 if b.healthPercent != nil {
-                    Ring(fraction: Double(health) / 100, color: health >= 80 ? .green : health >= 60 ? .yellow : .red, line: 4) {
+                    Ring(fraction: Double(health) / 100, color: health >= 80 ? .green : health >= 60 ? .orange : .red, line: 4) {
                         VStack(spacing: 0) {
-                            Text("\(health)%").font(.caption.monospacedDigit())
+                            Text(verbatim: "\(health)%").font(.caption.monospacedDigit())
                             Text("health").font(.system(size: 8)).foregroundStyle(.secondary)
                         }
                     }
@@ -167,14 +169,14 @@ struct StatsPanelView: View {
                 }
             }
         }
-        .help(b.temperatureC.map { String(format: "Temperature %.1f °C", $0) } ?? "")
+        .tip(b.temperatureC.map { String(format: "Temperature %.1f °C", $0) } ?? "")
     }
 
     /// The heat level macOS reports. It slows the Mac down from "Serious" up.
     private var thermal: some View {
         let (text, color): (String, Color) = switch ProcessInfo.processInfo.thermalState {
         case .nominal: ("Normal", .green)
-        case .fair: ("Fair", .yellow)
+        case .fair: ("Fair", .orange)
         case .serious: ("Serious", .orange)
         default: ("Critical", .red)
         }
@@ -210,17 +212,18 @@ struct StatsPanelView: View {
                         }
                         .font(.caption)
                         ProgressView(value: v.fraction)
-                            .tint(v.fraction > 0.9 ? .red : v.fraction > 0.8 ? .yellow : .blue)
+                            .tint(v.fraction > 0.9 ? .red : v.fraction > 0.8 ? .orange : .blue)
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("\(bytesText(v.usedBytes)) used of \(bytesText(v.totalBytes)). Click for a breakdown.")
+                .pointerStyle(.link)
+                .tip("\(bytesText(v.usedBytes)) used of \(bytesText(v.totalBytes)). Click for a breakdown.")
             }
         }
     }
 
-    private func pressureColor(_ level: Int) -> Color { level >= 4 ? .red : level >= 2 ? .yellow : .green }
+    private func pressureColor(_ level: Int) -> Color { level >= 4 ? .red : level >= 2 ? .orange : .green }
     private func percent(_ v: Double) -> String { String(format: "%.0f%%", v) }
     private func gb(_ v: Double) -> String { String(format: "%.1f GB", v) }
     private func mb(_ v: Double) -> String { v >= 1024 ? String(format: "%.1f GB", v / 1024) : String(format: "%.0f MB", v) }

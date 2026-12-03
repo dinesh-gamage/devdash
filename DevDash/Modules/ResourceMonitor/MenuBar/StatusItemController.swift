@@ -60,7 +60,7 @@ final class StatusItemController {
     private func render() {
         guard let m = monitor.history.last else { return }
         let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .medium)
-        let pressure: NSColor = m.memoryPressure >= 4 ? .systemRed : m.memoryPressure >= 2 ? .systemYellow : .labelColor
+        let pressure: NSColor = m.memoryPressure >= 4 ? .systemRed : m.memoryPressure >= 2 ? .systemOrange : .labelColor
         let s = NSMutableAttributedString()
         func part(_ symbol: String, _ name: String, _ value: String, _ color: NSColor = .labelColor,
                   chart: KeyPath<SystemMetrics, Double>, max: Double) {
