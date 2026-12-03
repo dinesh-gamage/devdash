@@ -638,13 +638,13 @@ struct RepositoryEditor: View {
             Text(RepositoriesState.shared.manager.repo(repo.id) == nil ? "Add Repository" : "Edit Repository")
                 .font(.title3.weight(.semibold))
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 24).padding(.vertical, 16)
+                .padding(.horizontal, 28).padding(.vertical, 16)
             Divider()
             ScrollView { form }
             Divider()
             footer
         }
-        .frame(width: 640).frame(minHeight: 420, idealHeight: 680)
+        .frame(width: 760).frame(minHeight: 460, idealHeight: 760)
         .controlSize(.extraLarge)
     }
 
@@ -701,8 +701,8 @@ struct RepositoryEditor: View {
                 .padding(18)
             }
         }
-        .padding(24)
-        .frame(width: 640)
+        .padding(.horizontal, 28).padding(.vertical, 22)
+        .frame(width: 760)
         .onAppear {
             path = repo.path ?? ""
             envVars = repo.env.keys.sorted().map { EnvVar(key: $0, value: repo.env[$0]!) }
@@ -728,7 +728,7 @@ struct RepositoryEditor: View {
             .keyboardShortcut(.defaultAction)
             .disabled(repo.name.trimmingCharacters(in: .whitespaces).isEmpty || (repo.origin.isEmpty && path.isEmpty))
         }
-        .padding(.horizontal, 24).padding(.vertical, 14)
+        .padding(.horizontal, 28).padding(.vertical, 14)
     }
 
     private func varHeader(_ title: String, _ hint: String) -> some View {
