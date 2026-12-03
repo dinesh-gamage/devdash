@@ -16,49 +16,47 @@ struct JSONEditorView: View {
     @State private var errorMessage: String?
     @State private var isValidJSON: Bool = true
 
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                // Error banner
-                if let error = errorMessage {
-                    HStack {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.red)
-                        Text(error)
-                            .font(.caption)
-                            .foregroundColor(.red)
-                        Spacer()
-                    }
-                    .padding()
-                    .background(AppTheme.errorBackground)
-                }
+    @State private var confirmRemove = false
 
-                // JSON Editor
-                PlainTextEditor(text: $jsonText)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .onChange(of: jsonText) { oldValue, newValue in
-                        validateJSON()
-                    }
+    private var parsed: [ServiceConfig]? {
+        jsonText.data(using: .utf8).flatMap { try? JSONDecoder().decode([ServiceConfig].self, from: $0) }
+    }
+    /// Services that Save would delete because they are no longer in the text.
+    private var removed: [String] {
+        guard let configs = parsed else { return [] }
+        let keep = Set(configs.map(\.id))
+        return manager.services.filter { !keep.contains($0.id) }.map(\.config.name).sorted()
+    }
+
+    var body: some View {
+        SheetForm("Services as JSON", subtitle: "Every service in one list. Edit with care: Save replaces them all.", width: 880) {
+            PlainTextEditor(text: $jsonText)
+                .frame(minHeight: 440, maxHeight: .infinity)
+                .padding(6)
+                .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8)
+                    .stroke(isValidJSON ? Color.primary.opacity(0.18) : Color.red.opacity(0.7), lineWidth: isValidJSON ? 1 : 1.5))
+                .onChange(of: jsonText) { _, _ in validateJSON() }
+            if let error = errorMessage { Notice(error, color: .red) }
+            else if !removed.isEmpty { Notice("Save deletes \(removed.count) service\(removed.count == 1 ? "" : "s"): \(removed.joined(separator: ", ")).") }
+        } footer: {
+            if isValidJSON, let n = parsed?.count {
+                Label("Valid · \(n) service\(n == 1 ? "" : "s")", systemImage: "checkmark.circle.fill").foregroundColor(.green).font(.callout)
+            } else {
+                Label("Not valid", systemImage: "xmark.octagon.fill").foregroundColor(.red).font(.callout)
             }
-            .navigationTitle("Edit Services JSON")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        saveJSON()
-                    }
-                    .disabled(!isValidJSON)
-                }
-            }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") { if removed.isEmpty { saveJSON() } else { confirmRemove = true } }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValidJSON)
         }
-        .frame(minWidth: 700, minHeight: 500)
-        .onAppear {
-            loadJSON()
-        }
+        .frame(minHeight: 600)
+        .confirmAlert("Delete \(removed.count) service\(removed.count == 1 ? "" : "s")?", isPresented: $confirmRemove,
+                      message: "\(removed.joined(separator: ", ")) \(removed.count == 1 ? "is" : "are") not in the JSON any more. Save removes \(removed.count == 1 ? "it" : "them") from DevDash.",
+                      word: "delete", action: "Save") { saveJSON() }
+        .onAppear { loadJSON() }
     }
 
     func loadJSON() {
