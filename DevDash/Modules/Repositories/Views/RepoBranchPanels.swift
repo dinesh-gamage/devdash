@@ -638,13 +638,6 @@ private struct NewBranchPanel: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Start from").font(.caption).foregroundColor(.secondary)
                 BranchSelector(branches: branches, selection: $start)
-                HStack(spacing: 6) {
-                    ForEach(quick, id: \.self) { q in
-                        Button(q) { start = q }
-                            .buttonStyle(.bordered).controlSize(.small)
-                            .tint(q == start ? .accentColor : nil)
-                    }
-                }
             }
             Toggle("Check it out after creating", isOn: $checkout).toggleStyle(.checkbox)
             TaskStatusView(state: task)
@@ -656,8 +649,8 @@ private struct NewBranchPanel: View {
                     }
                     if case .done = task { done(trimmed) }
                 }
-            } label: { Label("Create Branch", systemImage: "plus").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).controlSize(.large)
+            } label: { Label("Create Branch", systemImage: "plus") }
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
             .disabled(trimmed.isEmpty || exists || task.isRunning)
         }
     }
@@ -681,8 +674,8 @@ private struct PullPanel: View {
             TaskStatusView(state: task)
             Button {
                 Task { await runTask($task, "Pulling…") { let out = try await GitService.pull(repo.path ?? ""); reload(); return out.isEmpty ? "Up to date" : out.trimmingCharacters(in: .whitespacesAndNewlines) } }
-            } label: { Label("Pull", systemImage: "arrow.down").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).controlSize(.large)
+            } label: { Label("Pull", systemImage: "arrow.down") }
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
             .disabled(current?.local?.upstream == nil || task.isRunning)
         }
     }
@@ -716,8 +709,8 @@ private struct PushPanel: View {
                         return out.isEmpty ? "Pushed to \(remote)" : out
                     }
                 }
-            } label: { Label("Push", systemImage: "arrow.up").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).controlSize(.large)
+            } label: { Label("Push", systemImage: "arrow.up") }
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
             .disabled(current == nil || remote.isEmpty || task.isRunning)
         }
         .onAppear {
@@ -765,8 +758,8 @@ private struct FetchPanel: View {
                         return "Fetched \(list.joined(separator: ", "))"
                     }
                 }
-            } label: { Label("Fetch \(picked.count == remotes.count ? "All" : "\(picked.count)")", systemImage: "arrow.down.circle").frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent).controlSize(.large)
+            } label: { Label("Fetch \(picked.count == remotes.count ? "All" : "\(picked.count)")", systemImage: "arrow.down.circle") }
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
             .disabled(picked.isEmpty || task.isRunning)
         }
         .onAppear { picked = Set(remotes) }
@@ -829,8 +822,8 @@ private struct TidyUpPanel: View {
                         }
                         picked = []
                     }
-                } label: { Label("Delete \(picked.count) Branch\(picked.count == 1 ? "" : "es")", systemImage: "trash").frame(maxWidth: .infinity) }
-                .buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
+                } label: { Label("Delete \(picked.count) Branch\(picked.count == 1 ? "" : "es")", systemImage: "trash") }
+                .buttonStyle(.borderedProminent).tint(.red).frame(maxWidth: .infinity)
                 .disabled(picked.isEmpty || task.isRunning || (!risky.isEmpty && typed != "delete"))
             }
         }
