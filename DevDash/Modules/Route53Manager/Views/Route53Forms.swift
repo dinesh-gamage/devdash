@@ -50,11 +50,8 @@ struct HostedZoneFormView: View {
             FormField(label: "AWS profile") {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Picker(selection: $awsProfile) {
-                            Text("Select a profile").tag("")
-                            ForEach(profiles, id: \.self) { Text($0).tag($0) }
-                        } label: { EmptyView() }
-                        .labelsHidden().fixedSize()
+                        SearchPicker(items: profiles.map { PickItem(id: $0, title: $0) },
+                                     selection: $awsProfile, placeholder: "Select a profile", icon: "person.badge.key")
                         Spacer(minLength: 0)
                     }
                     if profiles.isEmpty {
@@ -143,18 +140,14 @@ struct DNSRecordFormView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Picker(selection: $link) {
-                            Text("None (set IP by hand)").tag(InstanceLink?.none)
-                            ForEach(ec2State.manager.groups) { group in
-                                Section(group.name) {
-                                    ForEach(group.instances) { instance in
-                                        Text("\(instance.name) (\(instance.instanceId))")
-                                            .tag(InstanceLink?.some(InstanceLink(groupId: group.id, instanceId: instance.id)))
-                                    }
-                                }
-                            }
-                        } label: { EmptyView() }
-                        .labelsHidden().fixedSize()
+                        SearchPicker(items: [PickItem(id: InstanceLink?.none, title: "None (set IP by hand)")]
+                                        + ec2State.manager.groups.flatMap { g in
+                                            g.instances.map { i in
+                                                PickItem(id: Optional(InstanceLink(groupId: g.id, instanceId: i.id)),
+                                                         title: i.name, detail: i.instanceId, group: g.name)
+                                            }
+                                        },
+                                     selection: $link, icon: "server.rack")
                         Spacer(minLength: 0)
                     }
                     Text("When linked, one click fetches the instance's current public IP and updates this record.")

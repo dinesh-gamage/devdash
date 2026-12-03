@@ -416,14 +416,9 @@ struct AWSVaultProfilePicker: View {
     @ObservedObject private var manager = AWSVaultManagerState.shared.manager
 
     var body: some View {
-        Picker(selection: $selectedProfile) {
-            Text("Select Profile").tag("")
-            ForEach(manager.profiles) { profile in
-                Text(profile.name).tag(profile.name)
-            }
-        } label: { EmptyView() }
-        .labelsHidden()
-        .fixedSize()
+        SearchPicker(items: [PickItem(id: "", title: "No profile")]
+                        + manager.profiles.map { PickItem(id: $0.name, title: $0.name, detail: $0.region) },
+                     selection: $selectedProfile, placeholder: "Select a profile", icon: "person.badge.key")
         .onChange(of: selectedProfile) { oldValue, newValue in
             // Auto-fill region from selected profile
             if let profile = manager.profiles.first(where: { $0.name == newValue }),

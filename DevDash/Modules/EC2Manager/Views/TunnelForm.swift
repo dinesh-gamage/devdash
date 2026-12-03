@@ -44,13 +44,8 @@ struct TunnelForm: View {
                         .frame(minHeight: 30, alignment: .leading)
                 } else {
                     HStack {
-                        Picker(selection: $selectedBastionId) {
-                            Text("Select an instance").tag(nil as UUID?)
-                            ForEach(instances) { instance in
-                                Text(instance.name).tag(instance.id as UUID?)
-                            }
-                        } label: { EmptyView() }
-                        .labelsHidden().fixedSize()
+                        SearchPicker(items: instances.map { PickItem(id: Optional($0.id), title: $0.name, detail: $0.instanceId) },
+                                     selection: $selectedBastionId, placeholder: "Select an instance", icon: "server.rack")
                         .onChange(of: selectedBastionId) { _, _ in updateTunnel() }
                         Spacer(minLength: 0)
                     }

@@ -10,10 +10,11 @@ import SwiftUI
 struct DBBrowserView: View {
     @ObservedObject var model: DBBrowserModel
     @AppStorage("dbExplorer.treeWidth") private var treeWidth = 280.0
+    @State private var showingDetails = false
 
     var body: some View {
         VStack(spacing: 0) {
-            DBConnectionHeader(model: model)
+            DBConnectionHeader(model: model, showingDetails: $showingDetails)
                 .padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
             HStack(spacing: 0) {
@@ -35,9 +36,16 @@ struct DBBrowserView: View {
                     DBSavedQueriesPanel(model: model)
                         .frame(width: 460)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
+                } else if showingDetails {
+                    Divider()
+                    DBConnectionDetailsPanel(model: model) { showingDetails = false }
+                        .frame(width: 460)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             .animation(.easeOut(duration: 0.15), value: model.showingQuickOpen)
+            .animation(.easeOut(duration: 0.15), value: showingDetails)
+            .onChange(of: model.showingQuickOpen) { _, on in if on { showingDetails = false } }
         }
         .task { if model.databases.isEmpty { await model.load() } }
         .alert("Run a statement that changes data?", isPresented: Binding(get: { model.pendingRun != nil }, set: { if !$0 { model.pendingRun = nil } })) {
@@ -55,9 +63,10 @@ struct DBBrowserView: View {
 
 // MARK: - Connection header
 
-/// Summary of the connection on the left, labelled tiles on the right, details folded below.
+/// Summary of the connection on the left, labelled tiles on the right. Details open in a side panel.
 struct DBConnectionHeader: View {
     @ObservedObject var model: DBBrowserModel
+    @Binding var showingDetails: Bool
 
     private var connection: DBConnection { model.connection }
 
@@ -77,7 +86,6 @@ struct DBConnectionHeader: View {
             if let error = model.loadError {
                 Notice(error, color: .red, icon: "xmark.octagon.fill")
             }
-            details
         }
     }
 
@@ -119,6 +127,10 @@ struct DBConnectionHeader: View {
         }
         tile("New Query", "plus", disabled: !connected) { model.newTab() }
         tile("Saved", "bookmark", on: model.showingQuickOpen) { model.showingQuickOpen.toggle() }
+        tile("Details", "info.circle", on: showingDetails) {
+            showingDetails.toggle()
+            if showingDetails { model.showingQuickOpen = false }
+        }
         tile("Edit", "pencil") { DBExplorerState.shared.editing = connection }
         tile("Delete", "trash", tint: .red) { DBExplorerState.shared.deleting = connection }
     }
@@ -130,9 +142,19 @@ struct DBConnectionHeader: View {
             .background(on ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 10))
     }
 
-    private var details: some View {
-        FoldBox("Connection details", summary: connection.address, icon: "info.circle") {
-            Divider()
+}
+
+// MARK: - Details panel
+
+/// Host, port, user and other settings of the connection, in the right side panel.
+struct DBConnectionDetailsPanel: View {
+    @ObservedObject var model: DBBrowserModel
+    let close: () -> Void
+    private var connection: DBConnection { model.connection }
+
+    var body: some View {
+        SidePanel(icon: "info.circle", title: "Connection details", subtitle: connection.address, close: close) {
+            InfoBox {
             copyLine("Host", connection.host)
             Divider()
             infoLine("Port", String(connection.port), mono: true)
@@ -145,6 +167,7 @@ struct DBConnectionHeader: View {
             if let version = model.tabs.lazy.compactMap({ $0.output?.serverVersion }).first {
                 Divider()
                 copyLine("Server version", version.components(separatedBy: "\n").first ?? version)
+            }
             }
         }
     }
@@ -298,12 +321,8 @@ struct DBQueryTabView: View {
     /// Database on the left with Run beside it; saving and opening on the right.
     private var toolbar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "cylinder").foregroundColor(.secondary)
-            Picker(selection: $tab.database) {
-                ForEach(model.databases, id: \.self) { Text($0).tag($0) }
-            } label: { EmptyView() }
-            .labelsHidden()
-            .fixedSize()
+            SearchPicker(items: model.databases.map { PickItem(id: $0, title: $0) },
+                         selection: $tab.database, placeholder: "Database", icon: "cylinder", minWidth: 200)
             .tip("Database this tab runs in")
             if tab.running {
                 Button { model.cancel(tab) } label: { ShortcutLabel("Cancel", icon: "stop.fill", keys: "⌘.") }

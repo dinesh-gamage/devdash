@@ -28,12 +28,9 @@ struct InstanceGroupForm: View {
             }
             FormField(label: "AWS profile", hint: profiles.isEmpty ? "No profiles yet. Add them in AWS Vault Manager." : nil) {
                 HStack {
-                    Picker(selection: $awsProfile) {
-                        Text("Select a profile").tag("")
-                        ForEach(profiles, id: \.self) { Text($0).tag($0) }
-                        if !awsProfile.isEmpty && !profiles.contains(awsProfile) { Text(awsProfile).tag(awsProfile) }
-                    } label: { EmptyView() }
-                    .labelsHidden().fixedSize()
+                    SearchPicker(items: (profiles + (awsProfile.isEmpty || profiles.contains(awsProfile) ? [] : [awsProfile]))
+                                     .map { PickItem(id: $0, title: $0) },
+                                 selection: $awsProfile, placeholder: "Select a profile", icon: "person.badge.key")
                     Spacer(minLength: 0)
                 }
             }

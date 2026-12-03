@@ -274,21 +274,7 @@ struct StackEditorView: View {
                         .padding(.horizontal, 14).padding(.vertical, 6)
                     }
                 }
-                Menu {
-                    Section("Engines") {
-                        ForEach(ContainerEngine.allCases) { e in
-                            Button(e.hostName) { stack.members.append(.engine(e.rawValue)) }
-                                .disabled(stack.members.contains(.engine(e.rawValue)))
-                        }
-                    }
-                    Section("Services") {
-                        ForEach(services.manager.servicesList) { s in
-                            Button(s.name) { stack.members.append(.service(s.id)) }
-                                .disabled(stack.members.contains(.service(s.id)))
-                        }
-                    }
-                } label: { Label("Add Member", systemImage: "plus") }
-                .fixedSize()
+                AddStackMemberButton(stack: $stack, services: services.manager.servicesList)
                 InfoBox {
                     CheckRow(on: stack.stopEngineWhenEmpty, toggle: { stack.stopEngineWhenEmpty.toggle() }) {
                         Text("Stop the engine when the stack stops and no container is left on it"); Spacer(minLength: 0)
@@ -312,11 +298,9 @@ struct StackEditorView: View {
                     }
                     FormField(label: "In use while this script exits 0", hint: "Checked every 5 minutes while the stack is up. The script gets $DEVDASH_IDLE_MIN.") {
                         HStack {
-                            Picker(selection: $stack.activityScript) {
-                                Text("None (idle once the time is up)").tag(String?.none)
-                                ForEach(library.all) { Text($0.name).tag(Optional($0.name)) }
-                            } label: { EmptyView() }
-                            .labelsHidden().fixedSize()
+                            SearchPicker(items: [PickItem(id: String?.none, title: "None (idle once the time is up)")]
+                                            + library.all.map { PickItem(id: Optional($0.name), title: $0.name) },
+                                         selection: $stack.activityScript, icon: "scroll")
                             Spacer(minLength: 0)
                         }
                     }
@@ -355,5 +339,35 @@ struct StackEditorView: View {
         let j = i + by
         guard stack.members.indices.contains(j) else { return }
         stack.members.swapAt(i, j)
+    }
+}
+
+
+/// "Add Member" opens the searchable list (engines and services as tabs). Members already in the stack are left out.
+private struct AddStackMemberButton: View {
+    @Binding var stack: Stack
+    let services: [ServiceInfo]
+    @State private var open = false
+    @State private var pick: String? = nil
+
+    private var items: [PickItem<String?>] {
+        ContainerEngine.allCases.filter { !stack.members.contains(.engine($0.rawValue)) }
+            .map { PickItem(id: Optional("e:" + $0.rawValue), title: $0.hostName, group: "Engines") }
+        + services.filter { !stack.members.contains(.service($0.id)) }
+            .map { PickItem(id: Optional("s:" + $0.id.uuidString), title: $0.name, group: "Services") }
+    }
+
+    var body: some View {
+        Button { pick = nil; open = true } label: { Label("Add Member", systemImage: "plus") }
+            .fixedSize()
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                SearchPickerList(items: items, selection: $pick) { open = false }
+            }
+            .onChange(of: pick) { _, v in
+                guard let v else { return }
+                let raw = String(v.dropFirst(2))
+                if v.hasPrefix("e:") { stack.members.append(.engine(raw)) }
+                else if let id = UUID(uuidString: raw) { stack.members.append(.service(id)) }
+            }
     }
 }

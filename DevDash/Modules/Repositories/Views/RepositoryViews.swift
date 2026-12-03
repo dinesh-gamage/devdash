@@ -743,12 +743,9 @@ struct RepositoryEditor: View {
         FormField(label: title, hint: "Runs in the local folder.") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 0) {
-                    Picker(selection: script) {
-                        Text("Commands below").tag(String?.none)
-                        ForEach(ScriptLibrary.shared.all) { Text("Script: \($0.name)").tag(Optional($0.name)) }
-                    } label: { EmptyView() }
-                    .labelsHidden()
-                    .fixedSize()
+                    SearchPicker(items: [PickItem(id: String?.none, title: "Commands below")]
+                                    + ScriptLibrary.shared.all.map { PickItem(id: Optional($0.name), title: "Script: \($0.name)") },
+                                 selection: script, icon: "scroll")
                     Spacer(minLength: 0)
                 }
                 if script.wrappedValue == nil { codeField(text, height: 84) }

@@ -121,11 +121,9 @@ struct VPNSettingsSheet: View {
                   width: 660) {
             FormField(label: "VPN service") {
                 HStack(spacing: 12) {
-                    Picker(selection: $serviceID) {
-                        Text("None").tag(UUID?.none)
-                        ForEach(services.servicesList) { Text($0.name).tag(Optional($0.id)) }
-                    } label: { EmptyView() }
-                    .labelsHidden().fixedSize()
+                    SearchPicker(items: [PickItem(id: UUID?.none, title: "None")]
+                                    + services.servicesList.map { PickItem(id: Optional($0.id), title: $0.name) },
+                                 selection: $serviceID, icon: "lock.shield")
                     Button("Check Now") { Task { await check() } }.disabled(serviceID == nil || checking)
                     if checking { ProgressView().controlSize(.small) }
                     Spacer(minLength: 0)

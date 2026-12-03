@@ -37,14 +37,12 @@ struct SecretVarsEditor: View {
                             .frame(maxWidth: 170)
                         Image(systemName: "arrow.left").foregroundColor(.secondary)
                     }
-                    Picker("", selection: credentialBinding($v)) {
-                        Text("Choose credential…").tag(String?.none)
-                        ForEach(all) { c in
-                            Text(c.project.map { "\($0) › \(c.title)" } ?? c.title).tag(Optional(c.id.uuidString))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: 240)
+                    SearchPicker(items: all.map { c in
+                                     PickItem(id: Optional(c.id.uuidString), title: c.title, detail: c.category,
+                                              group: c.project ?? "No project")
+                                 },
+                                 selection: credentialBinding($v), placeholder: "Choose credential",
+                                 icon: "key", minWidth: 220)
                     Picker("", selection: $v.ref.field) {
                         ForEach(fields(for: v.ref), id: \.self) { Text($0).tag($0) }
                     }
