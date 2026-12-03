@@ -81,7 +81,7 @@ class ServiceManagerState: ObservableObject {
 // MARK: - Sidebar View
 
 enum ServiceSidebarTab: String, CaseIterable, Identifiable {
-    case stacks = "Stacks", services = "Services"
+    case stacks = "Stacks", services = "Services", scripts = "Scripts"
     var id: String { rawValue }
 }
 
@@ -103,7 +103,11 @@ struct ServiceManagerSidebarView: View {
 
     var body: some View {
         Group {
-            if state.sidebarTab == .stacks { StacksSidebarList() } else { servicesList }
+            switch state.sidebarTab {
+            case .stacks: StacksSidebarList()
+            case .services: servicesList
+            case .scripts: ScriptsSidebarView()
+            }
         }
         .sheet(isPresented: $state.showingAddService) {
             AddServiceView(manager: state.manager)
@@ -268,7 +272,9 @@ struct ServiceManagerDetailView: View {
     @ObservedObject var state = ServiceManagerState.shared
 
     var body: some View {
-        if state.sidebarTab == .stacks, let stackID = state.selectedStackID {
+        if state.sidebarTab == .scripts {
+            ScriptsDetailView()
+        } else if state.sidebarTab == .stacks, let stackID = state.selectedStackID {
             StackDetailView(stackID: stackID).id(stackID)
         } else if state.sidebarTab == .services, let service = state.selectedService {
             ServiceDetailView(service: service)

@@ -16,6 +16,8 @@ struct ScriptsModule: DevDashModule {
     let icon = "terminal.fill"
     let description = "Shell scripts for services and the devdash CLI"
     let accentColor = Color.green
+    /// Shown as the Scripts tab in Service Manager. Kept as a module for its backup.
+    let showsInModuleList = false
 
     func makeSidebarView() -> AnyView { AnyView(ScriptsSidebarView()) }
     func makeDetailView() -> AnyView { AnyView(ScriptsDetailView()) }
@@ -150,6 +152,7 @@ struct ScriptsSidebarView: View {
             searchFilter: { s, text in
                 s.name.localizedCaseInsensitiveContains(text) || state.library.meta(for: s).description.localizedCaseInsensitiveContains(text)
             },
+            headerContent: { ServiceSidebarTabsView() },
             orderKey: "scripts"
         ) { script, isSelected in
             let running = state.runs[script.name]?.isRunning == true
@@ -200,7 +203,6 @@ struct ScriptsSidebarView: View {
         } message: {
             Text("Move '\(state.scriptToDelete?.name ?? "")' to the Trash? Services that use it will stop working.")
         }
-        .onAppear { AppTheme.AccentColor.shared.set(.green) }
     }
 }
 

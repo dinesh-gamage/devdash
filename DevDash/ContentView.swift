@@ -89,7 +89,7 @@ struct ContentView: View {
                     // Show module list
                     VStack(spacing: 0) {
                         List {
-                            let modules = order.sorted(registry.modules.filter { $0.id != "settings" }.map(ModuleRow.init), key: "modules")
+                            let modules = order.sorted(registry.modules.filter { $0.id != "settings" && $0.showsInModuleList }.map(ModuleRow.init), key: "modules")
                             Section("Modules") {
                                 ForEach(modules) { row in
                                     let module = row.module

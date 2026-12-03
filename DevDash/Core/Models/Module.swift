@@ -31,6 +31,13 @@ protocol DevDashModule: Identifiable {
     /// Export full data for backup (including secrets)
     /// - Returns: JSON data ready for encryption and S3 upload
     func exportForBackup() async throws -> Data
+
+    /// false = not in the module list (shown inside another module), still backed up.
+    var showsInModuleList: Bool { get }
+}
+
+extension DevDashModule {
+    var showsInModuleList: Bool { true }
 }
 
 // MARK: - Module Registry

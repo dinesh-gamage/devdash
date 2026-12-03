@@ -119,6 +119,8 @@ Key components in `Modules/ServiceManager/`:
 - **Quit prompt** (`Core/Utilities/QuitPrompt.swift`): on quit DevDash lists running services with checkboxes and stops the ticked ones (20 s max) before quitting.
 
 ### Scripts Module (`Modules/Scripts/`)
+- Shown as the **Scripts tab of Service Manager** (Stacks | Services | Scripts), not in the module list (`showsInModuleList = false`). It stays a module only for its backup file.
+- Scripts open read-only. Edit mode has Test (`bash -n`, then a run of the unsaved text from a temp copy) and Save (syntax check first).
 - Scripts live in `~/Library/Application Support/DevDash/Scripts/*.sh` (0700). `scripts.json` (0600) holds description, secret variables and `importedFrom` per script (`ScriptLibrary`).
 - Every run gets `$DEVDASH_SCRIPTS` (the folder) and runs in the folder it was imported from, else home.
 - Import rewrites `$(dirname "$0")` to the original folder and `source …/x.sh` to `source "$DEVDASH_SCRIPTS/x.sh"` when x is in the library.
