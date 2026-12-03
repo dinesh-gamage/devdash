@@ -90,11 +90,19 @@ struct ServiceSidebarTabsView: View {
     @ObservedObject var state = ServiceManagerState.shared
     var body: some View {
         Picker("", selection: $state.sidebarTab) {
-            ForEach(ServiceSidebarTab.allCases) { Text($0.rawValue).tag($0) }
+            ForEach(ServiceSidebarTab.allCases) { Text("\($0.rawValue) (\(count($0)))").tag($0) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .padding(8)
+        .padding(.horizontal, 10).padding(.vertical, 10)
+    }
+
+    private func count(_ tab: ServiceSidebarTab) -> Int {
+        switch tab {
+        case .stacks: StackManager.shared.stacks.count
+        case .services: state.manager.servicesList.count
+        case .scripts: ScriptLibrary.shared.all.count
+        }
     }
 }
 
@@ -273,18 +281,15 @@ struct ServiceManagerDetailView: View {
             ServiceDetailView(service: service)
                 .id(ObjectIdentifier(service))
         } else {
-            VStack(spacing: 16) {
-                Image(systemName: "gearshape.2")
-                    .font(.system(size: 64))
+            VStack(spacing: 12) {
+                Image(systemName: state.sidebarTab == .stacks ? "square.stack.3d.up" : "gearshape.2")
+                    .font(.system(size: 44, weight: .light))
                     .foregroundColor(.secondary)
-
-                Text(state.sidebarTab == .stacks ? "Select a Stack" : "Select a Service")
-                    .font(.title2)
-                    .foregroundColor(.secondary)
-
-                Text("Choose one from the sidebar to view details")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                Text(state.sidebarTab == .stacks ? "Pick a stack" : "Pick a service")
+                    .font(.title3.weight(.semibold))
+                Text(state.sidebarTab == .stacks ? "Stacks start and stop a group of services together."
+                                                 : "Its status, details and live output show here.")
+                    .font(.callout).foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
