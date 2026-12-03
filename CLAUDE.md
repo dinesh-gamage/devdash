@@ -617,6 +617,48 @@ Before committing any state management changes:
 - Async operations for shell commands and AWS CLI calls
 - Proper resource cleanup (processes, tasks, observers)
 
+## UI Design Checklist
+
+Approved on the Repositories module (Dec 2026). Apply it to every screen. Shared pieces are in
+`Core/Components` and `Modules/Repositories/Views/RepoBranchPanels.swift`.
+
+**Layout**
+- Page = short summary (title, chips under it, one grey line) on the left, action tiles on the right of the same row
+  (`ViewThatFits`; tiles wrap with `FlowLayout`). Below it, a full-width list with roomy rows.
+- Clicking a row opens details and actions in a right side panel (`SidePanel`, ~460 pt). Not inline, not a sheet.
+- Panel content: chips, `ActionTiles`, `TaskStatusView`, then `InfoBox` blocks (label left, value right via `infoLine`).
+  Panel buttons sit on the right.
+- Secondary content is folded: `FoldBox` (box with a header row and count) or `FoldSection`. Show only what is needed.
+- Tabs with counts in the label ("Changes (12)"). Tabs and search on one row.
+- Long-running tasks show logs in the panel (`OutputLog`) and a clear result line.
+
+**Forms**
+- Sheets use `SheetForm`: fixed title bar with a subtitle, roomy body, fixed footer with buttons on the right,
+  primary button `.borderedProminent` (red tint when destructive). Width 600 to 760.
+- Required fields up top. Everything optional goes in a `FoldBox`, open only when it already has values.
+- Text fields use `.textFieldStyle(.app)` or `InputField` (taller, bordered, accent while typing). Never `.roundedBorder`.
+- Pickers: `label: { EmptyView() }`, `.labelsHidden().fixedSize()`, flush left. Checkboxes: `CheckBox` / `CheckRow`.
+- "Add" buttons: a bordered button with a "+" label. Row remove: `RemoveRowButton` (grey trash, red on hover).
+- Controls are `.extraLarge` app-wide.
+
+**Buttons and labels**
+- Prefer labelled buttons and tiles. Button text never truncates, never ends in "…".
+- Icon-only buttons always get `.tip("Label")` (instant tooltip). `VariantButton(tooltip:)` does it already.
+- Clickable things get `.pointerStyle(.link)`.
+- Icons: no sparkles (that means AI). Use plain symbols (brush for tidy up, trash for delete).
+
+**Search and keys**
+- `SearchBox` (bigger, ⌘F hint, `shortcut: true` once per screen). Up/Down move, Return picks, Esc clears then closes.
+- Lists get `.listKeys(move:enter:escape:space:)`. Cmd-1… switch tabs.
+- Branch picking always uses `BranchSelector` / `BranchPickerList` (scope tabs with counts, search, newest first).
+
+**Safety**
+- Destructive actions confirm with `.confirmAlert(... word:)`: the action stays disabled until a word is typed.
+- Nothing destructive on remotes. Network actions only on a button press.
+
+**Spacing**
+- Not cluttered: rows ≥ 30 pt, 14 pt padding inside boxes, 18 to 24 pt between sections. Don't leave large empty areas either.
+
 ## Development Commands
 
 This is a standard Xcode project. No build scripts, tests, or linters are configured.
