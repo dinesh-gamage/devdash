@@ -218,9 +218,12 @@ struct RepoBranchesView: View {
             NewBranchPanel(repo: repo, branches: all, start: start, close: close,
                            done: { name in reload(); open(.local(name)) }).id(start)
         case .pull:
-            PullPanel(repo: repo, current: items.first(where: \.isCurrent), close: close, reload: reload)
+            let c = items.first(where: \.isCurrent)
+            PullPanel(repo: repo, branch: c?.name, upstream: c?.local?.upstream, stateText: c?.state.text, close: close, reload: reload)
         case .push:
-            PushPanel(repo: repo, current: items.first(where: \.isCurrent), remotes: remotes.map(\.name), close: close, reload: reload)
+            let c = items.first(where: \.isCurrent)
+            PushPanel(repo: repo, branch: c?.name, upstream: c?.local?.upstream, stateText: c?.state.text,
+                      remotes: remotes.map(\.name), close: close, reload: reload)
         case .fetch:
             FetchPanel(repo: repo, remotes: remotes, close: close, reload: reload)
         case .tidy:
@@ -696,71 +699,115 @@ private struct NewBranchPanel: View {
     }
 }
 
-private struct PullPanel: View {
-    let repo: Repository
-    let current: BranchItem?
-    let close: () -> Void
-    let reload: () -> Void
-    @State private var task = TaskState.idle
-
+/// What git printed, shown under a task.
+struct OutputLog: View {
+    let text: String
     var body: some View {
-        SidePanel(icon: "arrow.down", title: "Pull", subtitle: current.map { "Into \($0.name)" } ?? "No branch checked out", close: close) {
-            if let c = current {
-                infoLine("From", c.local?.upstream ?? "No upstream", mono: true)
-                infoLine("State", c.state.text)
+        if !text.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Log").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                ScrollView {
+                    Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                }
+                .frame(maxHeight: 240)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
             }
-            Text("Gets new commits from the upstream branch. Fast-forward only: if both sides have new commits, it stops and changes nothing, so no merge commit is made.")
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            TaskStatusView(state: task)
-            Button {
-                Task { await runTask($task, "Pulling…") { let out = try await GitService.pull(repo.path ?? ""); reload(); return out.isEmpty ? "Up to date" : out.trimmingCharacters(in: .whitespacesAndNewlines) } }
-            } label: { Label("Pull", systemImage: "arrow.down") }
-            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
-            .disabled(current?.local?.upstream == nil || task.isRunning)
         }
     }
 }
 
-private struct PushPanel: View {
+/// Pull the checked-out branch. Used by Branches and Overview.
+struct PullPanel: View {
     let repo: Repository
-    let current: BranchItem?
+    let branch: String?
+    let upstream: String?
+    let stateText: String?
+    let close: () -> Void
+    let reload: () -> Void
+    @State private var task = TaskState.idle
+    @State private var log = ""
+
+    var body: some View {
+        SidePanel(icon: "arrow.down", title: "Pull", subtitle: branch.map { "Into \($0)" } ?? "No branch checked out", close: close) {
+            if branch != nil {
+                infoLine("From", upstream ?? "No upstream", mono: true)
+                if let stateText { infoLine("State", stateText) }
+            }
+            Text("Gets new commits from the upstream branch. Fast-forward only: if both sides have new commits, it stops and changes nothing, so no merge commit is made.")
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button {
+                log = "Checking VPN…\n$ git pull --ff-only\n"
+                Task {
+                    await runTask($task, "Pulling…") {
+                        do {
+                            let out = try await GitService.pull(repo.path ?? "")
+                            log += (out.isEmpty ? "Already up to date." : out) + "\n"
+                            reload()
+                            return out.isEmpty || out.contains("Already up to date") ? "Up to date" : "Pulled new commits"
+                        } catch { log += error.localizedDescription + "\n"; throw error }
+                    }
+                }
+            } label: { Label("Pull", systemImage: "arrow.down") }
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+            .disabled(upstream == nil || task.isRunning)
+            TaskStatusView(state: task)
+            OutputLog(text: log)
+        }
+    }
+}
+
+/// Push the checked-out branch to a remote. Used by Branches and Overview.
+struct PushPanel: View {
+    let repo: Repository
+    let branch: String?
+    let upstream: String?
+    let stateText: String?
     let remotes: [String]
     let close: () -> Void
     let reload: () -> Void
     @State private var remote = ""
     @State private var task = TaskState.idle
+    @State private var log = ""
 
     var body: some View {
-        SidePanel(icon: "arrow.up", title: "Push", subtitle: current.map { "Send \($0.name) to a remote" } ?? "No branch checked out", close: close) {
-            if let c = current {
-                infoLine("Follows", c.local?.upstream ?? "Nothing yet", mono: true)
-                infoLine("State", c.state.text)
+        SidePanel(icon: "arrow.up", title: "Push", subtitle: branch.map { "Send \($0) to a remote" } ?? "No branch checked out", close: close) {
+            if branch != nil {
+                infoLine("Follows", upstream ?? "Nothing yet", mono: true)
+                if let stateText { infoLine("State", stateText) }
                 Picker("To", selection: $remote) { ForEach(remotes, id: \.self) { Text($0).tag($0) } }
-                Text(c.local?.upstream == nil ? "The first push also makes this remote the branch's upstream."
-                                              : "Pushes new commits. Rejected if the remote has commits you don't have: pull first.")
+                Text(upstream == nil ? "The first push also makes this remote the branch's upstream."
+                                     : "Pushes new commits. Rejected if the remote has commits you don't have: pull first.")
                     .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            TaskStatusView(state: task)
             Button {
+                let b = branch!, r = remote
+                log = "Checking VPN…\n$ git push -u \(r) \(b)\n"
                 Task {
-                    await runTask($task, "Pushing to \(remote)…") {
-                        let out = try await GitService.pushBranch(repo.path ?? "", current!.name, to: remote)
-                        reload()
-                        return out.isEmpty ? "Pushed to \(remote)" : out
+                    await runTask($task, "Pushing to \(r)…") {
+                        do {
+                            let out = try await GitService.pushBranch(repo.path ?? "", b, to: r)
+                            log += (out.isEmpty ? "Done." : out) + "\n"
+                            reload()
+                            return out.contains("Everything up-to-date") ? "Nothing new to push" : "Pushed to \(r)"
+                        } catch { log += error.localizedDescription + "\n"; throw error }
                     }
                 }
             } label: { Label("Push", systemImage: "arrow.up") }
             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
-            .disabled(current == nil || remote.isEmpty || task.isRunning)
+            .disabled(branch == nil || remote.isEmpty || task.isRunning)
+            TaskStatusView(state: task)
+            OutputLog(text: log)
         }
         .onAppear {
-            let up = current?.local?.upstream?.components(separatedBy: "/").first
+            let up = upstream?.components(separatedBy: "/").first
             remote = up.flatMap { u in remotes.first { $0 == u } } ?? remotes.first(where: { $0 == "origin" }) ?? remotes.first ?? ""
         }
     }
 }
 
-private struct FetchPanel: View {
+/// Fetch picked remotes. Used by Branches and Overview.
+struct FetchPanel: View {
     let repo: Repository
     let remoteList: [GitRemote]
     private var remotes: [String] { remoteList.map(\.name) }
@@ -772,6 +819,7 @@ private struct FetchPanel: View {
     let reload: () -> Void
     @State private var picked: Set<String> = []
     @State private var task = TaskState.idle
+    @State private var log = ""
 
     var body: some View {
         SidePanel(icon: "arrow.down.circle", title: "Fetch", subtitle: "Get the latest branches and tags. Nothing is pushed and your files don't change.", close: close) {
@@ -787,20 +835,22 @@ private struct FetchPanel: View {
                 }
             }
             Text("Branches deleted on a remote are removed here too.").font(.caption).foregroundColor(.secondary)
-            TaskStatusView(state: task)
             Button {
                 let list = remotes.filter(picked.contains)
+                log = ""
                 Task {
                     await runTask($task, "Fetching \(list.joined(separator: ", "))…") {
-                        let errs = await GitService.fetch(repo.path ?? "", remotes: list)
+                        let r = await GitService.fetchWithLog(repo.path ?? "", remotes: list) { log = $0 }
                         reload()
-                        if !errs.isEmpty { throw GitService.err(errs.joined(separator: "\n")) }
+                        if !r.errors.isEmpty { throw GitService.err(r.errors.joined(separator: "\n")) }
                         return "Fetched \(list.joined(separator: ", "))"
                     }
                 }
             } label: { Label("Fetch \(picked.count == remotes.count ? "All" : "\(picked.count)")", systemImage: "arrow.down.circle") }
             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
             .disabled(picked.isEmpty || task.isRunning)
+            TaskStatusView(state: task)
+            OutputLog(text: log)
         }
         .onAppear { picked = Set(remotes) }
     }

@@ -279,13 +279,24 @@ enum GitService {
 
     /// Fetches the given remotes, pruning deleted branches. Returns errors per remote.
     static func fetch(_ path: String, remotes: [String]) async -> [String] {
-        if let e = await VPN.ensure(path: path, remotes: remotes) { return [e] }
+        await fetchWithLog(path, remotes: remotes).errors
+    }
+
+    /// Fetches each remote and keeps what git printed, for the panel log.
+    static func fetchWithLog(_ path: String, remotes: [String], log: ((String) -> Void)? = nil) async -> (output: String, errors: [String]) {
+        var out = ""
+        func add(_ s: String) { out += s; log?(out) }
+        add("Checking VPN…\n")
+        if let e = await VPN.ensure(path: path, remotes: remotes) { add(e + "\n"); return (out, [e]) }
         var errors: [String] = []
         for r in remotes {
+            add("$ git fetch --prune --tags \(r)\n")
             let res = await git(path, ["fetch", "--prune", "--tags", r])
+            let text = (res.stdout + res.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
+            add((text.isEmpty ? "Already up to date." : text) + "\n")
             if res.exitCode != 0 { errors.append("\(r): \(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines))") }
         }
-        return errors
+        return (out, errors)
     }
 
     /// Pulls the current branch, fast-forward only (never makes a merge commit).
@@ -293,7 +304,7 @@ enum GitService {
         if let e = await VPN.ensure(path: path, remotes: nil) { throw err(e) }
         let r = await git(path, ["pull", "--ff-only"])
         guard r.exitCode == 0 else { throw err(r.stderr.isEmpty ? r.stdout : r.stderr) }
-        return r.stdout
+        return (r.stdout + "\n" + r.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Pushes the current branch. Without an upstream: to `remote` (default origin) and sets it.

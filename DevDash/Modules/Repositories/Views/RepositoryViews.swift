@@ -24,7 +24,7 @@ struct RepositoryDetailView: View {
     @State private var history: [GitCommit] = []
     @State private var historyOpen = false
 
-    enum OverviewPanel { case remotes, location, workspace, instructions, environment }
+    enum OverviewPanel { case remotes, location, workspace, instructions, environment, pull, push, fetch }
 
     private var manager: RepositoryManager { state.manager }
 
@@ -156,28 +156,16 @@ struct RepositoryDetailView: View {
                 tile("Finder", "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                 tile("Terminal", "terminal") { terminal("cd \(ShellCommand.quote(path))") }
                 if !remotes.isEmpty && status?.detached == false {
-                    tile("Pull", "arrow.down", disabled: ovTask.isRunning) {
-                        Task { await runTask($ovTask, "Pulling…") { let o = try await GitService.pull(path); await refresh(); return o.isEmpty ? "Up to date" : o.trimmingCharacters(in: .whitespacesAndNewlines) } }
-                    }
-                    tile("Push", "arrow.up", disabled: ovTask.isRunning) {
-                        Task { await runTask($ovTask, "Pushing…") { try await GitService.push(path); await refresh(); return "Pushed" } }
-                    }
-                    tile("Fetch", "arrow.down.circle", disabled: ovTask.isRunning) {
-                        Task {
-                            await runTask($ovTask, "Fetching all remotes…") {
-                                let errs = await GitService.fetch(path, remotes: remotes.map(\.name))
-                                await refresh()
-                                if !errs.isEmpty { throw GitService.err(errs.joined(separator: "\n")) }
-                                return "Fetched \(remotes.map(\.name).joined(separator: ", "))"
-                            }
-                        }
-                    }
+                    tile("Pull", "arrow.down", on: ovPanel == .pull) { openPanel(.pull) }
+                    tile("Push", "arrow.up", on: ovPanel == .push) { openPanel(.push) }
+                    tile("Fetch", "arrow.down.circle", on: ovPanel == .fetch) { openPanel(.fetch) }
                 }
         }
     }
 
-    private func tile(_ title: String, _ icon: String, disabled: Bool = false, _ action: @escaping () -> Void) -> some View {
-        ActionTile(title, icon, disabled: disabled, action: action).frame(width: 88)
+    private func tile(_ title: String, _ icon: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
+        ActionTile(title, icon, tint: on ? .accentColor : nil, action: action).frame(width: 88)
+            .background(on ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 10))
     }
 
     /// One line per topic. Click opens its panel.
@@ -334,11 +322,26 @@ struct RepositoryDetailView: View {
             }
         case .workspace:
             workspacePanel(close)
+        case .pull:
+            PullPanel(repo: repo, branch: status?.branch, upstream: status?.upstream, stateText: syncText,
+                      close: close, reload: { Task { await refresh() } })
+        case .push:
+            PushPanel(repo: repo, branch: status?.branch, upstream: status?.upstream, stateText: syncText,
+                      remotes: remotes.map(\.name), close: close, reload: { Task { await refresh() } })
+        case .fetch:
+            FetchPanel(repo: repo, remotes: remotes, close: close, reload: { Task { await refresh() } })
         case .instructions:
             SidePanel(icon: "list.bullet.rectangle", title: "Instructions", subtitle: "How to clone, set up and run it. Change them with Edit.", close: close) { notes }
         case .environment:
             SidePanel(icon: "key", title: "Environment", subtitle: "Variables Setup and Run get in Terminal. Change them with Edit.", close: close) { envSection }
         }
+    }
+
+    private var syncText: String? {
+        guard let s = status else { return nil }
+        if s.upstream == nil { return "Not pushed yet" }
+        if s.ahead == 0 && s.behind == 0 { return "In sync" }
+        return [s.ahead > 0 ? "\(s.ahead) to push" : nil, s.behind > 0 ? "\(s.behind) to pull" : nil].compactMap { $0 }.joined(separator: ", ")
     }
 
     private func fetch(_ remote: String) async {
