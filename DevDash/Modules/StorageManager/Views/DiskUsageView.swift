@@ -28,6 +28,7 @@ struct DiskUsageView: View {
     @State private var volumes: [VolumeInfo] = VolumeInfo.all()
     @StateObject private var model = DiskBreakdownModel(volume: VolumeInfo.all().first { $0.isBoot } ?? VolumeInfo.all()[0])
     @State private var cursor: Int?
+    @ObservedObject private var fda = FullDiskAccessManager.shared
 
     private typealias Entry = DiskBreakdownModel.Entry
     private var volume: VolumeInfo { model.volume }
@@ -46,9 +47,8 @@ struct DiskUsageView: View {
                         FlowLayout(spacing: 10) { tiles }
                     }
                 }
-                if !FullDiskAccessManager.shared.hasFullDiskAccess && FullDiskAccessManager.shared.hasChecked {
-                    Notice("Full Disk Access is off. Some folders show \"No access\" and are not counted.",
-                           color: .orange, icon: "exclamationmark.triangle.fill")
+                if fda.hasChecked && !fda.hasFullDiskAccess {
+                    FullDiskAccessNotice(message: "Full Disk Access is off. Some folders show \"No access\" and are not counted.")
                 }
                 if volumes.count > 1 { volumeTabs }
                 breadcrumb
@@ -61,6 +61,7 @@ struct DiskUsageView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .task(id: [model.volume.url] + model.trail) { await model.load() }
+        .onChange(of: fda.hasFullDiskAccess) { _, on in if on { Task { await model.rescan() } } }
     }
 
     // MARK: Summary

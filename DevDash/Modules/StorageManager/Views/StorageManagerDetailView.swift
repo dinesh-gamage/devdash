@@ -158,19 +158,7 @@ struct StorageManagerDetailView: View {
     }
 
     private var fdaNotice: some View {
-        HStack(spacing: 10) {
-            Label("Full Disk Access is off. Some caches and logs can't be scanned.",
-                  systemImage: "exclamationmark.triangle.fill")
-                .font(.callout.weight(.medium)).foregroundColor(.orange)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 12)
-            Button("Open Settings") { fda.openSystemSettings() }
-            Button { fda.recheckAccess() } label: { Image(systemName: "arrow.clockwise") }
-                .buttonStyle(.borderless).pointerStyle(.link).tip("Check again")
-        }
-        .controlSize(.regular)
-        .padding(10)
-        .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        FullDiskAccessNotice(message: "Full Disk Access is off. Some caches and logs can't be scanned.")
     }
 
     // MARK: States
