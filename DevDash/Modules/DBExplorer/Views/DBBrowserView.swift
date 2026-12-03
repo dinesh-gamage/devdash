@@ -155,19 +155,19 @@ struct DBConnectionDetailsPanel: View {
     var body: some View {
         SidePanel(icon: "info.circle", title: "Connection details", subtitle: connection.address, close: close) {
             InfoBox {
-            copyLine("Host", connection.host)
-            Divider()
-            infoLine("Port", String(connection.port), mono: true)
-            Divider()
-            copyLine("User", connection.user)
-            Divider()
-            infoLine("Default database", connection.database.isEmpty ? "Server default" : connection.database)
-            Divider()
-            infoLine("Server certificate", connection.trustServerCertificate ? "Trusted without checking" : "Checked")
-            if let version = model.tabs.lazy.compactMap({ $0.output?.serverVersion }).first {
+                copyLine("Host", connection.host)
                 Divider()
-                copyLine("Server version", version.components(separatedBy: "\n").first ?? version)
-            }
+                infoLine("Port", String(connection.port), mono: true)
+                Divider()
+                copyLine("User", connection.user)
+                Divider()
+                infoLine("Default database", connection.database.isEmpty ? "Server default" : connection.database)
+                Divider()
+                infoLine("Server certificate", connection.trustServerCertificate ? "Trusted without checking" : "Checked")
+                if let version = model.tabs.lazy.compactMap({ $0.output?.serverVersion }).first {
+                    Divider()
+                    copyLine("Server version", version.components(separatedBy: "\n").first ?? version)
+                }
             }
         }
     }
