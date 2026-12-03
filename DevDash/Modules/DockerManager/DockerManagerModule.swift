@@ -132,7 +132,8 @@ struct DockerManagerSidebarView: View {
     @ObservedObject var vmState = VMManagerState.shared
 
     private var items: [DockerSection] {
-        DockerSection.all + [.vms] + vmState.manager.vms.map { .vm($0.id) }
+        // Apple containers are hidden from the sidebar; the engine itself stays available.
+        DockerSection.all.filter { $0.engine != .apple } + [.vms] + vmState.manager.vms.map { .vm($0.id) }
     }
 
     var body: some View {
