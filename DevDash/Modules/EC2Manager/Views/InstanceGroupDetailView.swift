@@ -347,13 +347,13 @@ struct InstanceGroupDetailView: View {
                 if checking {
                     ActionTile("Stop Check", "stop.circle", tint: .red) { manager.stopHealthCheck(instance.id) }
                 } else {
-                ActionTile("Health", "stethoscope") {
-                    state.healthCheckInstance = instance
-                    manager.checkInstanceHealth(group: group, instance: instance) { healthData in
-                        state.healthCheckData = healthData
-                        state.showingHealthCheckResults = true
+                    ActionTile("Health", "stethoscope") {
+                        state.healthCheckInstance = instance
+                        manager.checkInstanceHealth(group: group, instance: instance) { healthData in
+                            state.healthCheckData = healthData
+                            state.showingHealthCheckResults = true
+                        }
                     }
-                }
                 }
                 if manager.instanceHealthData[instance.id] != nil {
                     ActionTile("Last Health", "chart.bar.doc.horizontal") {

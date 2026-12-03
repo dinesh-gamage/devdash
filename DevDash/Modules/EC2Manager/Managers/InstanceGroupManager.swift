@@ -378,7 +378,6 @@ class InstanceGroupManager: ObservableObject {
             try? await Task.sleep(for: Self.healthCheckLimit)
             guard let self, self.healthCheckTasks[instance.id] == task else { return }
             self.stopHealthCheck(instance.id, reason: "Stopped after 90 seconds without an answer. See the steps above for where it stopped.")
-            completion(nil)
         }
     }
 
