@@ -438,7 +438,8 @@ func infoRow<V: View>(_ label: String, @ViewBuilder _ value: () -> V) -> some Vi
 struct InfoBox<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
-        VStack(spacing: 0) { content() }
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
     }
 }
@@ -621,7 +622,7 @@ struct CheckRow<Label: View>: View {
             label()
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .frame(minHeight: 40)
+        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
         .contentShape(Rectangle())
         .pointerStyle(.link).onTapGesture(perform: toggle)
     }

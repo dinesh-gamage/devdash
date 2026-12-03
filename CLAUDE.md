@@ -640,6 +640,7 @@ Approved on the Repositories module (Dec 2026). Apply it to every screen. Shared
 - Pickers: `label: { EmptyView() }`, `.labelsHidden().fixedSize()`, flush left. Checkboxes: `CheckBox` / `CheckRow`.
 - "Add" buttons: a bordered button with a "+" label. Row remove: `RemoveRowButton` (grey trash, red on hover).
 - Controls are `.extraLarge` app-wide.
+- Everything in forms and boxes is left-aligned. Never centred (InfoBox and CheckRow lead-align their content).
 - Inline buttons inside list rows use `.controlSize(.regular)` so rows stay compact.
 - Numbers like ports in `Text`: use `Text(verbatim:)` or `String(n)`. `Text("\(port)")` adds a thousands separator ("8,086").
 
