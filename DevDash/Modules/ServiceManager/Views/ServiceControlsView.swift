@@ -128,22 +128,35 @@ private func controlButton(_ title: String, icon: String, destructive: Bool = fa
 
 private struct ControlIconButtonStyle: ButtonStyle {
     let color: Color
+    func makeBody(configuration: Configuration) -> some View {
+        ControlIconLabel(label: configuration.label, pressed: configuration.isPressed, color: color)
+    }
+}
+
+/// A view (not the style) holds the hover state, so it updates.
+private struct ControlIconLabel<L: View>: View {
+    let label: L
+    let pressed: Bool
+    let color: Color
     @State private var hovering = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+    private var neutral: Bool { color == .primary }
+
+    var body: some View {
+        label
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(color == .primary ? Color.primary.opacity(0.85) : color)
+            .foregroundStyle(neutral ? Color.primary.opacity(0.85) : color)
             .frame(width: 32, height: 32)
             .background(
                 RoundedRectangle(cornerRadius: 8)
-                    .fill(color == .primary ? Color.primary.opacity(hovering ? 0.16 : 0.09) : color.opacity(hovering ? 0.28 : 0.16))
+                    .fill(neutral ? Color.primary.opacity(hovering ? 0.16 : 0.09) : color.opacity(hovering ? 0.28 : 0.16))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(color == .primary ? Color.primary.opacity(0.15) : color.opacity(0.45), lineWidth: 1)
+                    .strokeBorder(neutral ? Color.primary.opacity(0.15) : color.opacity(0.45), lineWidth: 1)
             )
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .scaleEffect(pressed ? 0.94 : 1)
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.1), value: hovering)
     }
