@@ -124,6 +124,8 @@ struct ModuleSidebarListItem: View {
             VStack(alignment: .leading, spacing: subtitle != nil ? 4 : 0) {
                 Text(title)
                     .font(AppTheme.h3)
+                    .lineLimit(1)
+                    .truncationMode(.tail)   // with many hover buttons the name shortens instead of wrapping letter by letter
 
                 if let subtitle = subtitle {
                     Text(subtitle)
@@ -135,8 +137,8 @@ struct ModuleSidebarListItem: View {
 
             Spacer()
 
-            // Badge
-            if let badge = badge {
+            // Badge (hidden while the action buttons show, to leave room for the name)
+            if let badge = badge, !(isHovering && !actions.isEmpty) {
                 badge
             }
 
@@ -152,8 +154,10 @@ struct ModuleSidebarListItem: View {
                         )
                     }
                 }
+                .fixedSize()
             }
         }
+        .help(title)
         .frame(minHeight: 30)
         .padding(.vertical, AppTheme.itemVerticalPadding)
         .padding(.horizontal, AppTheme.itemHorizontalPadding)
