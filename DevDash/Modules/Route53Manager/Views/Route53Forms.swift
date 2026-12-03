@@ -16,72 +16,60 @@ struct HostedZoneFormView: View {
 
     let zone: HostedZone?   // nil = add
 
-    @State private var name = ""
-    @State private var zoneId = ""
-    @State private var awsProfile = ""
+    @State private var name: String
+    @State private var zoneId: String
+    @State private var awsProfile: String
+
+    init(zone: HostedZone?) {
+        self.zone = zone
+        _name = State(initialValue: zone?.name ?? "")
+        _zoneId = State(initialValue: zone?.zoneId ?? "")
+        _awsProfile = State(initialValue: zone?.awsProfile ?? "")
+    }
 
     private var normalizedZoneId: String { DNSName.normalizeZoneId(zoneId) }
     private var zoneIdValid: Bool { DNSName.isValidZoneId(normalizedZoneId) }
     private var canSave: Bool { !DNSName.normalize(name).isEmpty && zoneIdValid && !awsProfile.isEmpty }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Hosted Zone") {
-                    TextField("Domain (e.g., lucyday.io)", text: $name)
-                        .textFieldStyle(.app)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        TextField("Hosted Zone ID (e.g., Z0123456789ABC)", text: $zoneId)
-                            .textFieldStyle(.app)
-                            .font(.body.monospaced())
-                        if !zoneId.isEmpty && !zoneIdValid {
-                            Text("Zone IDs start with Z. Copy it from the Route 53 console.")
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        }
+        let profiles = awsVaultState.manager.getProfileNames()
+        return SheetForm(zone == nil ? "Add Hosted Zone" : "Edit Hosted Zone",
+                         subtitle: "DevDash only reads and updates the records you add. Other records in this zone are never touched.",
+                         width: 620) {
+            FormField(label: "Domain") {
+                InputField("lucyday.io", text: $name)
+            }
+            FormField(label: "Hosted zone ID", hint: "Copy it from the Route 53 console.") {
+                VStack(alignment: .leading, spacing: 4) {
+                    InputField("Z0123456789ABC", text: $zoneId, mono: true)
+                    if !zoneId.isEmpty && !zoneIdValid {
+                        Text("Zone IDs start with Z.").font(.caption).foregroundColor(.orange)
                     }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Picker("AWS Profile", selection: $awsProfile) {
+                }
+            }
+            FormField(label: "AWS profile") {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Picker(selection: $awsProfile) {
                             Text("Select a profile").tag("")
-                            ForEach(awsVaultState.manager.getProfileNames(), id: \.self) { Text($0).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-
-                        if awsVaultState.manager.getProfileNames().isEmpty {
-                            Text("No profiles found. Add profiles in AWS Vault Manager.")
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        }
+                            ForEach(profiles, id: \.self) { Text($0).tag($0) }
+                        } label: { EmptyView() }
+                        .labelsHidden().fixedSize()
+                        Spacer(minLength: 0)
+                    }
+                    if profiles.isEmpty {
+                        Text("No profiles found. Add profiles in AWS Vault Manager.")
+                            .font(.caption).foregroundColor(.orange)
                     }
                 }
-
-                Section {
-                    Text("DevDash only reads and updates the records you add. Other records in this zone are never touched.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
             }
-            .formStyle(.grouped)
-            .navigationTitle(zone == nil ? "Add Hosted Zone" : "Edit Hosted Zone")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(zone == nil ? "Add" : "Save") { save() }
-                        .disabled(!canSave)
-                }
-            }
-        }
-        .frame(minWidth: 500, minHeight: 320)
-        .onAppear {
-            if let zone {
-                name = zone.name
-                zoneId = zone.zoneId
-                awsProfile = zone.awsProfile
-            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(zone == nil ? "Add Zone" : "Save") { save() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSave)
         }
     }
 
@@ -112,8 +100,15 @@ struct DNSRecordFormView: View {
     let zone: HostedZone
     let record: DNSRecord?   // nil = add
 
-    @State private var name = ""
+    @State private var name: String
     @State private var link: InstanceLink?
+
+    init(zone: HostedZone, record: DNSRecord?) {
+        self.zone = zone
+        self.record = record
+        _name = State(initialValue: record?.name ?? "")
+        _link = State(initialValue: record?.link)
+    }
 
     private var cleanName: String { DNSName.normalize(name) }
     private var belongsToZone: Bool { DNSName.record(cleanName, belongsTo: zone.name) }
@@ -121,63 +116,59 @@ struct DNSRecordFormView: View {
         zone.records.contains { $0.id != record?.id && DNSName.normalize($0.name) == cleanName }
     }
 
+    private var linkSummary: String {
+        guard let link else { return "None" }
+        for g in ec2State.manager.groups where g.id == link.groupId {
+            if let i = g.instances.first(where: { $0.id == link.instanceId }) { return i.name }
+        }
+        return "Missing instance"
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("A Record") {
-                    VStack(alignment: .leading, spacing: 4) {
-                        TextField("Record name (e.g., *.v5.\(zone.name))", text: $name)
-                            .textFieldStyle(.app)
-                            .font(.body.monospaced())
-                        if !cleanName.isEmpty && !belongsToZone {
-                            Text("The name must end with .\(zone.name)")
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        } else if isDuplicate {
-                            Text("This record is already in the list.")
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        }
+        SheetForm(record == nil ? "Add Record" : "Edit Record",
+                  subtitle: "An A record in \(zone.name). DevDash only ever changes its IP.",
+                  width: 640) {
+            FormField(label: "Record name") {
+                VStack(alignment: .leading, spacing: 4) {
+                    InputField("*.v5.\(zone.name)", text: $name, mono: true)
+                    if !cleanName.isEmpty && !belongsToZone {
+                        Text("The name must end with .\(zone.name)").font(.caption).foregroundColor(.orange)
+                    } else if isDuplicate {
+                        Text("This record is already in the list.").font(.caption).foregroundColor(.orange)
                     }
                 }
+            }
 
-                Section("Link to EC2 Instance (optional)") {
-                    Picker("Instance", selection: $link) {
-                        Text("None (set IP manually)").tag(InstanceLink?.none)
-                        ForEach(ec2State.manager.groups) { group in
-                            Section(group.name) {
-                                ForEach(group.instances) { instance in
-                                    Text("\(instance.name) (\(instance.instanceId))")
-                                        .tag(InstanceLink?.some(InstanceLink(groupId: group.id, instanceId: instance.id)))
+            FoldBox("Link to EC2 Instance", summary: linkSummary, icon: "link", startOpen: link != nil) {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Picker(selection: $link) {
+                            Text("None (set IP by hand)").tag(InstanceLink?.none)
+                            ForEach(ec2State.manager.groups) { group in
+                                Section(group.name) {
+                                    ForEach(group.instances) { instance in
+                                        Text("\(instance.name) (\(instance.instanceId))")
+                                            .tag(InstanceLink?.some(InstanceLink(groupId: group.id, instanceId: instance.id)))
+                                    }
                                 }
                             }
-                        }
+                        } label: { EmptyView() }
+                        .labelsHidden().fixedSize()
+                        Spacer(minLength: 0)
                     }
-                    .pickerStyle(.menu)
-
                     Text("When linked, one click fetches the instance's current public IP and updates this record.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                        .font(.caption).foregroundColor(.secondary)
                 }
+                .padding(14)
             }
-            .formStyle(.grouped)
-            .navigationTitle(record == nil ? "Add Record" : "Edit Record")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(record == nil ? "Add" : "Save") { save() }
-                        .disabled(!belongsToZone || isDuplicate)
-                }
-            }
-        }
-        .frame(minWidth: 500, minHeight: 320)
-        .onAppear {
-            if let record {
-                name = record.name
-                link = record.link
-            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(record == nil ? "Add Record" : "Save") { save() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!belongsToZone || isDuplicate)
         }
     }
 
@@ -208,38 +199,26 @@ struct SetIPView: View {
 
     @State private var ip = ""
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section(record.name) {
-                    TextField("New IPv4 address", text: $ip)
-                        .textFieldStyle(.app)
-                        .font(.body.monospaced())
-                        .onSubmit(submit)
+    private var canSubmit: Bool { !ip.trimmingCharacters(in: .whitespaces).isEmpty }
 
-                    if let current = record.lastKnownIP {
-                        Text("Last seen in Route 53: \(current)")
-                            .font(.caption)
-                            .foregroundColor(.secondary)
-                    }
-                    Text("DevDash reads the live record first and asks you to confirm before changing it.")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
+    var body: some View {
+        SheetForm("Set IP", subtitle: record.name, width: 600) {
+            FormField(label: "New IPv4 address",
+                      hint: "DevDash reads the live record first and asks you to confirm before changing it.") {
+                InputField("203.0.113.10", text: $ip, mono: true)
+                    .onSubmit { if canSubmit { submit() } }
             }
-            .formStyle(.grouped)
-            .navigationTitle("Set IP")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Continue", action: submit)
-                        .disabled(ip.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+            if let current = record.lastKnownIP {
+                InfoBox { infoLine("Last seen in Route 53", current, mono: true) }
             }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Continue", action: submit)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!canSubmit)
         }
-        .frame(minWidth: 420, minHeight: 220)
     }
 
     private func submit() {

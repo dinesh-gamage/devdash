@@ -74,6 +74,12 @@ class Route53ManagerState: ObservableObject {
 
 struct Route53ManagerSidebarView: View {
     @ObservedObject var state = Route53ManagerState.shared
+    @State private var showDelete = false
+
+    private var deleteMessage: String {
+        guard let zone = state.zoneToDelete else { return "" }
+        return "Remove '\(zone.name)' and its \(zone.records.count) record(s) from DevDash? Nothing changes in Route 53."
+    }
 
     var body: some View {
         ModuleSidebarList(
@@ -124,23 +130,18 @@ struct Route53ManagerSidebarView: View {
             HostedZoneFormView(zone: zone)
         }
         .alertQueue(state.alertQueue)
-        .alert("Delete Zone", isPresented: Binding(
-            get: { state.zoneToDelete != nil },
-            set: { if !$0 { state.zoneToDelete = nil } }
-        )) {
-            Button("Cancel", role: .cancel) { state.zoneToDelete = nil }
-            Button("Delete", role: .destructive) {
-                if let zone = state.zoneToDelete {
-                    if state.selectedZone?.id == zone.id { state.selectedZone = nil }
-                    state.manager.deleteZone(id: zone.id)
-                    state.toastQueue.enqueue(message: "'\(zone.name)' removed from DevDash")
-                }
-                state.zoneToDelete = nil
-            }
-        } message: {
+        .confirmAlert("Remove Zone?", isPresented: $showDelete,
+                      message: deleteMessage, word: "delete", action: "Remove") {
             if let zone = state.zoneToDelete {
-                Text("Remove '\(zone.name)' and its \(zone.records.count) record(s) from DevDash? Nothing changes in Route 53.")
+                if state.selectedZone?.id == zone.id { state.selectedZone = nil }
+                state.manager.deleteZone(id: zone.id)
+                state.toastQueue.enqueue(message: "'\(zone.name)' removed from DevDash")
             }
+            state.zoneToDelete = nil
+        }
+        .onChange(of: state.zoneToDelete?.id) { _, id in showDelete = id != nil }
+        .onChange(of: showDelete) { _, on in
+            if !on { DispatchQueue.main.async { state.zoneToDelete = nil } }
         }
         .onAppear {
             AppTheme.AccentColor.shared.set(.teal)
