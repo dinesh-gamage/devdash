@@ -41,6 +41,8 @@ struct RepoSidebarList: View {
     @State private var searchText = ""
     @State private var groupSheet: GroupSheetRequest?
     @State private var toDeleteGroup: RepoGroup?
+    /// Entry id under the pointer while dragging, for the drop highlight.
+    @State private var dropTarget: String?
 
     private static let orderKey = "repositories"
     private var manager: RepositoryManager { state.manager }
@@ -130,13 +132,28 @@ struct RepoSidebarList: View {
                 ForEach(shown) { entry in
                     switch entry {
                     case .header(let g):
-                        header(g).moveDisabled(g == nil)
+                        header(g)
+                            .draggable(g.map { "g:" + $0.id.uuidString } ?? "")
+                            .dropDestination(for: String.self) { items, _ in drop(items, onHeader: g) } isTargeted: { on in
+                                dropTarget = on ? entry.id : (dropTarget == entry.id ? nil : dropTarget)
+                            }
+                            .listRowBackground(dropTarget == entry.id ? Color.accentColor.opacity(0.18) : Color.clear)
                     case .repo(let r, let groupName):
-                        repoRow(r, groupName: groupName, indent: indent)
+                        let row = repoRow(r, groupName: groupName, indent: indent)
+                        if isSearching {
+                            row
+                        } else {
+                            row
+                                .draggable("r:" + r.id.uuidString)
+                                .dropDestination(for: String.self) { items, _ in drop(items, before: r) } isTargeted: { on in
+                                    dropTarget = on ? entry.id : (dropTarget == entry.id ? nil : dropTarget)
+                                }
+                                .overlay(alignment: .top) {
+                                    if dropTarget == entry.id { Rectangle().fill(Color.accentColor).frame(height: 2) }
+                                }
+                        }
                     }
                 }
-                // Off while searching: matches are shown flat, so there is no place to drop into.
-                .onMove(perform: isSearching ? nil : { from, to in move(shown, from: from, to: to) })
             }
             .listStyle(.plain)
             .id(AppTheme.AccentColor.shared.current)
@@ -187,7 +204,6 @@ struct RepoSidebarList: View {
                 if let g { manager.setCollapsed(g.id, !g.collapsed) } else { ungroupedCollapsed.toggle() }
             }
         }
-        .listRowBackground(Color.clear)
         .contextMenu {
             if let g {
                 Button("Rename") { groupSheet = GroupSheetRequest(renaming: g) }
@@ -244,53 +260,61 @@ struct RepoSidebarList: View {
     }
 
     // MARK: Drag and drop
+    // Payloads: "r:<repo id>" for a repository, "g:<group id>" for a group header.
 
-    private func move(_ shown: [RepoEntry], from: IndexSet, to: Int) {
-        var list = shown
-        list.move(fromOffsets: from, toOffset: to)
-        let movedHeader = from.contains { if case .header = shown[$0] { return true } else { return false } }
+    private func payload(_ items: [String]) -> (repo: UUID?, group: UUID?) {
+        guard let s = items.first else { return (nil, nil) }
+        if s.hasPrefix("r:") { return (UUID(uuidString: String(s.dropFirst(2))), nil) }
+        if s.hasPrefix("g:") { return (nil, UUID(uuidString: String(s.dropFirst(2)))) }
+        return (nil, nil)
+    }
 
-        if movedHeader {
-            // Group order only. Members stay in their groups.
-            let ids = list.compactMap { e -> UUID? in if case .header(let g?) = e { return g.id } else { return nil } }
-            manager.applyGroups(ids.compactMap { manager.group($0) })
-            return
+    /// Dropped on a header: a repo joins that group (at the end); a group moves above this one.
+    private func drop(_ items: [String], onHeader g: RepoGroup?) -> Bool {
+        dropTarget = nil
+        let (repo, group) = payload(items)
+        if let repo {
+            withAnimation(.easeInOut(duration: 0.15)) { manager.setGroup(repo, g?.id) }
+            if let g, g.collapsed { manager.setCollapsed(g.id, false) }
+            return true
         }
-
-        // A repo row joins the section above it. Rows above every header join the first section.
-        var sections: [UUID?: [UUID]] = [:]
-        var current: UUID?? = nil
-        var pending: [UUID] = []
-        var visible = Set<UUID>()
-        for e in list {
-            switch e {
-            case .header(let g):
-                if current == nil { sections[g?.id, default: []] += pending; pending = [] }
-                current = .some(g?.id)
-            case .repo(let r, _):
-                visible.insert(r.id)
-                if let c = current { sections[c, default: []].append(r.id) } else { pending.append(r.id) }
-            }
+        if let group, group != g?.id {
+            var list = manager.groups
+            guard let from = list.firstIndex(where: { $0.id == group }) else { return false }
+            let moved = list.remove(at: from)
+            let to = g.flatMap { t in list.firstIndex { $0.id == t.id } } ?? list.count   // Ungrouped header: last
+            list.insert(moved, at: to)
+            withAnimation(.easeInOut(duration: 0.15)) { manager.applyGroups(list) }
+            return true
         }
-        if !pending.isEmpty { sections[nil, default: []] += pending }   // No headers: no groups.
+        return false
+    }
 
-        // Folded groups keep their hidden members after anything dropped on them.
-        let newGroups = manager.groups.map { g -> RepoGroup in
-            var copy = g
-            let added = sections[g.id] ?? []
-            copy.repoIDs = added + g.repoIDs.filter { !visible.contains($0) && !added.contains($0) }
-            return copy
+    /// Dropped on a repo row: the dragged repo goes just above it, in the same group (or Ungrouped).
+    private func drop(_ items: [String], before target: Repository) -> Bool {
+        dropTarget = nil
+        guard let id = payload(items).repo, id != target.id else { return false }
+        let targetGroup = manager.groupID(of: target.id)
+
+        if let gid = targetGroup {
+            var list = manager.groups
+            for i in list.indices { list[i].repoIDs.removeAll { $0 == id } }
+            guard let gi = list.firstIndex(where: { $0.id == gid }) else { return false }
+            let at = list[gi].repoIDs.firstIndex(of: target.id) ?? list[gi].repoIDs.count
+            list[gi].repoIDs.insert(id, at: at)
+            withAnimation(.easeInOut(duration: 0.15)) { manager.applyGroups(list) }
+        } else {
+            // Ungrouped: leave any group, then take the target's place in the ungrouped order.
+            if manager.groupID(of: id) != nil { manager.setGroup(id, nil) }
+            let grouped = Set(manager.groups.flatMap(\.repoIDs))
+            var ungrouped = order.sorted(manager.repos.filter { !grouped.contains($0.id) }, key: Self.orderKey)
+            guard let moved = ungrouped.first(where: { $0.id == id }) else { return false }
+            ungrouped.removeAll { $0.id == id }
+            let at = ungrouped.firstIndex { $0.id == target.id } ?? ungrouped.count
+            ungrouped.insert(moved, at: at)
+            withAnimation(.easeInOut(duration: 0.15)) { order.move(ungrouped, key: Self.orderKey, from: IndexSet(), to: 0) }
         }
-
-        // Ungrouped order: shown rows in their new order, hidden ones (folded section) after.
-        let nowGrouped = Set(newGroups.flatMap(\.repoIDs))
-        let byID = Dictionary(manager.repos.map { ($0.id, $0) }) { a, _ in a }
-        let ungroupedShown = (sections[nil] ?? []).compactMap { byID[$0] }
-        let hidden = order.sorted(manager.repos.filter { !nowGrouped.contains($0.id) && !visible.contains($0.id) }, key: Self.orderKey)
-        let ungrouped = ungroupedShown + hidden
-        if !ungrouped.isEmpty { order.move(ungrouped, key: Self.orderKey, from: IndexSet(), to: 0) }
-
-        manager.applyGroups(newGroups)
+        return true
     }
 }
 
