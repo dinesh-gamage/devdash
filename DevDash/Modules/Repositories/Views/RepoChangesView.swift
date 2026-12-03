@@ -94,6 +94,7 @@ struct RepoChangesView: View {
     @State private var included: Set<String> = []
     @State private var message = ""
     @State private var busy: String?
+    @FocusState private var messageFocused: Bool
 
     private var path: String { repo.path ?? "" }
 
@@ -101,9 +102,11 @@ struct RepoChangesView: View {
         HSplitView {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    Toggle("", isOn: Binding(get: { !changes.isEmpty && included.count == changes.count },
-                                             set: { included = $0 ? Set(changes.map(\.path)) : [] }))
-                        .toggleStyle(.checkbox).labelsHidden().help("Include all in the commit")
+                    let all = !changes.isEmpty && included.count == changes.count
+                    CheckBox(on: all, size: 16)
+                        .contentShape(Rectangle())
+                        .pointerStyle(.link).onTapGesture { included = all ? [] : Set(changes.map(\.path)) }
+                        .help("Include all in the commit")
                     Text(changes.isEmpty ? "No changes" : "\(changes.count) changed file\(changes.count == 1 ? "" : "s")")
                         .font(.callout.weight(.semibold))
                     Spacer()
@@ -158,28 +161,31 @@ struct RepoChangesView: View {
 
     private func node(_ n: ChangeNode) -> some View {
         let on = n.files.allSatisfy(included.contains)
-        return HStack(spacing: 6) {
-            Toggle("", isOn: Binding(get: { on }, set: { v in
-                if v { included.formUnion(n.files) } else { included.subtract(n.files) }
-            }))
-            .toggleStyle(.checkbox).labelsHidden()
+        let isSel = n.change != nil && n.change?.id == selected?.id
+        return HStack(spacing: 8) {
+            CheckBox(on: on, size: 16)
+                .contentShape(Rectangle())
+                .pointerStyle(.link).onTapGesture {
+                    if on { included.subtract(n.files) } else { included.formUnion(n.files) }
+                }
             if let c = n.change {
-                Image(systemName: "doc").foregroundColor(.secondary).font(.caption)
                 Text(n.name).font(.callout).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                Text(c.label).font(.caption2.weight(.semibold)).foregroundColor(color(c))
+                Spacer(minLength: 6)
+                StatusLetter(change: c)
             } else {
-                Image(systemName: collapsed.contains(n.id) ? "chevron.right" : "chevron.down").font(.caption2).foregroundColor(.secondary).frame(width: 10)
-                Image(systemName: "folder.fill").foregroundColor(.secondary).font(.caption)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+                    .rotationEffect(.degrees(collapsed.contains(n.id) ? 0 : 90)).frame(width: 10)
+                Image(systemName: "folder").foregroundColor(.secondary).font(.caption)
                 Text(n.name).font(.callout).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: 4)
-                Text("\(n.files.count)").font(.caption2).foregroundColor(.secondary)
+                Spacer(minLength: 6)
+                Text("\(n.files.count)").font(.caption).foregroundColor(.secondary.opacity(0.7))
             }
         }
-        .padding(.leading, CGFloat(n.depth) * 14 + 10)
+        .padding(.leading, CGFloat(n.depth) * 16 + 10)
         .padding(.trailing, 10)
-        .padding(.vertical, 3)
-        .background(n.change != nil && n.change?.id == selected?.id ? Color.accentColor.opacity(0.2) : .clear)
+        .frame(minHeight: 30)
+        .background(isSel ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 6)
         .contentShape(Rectangle())
         .pointerStyle(.link).onTapGesture {
             if let c = n.change { select(c) }
@@ -195,18 +201,26 @@ struct RepoChangesView: View {
     }
 
     private var commitBox: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .bottom, spacing: 10) {
             TextField("Commit message", text: $message, axis: .vertical)
-                .lineLimit(2...5).textFieldStyle(.roundedBorder)
-            HStack {
-                if let busy { ProgressView().controlSize(.small); Text(busy).font(.caption).foregroundColor(.secondary) }
-                Spacer()
-                Button("Commit \(included.count) File\(included.count == 1 ? "" : "s")") { Task { await commit() } }
+                .lineLimit(3...8)
+                .textFieldStyle(.plain).font(.body)
+                .focused($messageFocused)
+                .padding(.horizontal, 10).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+                .overlay(RoundedRectangle(cornerRadius: 7)
+                    .stroke(messageFocused ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: messageFocused ? 1.5 : 1))
+            VStack(alignment: .trailing, spacing: 6) {
+                if let busy { HStack(spacing: 6) { ProgressView().controlSize(.small); Text(busy).font(.caption).foregroundColor(.secondary) } }
+                Button("Commit \(included.count)") { Task { await commit() } }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.return, modifiers: .command)
                     .disabled(included.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy != nil)
-                    .help("Commits only the ticked files")
+                    .help("Commits only the ticked files (⌘Return)")
             }
         }
-        .padding(10)
+        .padding(12)
     }
 
     private func color(_ c: GitChange) -> Color {
@@ -265,38 +279,124 @@ struct RepoChangesView: View {
 }
 
 /// Unified diff with added lines green, removed lines red, hunk headers blue.
+/// Single-letter change status in a small coloured badge; the full word on hover.
+struct StatusLetter: View {
+    let change: GitChange
+    var body: some View {
+        let (letter, color): (String, Color) = {
+            switch change.label {
+            case "New": ("N", .green)
+            case "Added": ("A", .green)
+            case "Deleted": ("D", .red)
+            case "Renamed": ("R", .purple)
+            case "Conflict": ("U", .orange)
+            default: ("M", .accentColor)
+            }
+        }()
+        return Text(letter).font(.caption.monospaced().weight(.bold)).foregroundColor(color)
+            .frame(width: 18, height: 18)
+            .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+            .help(change.label)
+    }
+}
+
+/// Unified diff with old/new line numbers. File headers are hidden; each hunk starts with a thin band.
+/// Lines never wrap: scroll sideways for long ones.
 struct DiffText: View {
     let text: String
 
-    var body: some View {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-        ScrollView([.vertical, .horizontal]) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line.isEmpty ? " " : String(line))
-                        .font(.system(.caption, design: .monospaced))
-                        .foregroundColor(fg(line))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 10)
-                        .background(bg(line))
+    private struct Line: Identifiable {
+        enum Kind { case hunk, add, del, ctx, note }
+        let id: Int
+        let kind: Kind
+        let old: Int?
+        let new: Int?
+        let text: String
+    }
+
+    private var lines: [Line] {
+        var out: [Line] = []
+        var o = 0, n = 0, inHunk = false
+        for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let l = String(raw)
+            if l.hasPrefix("@@") {
+                // @@ -a,b +c,d @@ context
+                let parts = l.split(separator: " ")
+                if parts.count > 2 {
+                    o = Int(parts[1].dropFirst().split(separator: ",").first ?? "") ?? 0
+                    n = Int(parts[2].dropFirst().split(separator: ",").first ?? "") ?? 0
                 }
+                let ctx = l.components(separatedBy: "@@").dropFirst(2).joined(separator: "@@").trimmingCharacters(in: .whitespaces)
+                out.append(Line(id: i, kind: .hunk, old: nil, new: nil, text: ctx.isEmpty ? "Lines \(o)–" : ctx))
+                inHunk = true
+                continue
             }
-            .padding(.vertical, 6)
-            .textSelection(.enabled)
+            guard inHunk else {
+                if l.hasPrefix("Binary files") || l.hasPrefix("new file") || l.hasPrefix("deleted file") { out.append(Line(id: i, kind: .note, old: nil, new: nil, text: l)) }
+                continue
+            }
+            if l.hasPrefix("diff --git") { inHunk = false; continue }
+            if l.hasPrefix("\\") { out.append(Line(id: i, kind: .note, old: nil, new: nil, text: String(l.dropFirst(2)))); continue }
+            if l.hasPrefix("+") { out.append(Line(id: i, kind: .add, old: nil, new: n, text: String(l.dropFirst()))); n += 1 }
+            else if l.hasPrefix("-") { out.append(Line(id: i, kind: .del, old: o, new: nil, text: String(l.dropFirst()))); o += 1 }
+            else if l.isEmpty && i == text.split(separator: "\n", omittingEmptySubsequences: false).count - 1 { continue }
+            else { out.append(Line(id: i, kind: .ctx, old: o, new: n, text: String(l.dropFirst()))); o += 1; n += 1 }
         }
+        // Untracked files come as plain text (no hunks): show them as all added.
+        if out.isEmpty && !text.isEmpty && !text.hasPrefix("diff") {
+            return text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map {
+                Line(id: $0.offset, kind: .add, old: nil, new: $0.offset + 1, text: String($0.element))
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView([.vertical, .horizontal]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(lines) { row($0) }
+                }
+                .padding(.bottom, 12)
+                .frame(minWidth: geo.size.width, alignment: .leading)
+                .textSelection(.enabled)
+            }
+        }
+        .background(Color(NSColor.textBackgroundColor).opacity(0.35))
         .overlay { if text.isEmpty { ProgressView() } }
     }
 
-    private func isMeta(_ l: Substring) -> Bool { l.hasPrefix("diff ") || l.hasPrefix("index ") || l.hasPrefix("+++") || l.hasPrefix("---") || l.hasPrefix("new file") || l.hasPrefix("deleted file") }
-    private func fg(_ l: Substring) -> Color {
-        if isMeta(l) { return .secondary }
-        if l.hasPrefix("@@") { return .blue }
-        return .primary
-    }
-    private func bg(_ l: Substring) -> Color {
-        if isMeta(l) { return .clear }
-        if l.hasPrefix("+") { return Color.green.opacity(0.15) }
-        if l.hasPrefix("-") { return Color.red.opacity(0.15) }
-        return .clear
+    @ViewBuilder
+    private func row(_ l: Line) -> some View {
+        switch l.kind {
+        case .hunk:
+            HStack(spacing: 8) {
+                Image(systemName: "ellipsis").font(.caption2)
+                Text(l.text).lineLimit(1).fixedSize()
+            }
+            .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.08))
+            .padding(.top, l.id == lines.first?.id ? 0 : 8)
+        case .note:
+            Text(l.text).font(.caption).italic().foregroundColor(.secondary)
+                .padding(.horizontal, 12).padding(.vertical, 4)
+        default:
+            let (tint, sign): (Color, String) = l.kind == .add ? (.green, "+") : l.kind == .del ? (.red, "−") : (.clear, " ")
+            HStack(spacing: 0) {
+                Text(l.old.map(String.init) ?? "").frame(width: 44, alignment: .trailing)
+                Text(l.new.map(String.init) ?? "").frame(width: 44, alignment: .trailing)
+                Text(sign).foregroundColor(tint == .clear ? .secondary : tint).frame(width: 22)
+                    .padding(.leading, 6)
+                Text(l.text.isEmpty ? " " : l.text).foregroundColor(.primary).fixedSize()
+                    .padding(.trailing, 16)
+            }
+            .font(.system(size: 12, design: .monospaced))
+            .foregroundColor(.secondary.opacity(0.7))
+            .padding(.vertical, 1.5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tint.opacity(0.13))
+        }
     }
 }
