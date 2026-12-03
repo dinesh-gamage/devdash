@@ -90,13 +90,14 @@ struct RepoBranchesView: View {
     // MARK: Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
-            TextField("Filter branches", text: $filter).textFieldStyle(.roundedBorder).frame(maxWidth: 220)
+        HStack(spacing: 14) {
+            TextField("Filter branches", text: $filter).textFieldStyle(.roundedBorder).frame(minWidth: 120, maxWidth: 220)
             Picker("", selection: $scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 180)
-            Toggle("Merged", isOn: $onlyMerged).toggleStyle(.checkbox).help("Merged into \(base ?? "the default branch")")
-            Toggle("Older than \(Self.staleDays) days", isOn: $onlyStale).toggleStyle(.checkbox)
-            Spacer()
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            Toggle("Merged", isOn: $onlyMerged).toggleStyle(.checkbox).fixedSize()
+                .help("Merged into \(base ?? "the default branch")")
+            Toggle("Older than \(Self.staleDays) days", isOn: $onlyStale).toggleStyle(.checkbox).fixedSize()
+            Spacer(minLength: 8)
             VariantButton(icon: "checklist", variant: .secondary, tooltip: "Select merged local branches that are not protected") {
                 selected = Set(branches.filter { !$0.isRemote && $0.isMerged && !locked($0) }.map(\.id))
             }
@@ -127,6 +128,7 @@ struct RepoBranchesView: View {
                 .toggleStyle(.checkbox).labelsHidden().disabled(isLocked)
             Button { manager.setProtected(b.shortName, !isProtected, in: repo) } label: {
                 Image(systemName: isProtected ? "lock.fill" : "lock.open").foregroundColor(isProtected ? .orange : .secondary.opacity(0.5))
+                    .frame(width: 16)
             }
             .buttonStyle(.plain)
             .help(isProtected ? "Protected. Click to allow deleting (global patterns stay)." : "Protect: can't be deleted here")

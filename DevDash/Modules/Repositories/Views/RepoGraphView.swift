@@ -127,15 +127,15 @@ struct RepoGraphView: View {
                       systemImage: "line.3.horizontal.decrease.circle")
             }
             .fixedSize()
-            Toggle("Local only", isOn: $localOnly).toggleStyle(.checkbox).disabled(!picked.isEmpty)
+            Toggle("Local only", isOn: $localOnly).toggleStyle(.checkbox).fixedSize().disabled(!picked.isEmpty)
                 .onChange(of: localOnly) { _, _ in reload() }
             Picker("", selection: $limit) {
                 ForEach([200, 500, 2000, 5000], id: \.self) { Text("\($0) commits").tag($0) }
             }
             .labelsHidden().fixedSize()
             .onChange(of: limit) { _, _ in reload() }
-            TextField("Find commit, author, hash", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 240)
-            Spacer()
+            TextField("Find commit, author, hash", text: $search).textFieldStyle(.roundedBorder).frame(minWidth: 120, maxWidth: 240)
+            Spacer(minLength: 8)
             if loading { ProgressView().controlSize(.small) }
             VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Reload") { reload() }
         }
