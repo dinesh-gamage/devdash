@@ -21,6 +21,8 @@ struct RepositoryDetailView: View {
     @State private var confirmTrash = false
     @State private var ovPanel: OverviewPanel?
     @State private var ovTask = TaskState.idle
+    @State private var history: [GitCommit] = []
+    @State private var historyOpen = false
 
     enum OverviewPanel { case remotes, location, workspace, instructions, environment }
 
@@ -90,6 +92,7 @@ struct RepositoryDetailView: View {
         status = await GitService.status(p)
         last = await GitService.lastCommit(p)
         remotes = await GitService.remotes(p)
+        history = historyOpen ? await GitService.log(p, refs: ["HEAD"], localOnly: true, limit: 30) : []
     }
 
     // MARK: Overview
@@ -108,6 +111,7 @@ struct RepositoryDetailView: View {
                     }
                     if ovTask != .idle { TaskStatusView(state: ovTask) }
                     detailsList
+                    if repo.isCloned, let last { historySection(last) }
                 }
                 .padding(28)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -218,6 +222,59 @@ struct RepositoryDetailView: View {
         .background(selected ? Color.accentColor.opacity(0.15) : .clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
+    }
+
+    /// The last commit; expands to the recent commits on this branch.
+    private func historySection(_ last: GitService.LastCommit) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "clock.arrow.circlepath").foregroundColor(.secondary).frame(width: 20)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(last.subject).font(.callout.weight(.medium)).lineLimit(1)
+                    Text("Last commit · \(last.author) · \(last.date.formatted(.relative(presentation: .named)))")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                Spacer(minLength: 8)
+                Button { state.openTab = RepoTab.branches.rawValue } label: { Label("Branches", systemImage: "arrow.triangle.branch") }
+                Button { state.openTab = RepoTab.graph.rawValue } label: { Label("Graph", systemImage: "point.3.connected.trianglepath.dotted") }
+                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary.opacity(0.6))
+                    .rotationEffect(.degrees(historyOpen ? 90 : 0))
+            }
+            .controlSize(.small)
+            .padding(.horizontal, 14).padding(.vertical, 13)
+            .contentShape(Rectangle())
+            .onTapGesture { toggleHistory() }
+            if historyOpen {
+                Divider()
+                if history.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(12) }
+                ForEach(history) { c in
+                    HStack(spacing: 12) {
+                        Circle().fill(Color.accentColor.opacity(0.7)).frame(width: 6, height: 6).frame(width: 20)
+                        Text(c.subject).font(.callout).lineLimit(1)
+                        Spacer(minLength: 8)
+                        Text(c.author).font(.caption).foregroundColor(.secondary).lineLimit(1).frame(maxWidth: 160, alignment: .trailing)
+                        Text(c.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
+                            .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 80, alignment: .trailing)
+                        Text(c.hash.prefix(8)).font(.caption.monospaced()).foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 7)
+                    .contentShape(Rectangle())
+                    .onTapGesture { state.graphCommit = c.hash; state.openTab = RepoTab.graph.rawValue }
+                }
+                if history.count == 30 {
+                    Button("Show More in Graph") { state.openTab = RepoTab.graph.rawValue }
+                        .buttonStyle(.link).padding(14)
+                }
+            }
+        }
+        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func toggleHistory() {
+        withAnimation(.easeInOut(duration: 0.15)) { historyOpen.toggle() }
+        if historyOpen && history.isEmpty {
+            Task { history = await GitService.log(repo.path ?? "", refs: ["HEAD"], localOnly: true, limit: 30) }
+        }
     }
 
     // MARK: Overview panels

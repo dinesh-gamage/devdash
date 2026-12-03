@@ -101,7 +101,10 @@ struct RepoGraphView: View {
                 }
             }
         }
-        .task { await load() }
+        .task {
+            await load()
+            if let h = state.graphCommit { state.graphCommit = nil; selected = h }
+        }
     }
 
     private var remoteNames: Set<String> { Set(branches.compactMap(\.remote)) }

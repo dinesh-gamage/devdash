@@ -36,6 +36,8 @@ final class RepositoriesState: ObservableObject {
     @Published var showingVPN = false
     /// Asks the open repository page to switch tab (e.g. Tidy Up → Storage).
     @Published var openTab: String?
+    /// A commit for the Graph tab to select when it opens.
+    @Published var graphCommit: String?
     @Published var toDelete: Repository?
     private var forward: Any?
 
