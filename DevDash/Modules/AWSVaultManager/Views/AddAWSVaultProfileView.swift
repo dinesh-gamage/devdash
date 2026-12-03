@@ -19,100 +19,33 @@ struct AddAWSVaultProfileView: View {
     @State private var accessKeyId = ""
     @State private var secretAccessKey = ""
 
-    @State private var showingError = false
-    @State private var errorMessage = ""
-
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text("Add AWS Vault Profile")
-                    .font(AppTheme.h2)
-
-                Spacer()
-
-                Button(action: { dismiss() }) {
-                    Image(systemName: "xmark")
-                        .foregroundColor(.secondary)
-                }
-                .buttonStyle(.plain)
+        SheetForm("Add AWS Vault Profile",
+                  subtitle: "The keys are stored in aws-vault, not in DevDash.",
+                  width: 640) {
+            FormField(label: "Profile name") {
+                TextField("e.g. lucy-production", text: $name)
+                    .textFieldStyle(.app)
             }
-            .padding(20)
-
-            Divider()
-
-            // Form
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    // Profile Name
-                    FormField(label: "Profile Name") {
-                        TextField("e.g., lucy-production", text: $name)
-                            .textFieldStyle(.app)
-                    }
-
-                    // Region
-                    FormField(label: "Default Region") {
-                        TextField("e.g., ap-southeast-1", text: $region)
-                            .textFieldStyle(.app)
-                    }
-
-                    // Description
-                    FormField(label: "Description") {
-                        TextField("Optional notes about this profile", text: $description)
-                            .textFieldStyle(.app)
-                    }
-
-                    Divider()
-
-                    Text("AWS Credentials")
-                        .font(AppTheme.h3)
-                        .foregroundColor(.secondary)
-
-                    Text("These credentials will be stored securely in aws-vault")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-
-                    // Access Key ID
-                    FormField(label: "Access Key ID") {
-                        TextField("AKIA...", text: $accessKeyId)
-                            .textFieldStyle(.app)
-                    }
-
-                    // Secret Access Key
-                    FormField(label: "Secret Access Key") {
-                        SecureField("Secret access key", text: $secretAccessKey)
-                            .textFieldStyle(.app)
-                    }
-                }
-                .padding(20)
+            FormField(label: "Access key ID") {
+                TextField("AKIA...", text: $accessKeyId)
+                    .textFieldStyle(.app)
             }
-
-            Divider()
-
-            // Actions
-            HStack(spacing: 12) {
-                Button("Cancel") {
-                    dismiss()
-                }
-                .buttonStyle(.bordered)
-
-                Spacer()
-
-                Button("Add Profile") {
-                    saveProfile()
-                }
+            FormField(label: "Secret access key") {
+                SecureField("Secret access key", text: $secretAccessKey)
+                    .textFieldStyle(.app)
+            }
+            AWSVaultOptionalFields(region: $region, description: $description)
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Add Profile") { saveProfile() }
                 .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
                 .disabled(!isValid)
-            }
-            .padding(20)
         }
-        .frame(width: 600, height: 550)
         .alertQueue(alertQueue)
-        .alert("Error", isPresented: $showingError) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(errorMessage)
-        }
     }
 
     private var isValid: Bool {
@@ -129,6 +62,32 @@ struct AddAWSVaultProfileView: View {
 
             await manager.addProfile(profile, accessKeyId: accessKeyId, secretAccessKey: secretAccessKey)
             dismiss()
+        }
+    }
+}
+
+/// Region and notes, folded. Opens on its own when either already has a value.
+struct AWSVaultOptionalFields: View {
+    @Binding var region: String
+    @Binding var description: String
+
+    private var filled: Int { [region, description].filter { !$0.isEmpty }.count }
+
+    var body: some View {
+        FoldBox("Optional", count: filled > 0 ? filled : nil, summary: "Region, notes", icon: "slider.horizontal.3",
+                startOpen: filled > 0) {
+            Divider()
+            VStack(alignment: .leading, spacing: 16) {
+                FormField(label: "Default region") {
+                    TextField("e.g. ap-southeast-1", text: $region)
+                        .textFieldStyle(.app)
+                }
+                FormField(label: "Notes") {
+                    TextField("Anything worth remembering about this profile", text: $description)
+                        .textFieldStyle(.app)
+                }
+            }
+            .padding(14)
         }
     }
 }

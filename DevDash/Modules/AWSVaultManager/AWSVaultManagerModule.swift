@@ -162,7 +162,6 @@ struct AWSVaultManagerSidebarView: View {
                     ListItemAction(icon: "trash", variant: .danger, tooltip: "Delete") {
                         state.profileToDelete = profile
                         state.showingDeleteConfirmation = true
-                        state.deleteConfirmationText = ""
                     }
                 ],
                 isSelected: isSelected,
@@ -184,30 +183,22 @@ struct AWSVaultManagerSidebarView: View {
             }
         }
         .alertQueue(state.alertQueue)
-        .alert("Delete Profile", isPresented: $state.showingDeleteConfirmation) {
-            TextField("Type 'confirm'", text: $state.deleteConfirmationText)
-            Button("Cancel", role: .cancel) {
-                state.profileToDelete = nil
-                state.deleteConfirmationText = ""
-            }
-            Button("Delete", role: .destructive) {
-                if let profile = state.profileToDelete {
-                    let profileName = profile.name
-                    Task {
-                        await state.manager.deleteProfile(profile)
-                        if state.selectedProfile?.id == profile.id {
-                            state.selectedProfile = nil
-                        }
-                        state.toastQueue.enqueue(message: "'\(profileName)' deleted")
-                        state.profileToDelete = nil
-                        state.deleteConfirmationText = ""
-                    }
+        .confirmAlert(
+            "Delete Profile",
+            isPresented: $state.showingDeleteConfirmation,
+            message: "This removes '\(state.profileToDelete?.name ?? "")' from DevDash and deletes its keys from aws-vault.",
+            word: "delete",
+            action: "Delete"
+        ) {
+            guard let profile = state.profileToDelete else { return }
+            let profileName = profile.name
+            Task {
+                await state.manager.deleteProfile(profile)
+                if state.selectedProfile?.id == profile.id {
+                    state.selectedProfile = nil
                 }
-            }
-            .disabled(state.deleteConfirmationText.lowercased() != "confirm")
-        } message: {
-            if let profile = state.profileToDelete {
-                Text("This will remove '\(profile.name)' from both DevDash and aws-vault. Type 'confirm' to proceed.")
+                state.toastQueue.enqueue(message: "'\(profileName)' deleted")
+                state.profileToDelete = nil
             }
         }
         .alert("Keychain Health Check", isPresented: $state.showingHealthCheck) {
@@ -239,7 +230,7 @@ struct AWSVaultManagerSidebarView: View {
                     if !result.keychainExists {
                         Text(result.errorMessage ?? "Keychain not created yet")
                     } else {
-                        Text("✅ AWS Vault keychain is healthy!\n\n• Keychain exists\n• In search list\n• Access working\n• No version mismatches")
+                        Text("AWS Vault keychain is healthy.\n\n• Keychain exists\n• In search list\n• Access working\n• No version mismatches")
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
@@ -268,17 +259,14 @@ struct AWSVaultManagerDetailView: View {
             ProfileDetailView(profile: profile)
                 .id(profile.id)
         } else {
-            VStack(spacing: 16) {
+            VStack(spacing: 10) {
                 Image(systemName: "key.horizontal")
-                    .font(.system(size: 64))
+                    .font(.system(size: 40))
                     .foregroundColor(.secondary)
-
-                Text("Select a Profile")
-                    .font(.title2)
-                    .foregroundColor(.secondary)
-
-                Text("Choose a profile from the sidebar to view details")
-                    .font(.caption)
+                Text("Select a profile")
+                    .font(.title3.weight(.semibold))
+                Text("Pick a profile in the sidebar to see its details and actions.")
+                    .font(.callout)
                     .foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
