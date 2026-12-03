@@ -11,7 +11,7 @@ struct VMManagerModule: DevDashModule {
     let name = "Virtual Machines"
     let icon = "desktopcomputer"
     let description = "Lima VMs and Apple container machines"
-    let accentColor = Color.teal
+    let accentColor = Color.blue
 
     func makeSidebarView() -> AnyView {
         AnyView(VMManagerSidebarView())
@@ -72,7 +72,7 @@ struct VMManagerSidebarView: View {
             items: state.manager.vms,
             emptyState: EmptyStateConfig(
                 icon: "desktopcomputer",
-                title: state.manager.isLoading ? "Loading..." : "No VMs Found",
+                title: state.manager.isLoading ? "Loading" : "No VMs Found",
                 subtitle: "Create one with limactl or container machine create"
             ),
             selectedItem: $state.selectedVM,
@@ -91,28 +91,21 @@ struct VMManagerSidebarView: View {
             )
         }
         .alertQueue(state.alertQueue)
-        .alert("Delete VM", isPresented: Binding(
+        .confirmAlert("Delete \(state.vmToDelete?.name ?? "VM")?", isPresented: Binding(
             get: { state.vmToDelete != nil },
             set: { if !$0 { state.vmToDelete = nil } }
-        )) {
-            Button("Cancel", role: .cancel) { state.vmToDelete = nil }
-            Button("Delete", role: .destructive) {
-                if let vm = state.vmToDelete {
-                    if state.selectedVM?.id == vm.id { state.selectedVM = nil }
-                    Task { await state.manager.delete(vm) }
-                }
-                state.vmToDelete = nil
-            }
-        } message: {
+        ), message: "Deletes the VM and its disk. This cannot be undone.", word: "delete", action: "Delete") {
             if let vm = state.vmToDelete {
-                Text("Delete '\(vm.name)' and its disk? This cannot be undone.")
+                if state.selectedVM?.id == vm.id { state.selectedVM = nil }
+                Task { await state.manager.delete(vm) }
             }
+            state.vmToDelete = nil
         }
         .task {
             await state.manager.refresh()
         }
         .onAppear {
-            AppTheme.AccentColor.shared.set(.teal)
+            AppTheme.AccentColor.shared.set(.blue)
         }
     }
 }
@@ -128,17 +121,14 @@ struct VMManagerDetailView: View {
             VMDetailView(vm: vm, output: state.manager.output(for: vm))
                 .id(vm.id)
         } else {
-            VStack(spacing: 16) {
+            VStack(spacing: 10) {
                 Image(systemName: "desktopcomputer")
-                    .font(.system(size: 64))
+                    .font(.system(size: 44))
                     .foregroundColor(.secondary)
-
                 Text("Select a VM")
-                    .font(.title2)
-                    .foregroundColor(.secondary)
-
-                Text("Choose a VM from the sidebar to start, stop or open a shell")
-                    .font(.caption)
+                    .font(.title3.weight(.semibold))
+                Text("Pick a VM in the sidebar to start, stop or open a shell.")
+                    .font(.callout)
                     .foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
