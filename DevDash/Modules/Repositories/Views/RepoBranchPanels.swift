@@ -891,9 +891,16 @@ struct BranchSelector: View {
     @Binding var selection: String
     @State private var open = false
     @State private var search = ""
+    /// "All", "Local" or a remote name.
+    @State private var scope = "All"
+
+    private var scopes: [String] { ["All", "Local"] + Set(branches.compactMap(\.remote)).sorted() }
 
     private var groups: [(String, [GitBranch])] {
-        let match = branches.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        let match = branches.filter {
+            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+                && (scope == "All" || (scope == "Local" ? !$0.isRemote : $0.remote == scope))
+        }
         var out: [(String, [GitBranch])] = []
         let local = match.filter { !$0.isRemote }.sorted { $0.date > $1.date }
         if !local.isEmpty { out.append(("Local", local)) }
@@ -916,9 +923,15 @@ struct BranchSelector: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onChange(of: open) { _, isOpen in
+            // Start in the scope of the current pick.
+            if isOpen, let b = branches.first(where: { $0.name == selection }) { scope = b.remote ?? "Local" }
+        }
         .popover(isPresented: $open, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("Search branches", text: $search).textFieldStyle(.roundedBorder)
+                Picker("", selection: $scope) { ForEach(scopes, id: \.self) { Text($0).tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden()
+                TextField(scope == "All" ? "Search all branches" : "Search \(scope)", text: $search).textFieldStyle(.roundedBorder)
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
                         ForEach(groups, id: \.0) { title, list in
