@@ -31,6 +31,8 @@ struct Repository: Codable, Identifiable, Hashable {
     var env: [String: String] = [:]
     /// Secret variables read from Credentials when they are used. Only references are stored.
     var secretEnv: SecretEnv = [:]
+    /// Branch names (or `prefix/*`) that can't be deleted here, on top of the global list.
+    var protectedBranches: [String] = []
     var lastScanned: Date?
 
     var isCloned: Bool {
@@ -53,7 +55,7 @@ struct Repository: Codable, Identifiable, Hashable {
         return s.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, origin, path, instructions, env, secretEnv, lastScanned }
+    enum CodingKeys: String, CodingKey { case id, name, origin, path, instructions, env, secretEnv, protectedBranches, lastScanned }
 
     init(name: String, origin: String, path: String? = nil, instructions: RepoInstructions = RepoInstructions()) {
         self.name = name
@@ -74,6 +76,7 @@ struct Repository: Codable, Identifiable, Hashable {
         lastScanned = try? c.decode(Date.self, forKey: .lastScanned)
         env = (try? c.decode([String: String].self, forKey: .env)) ?? [:]
         secretEnv = (try? c.decode(SecretEnv.self, forKey: .secretEnv)) ?? [:]
+        protectedBranches = (try? c.decode([String].self, forKey: .protectedBranches)) ?? []
         if name.isEmpty { name = path.map { ($0 as NSString).lastPathComponent } ?? Self.originKey(origin).components(separatedBy: "/").last ?? "repo" }
     }
 }
@@ -90,13 +93,6 @@ extension RepoInstructions {
     private enum CodingKeys: String, CodingKey { case clone, setup, run, setupScript, runScript }
 }
 
-struct RepoBranch: Identifiable, Hashable {
-    var id: String { name }
-    let name: String
-    let isCurrent: Bool
-    let isMerged: Bool
-}
-
 @MainActor
 final class RepositoryManager: ObservableObject {
     @Published private(set) var repos: [Repository] = []
@@ -104,6 +100,11 @@ final class RepositoryManager: ObservableObject {
         didSet { UserDefaults.standard.set(roots, forKey: Self.rootsKey) }
     }
     @Published private(set) var isScanning = false
+    /// Branches no repository may delete here. `name` or `prefix/*`.
+    @Published var protectedPatterns: [String] {
+        didSet { UserDefaults.standard.set(protectedPatterns, forKey: Self.protectedKey) }
+    }
+    private static let protectedKey = "repositories.protectedBranches"
 
     private static let key = "repositories"
     private static let rootsKey = "repositories.roots"
@@ -114,6 +115,27 @@ final class RepositoryManager: ObservableObject {
         roots = UserDefaults.standard.stringArray(forKey: Self.rootsKey)
             ?? ["\(home)/eutech", "\(home)/personal"].filter { FileManager.default.fileExists(atPath: $0) }
         repos = StorageManager.shared.load(forKey: Self.key) ?? []
+        protectedPatterns = UserDefaults.standard.stringArray(forKey: Self.protectedKey)
+            ?? ["main", "master", "develop", "dev", "release/*"]
+    }
+
+    // MARK: Protected branches
+
+    static func matches(_ name: String, _ pattern: String) -> Bool {
+        pattern.hasSuffix("*") ? name.hasPrefix(String(pattern.dropLast())) : name == pattern
+    }
+
+    /// `shortName` is the branch without its remote (main, not origin/main).
+    func isProtected(_ shortName: String, in r: Repository) -> Bool {
+        (protectedPatterns + r.protectedBranches).contains { Self.matches(shortName, $0) }
+    }
+
+    /// Only the repository's own list changes here. Global patterns are edited in their sheet.
+    func setProtected(_ shortName: String, _ on: Bool, in r: Repository) {
+        guard var copy = repo(r.id) else { return }
+        if on { if !copy.protectedBranches.contains(shortName) { copy.protectedBranches.append(shortName) } }
+        else { copy.protectedBranches.removeAll { $0 == shortName } }
+        upsert(copy)
     }
 
     private func save() {
@@ -191,35 +213,8 @@ final class RepositoryManager: ObservableObject {
         return out.sorted()
     }
 
-    // MARK: Branches
-
     private func git(_ path: String, _ args: [String]) async -> ShellCommand.Result {
-        let env = await Task.detached { ProcessEnvironment.shared.getEnvironment() }.value
-        return await ShellCommand.run("git", ["-C", path] + args, env: env)
-    }
-
-    func branches(of r: Repository) async -> [RepoBranch] {
-        guard let path = r.path, r.isCloned else { return [] }
-        let lines = { (s: String) in s.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
-        let all = lines(await git(path, ["branch", "--format=%(refname:short)"]).stdout)
-        let current = await git(path, ["branch", "--show-current"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        let merged = Set(lines(await git(path, ["branch", "--merged", current.isEmpty ? "HEAD" : current, "--format=%(refname:short)"]).stdout))
-        return all.map { RepoBranch(name: $0, isCurrent: $0 == current, isMerged: merged.contains($0)) }
-    }
-
-    /// Deletes local branches (never the current one). Optional cleanup frees the space they used.
-    func deleteBranches(_ names: [String], in r: Repository, cleanUp: Bool) async -> String? {
-        guard let path = r.path else { return "No local folder." }
-        var errors: [String] = []
-        for n in names {
-            let res = await git(path, ["branch", "-D", "--", n])
-            if res.exitCode != 0 { errors.append(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
-        }
-        if cleanUp {
-            _ = await git(path, ["reflog", "expire", "--expire=now", "--all"])
-            _ = await git(path, ["gc", "--prune=now"])
-        }
-        return errors.isEmpty ? nil : errors.joined(separator: "\n")
+        await GitService.git(path, args)
     }
 
     // MARK: Environment

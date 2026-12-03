@@ -11,40 +11,39 @@ import AppKit
 struct RepositoryDetailView: View {
     let repo: Repository
     @ObservedObject private var state = RepositoriesState.shared
-    @State private var branches: [RepoBranch] = []
-    @State private var loadingBranches = false
-    @State private var selected: Set<String> = []
-    @State private var cleanUp = true
-    @State private var confirmBranches = false
+    @State private var tab = RepoTab.overview
+    @State private var status: GitStatus?
     @State private var confirmTrash = false
 
     private var manager: RepositoryManager { state.manager }
 
+    enum RepoTab: String, CaseIterable, Identifiable {
+        case overview = "Overview", branches = "Branches", graph = "Graph", remotes = "Remotes", storage = "Storage"
+        var id: String { rawValue }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
                 header
-                VStack(alignment: .leading, spacing: 8) {
-                    infoRow("link", repo.origin.isEmpty ? "No origin" : repo.origin, copyable: !repo.origin.isEmpty)
-                    infoRow("folder", repo.path ?? "No local folder", copyable: repo.path != nil)
+                if repo.isCloned {
+                    Picker("", selection: $tab) { ForEach(RepoTab.allCases) { Text($0.rawValue).tag($0) } }
+                        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 520)
                 }
-                notes
-                envSection
-                if repo.isCloned { branchSection }
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.top, 20)
+            .padding(.bottom, 12)
+            Divider()
+            switch repo.isCloned ? tab : .overview {
+            case .overview: overview
+            case .branches: RepoBranchesView(repo: repo)
+            case .graph: RepoGraphView(repo: repo)
+            case .remotes: RepoRemotesView(repo: repo)
+            case .storage: RepoStorageView(repo: repo)
+            }
         }
-        .task { await loadBranches() }
-        .alert("Delete \(selected.count) branch\(selected.count == 1 ? "" : "es")?", isPresented: $confirmBranches) {
-            Button("Cancel", role: .cancel) {}
-            Button("Delete", role: .destructive) { Task { await deleteBranches() } }
-        } message: {
-            let unmerged = branches.filter { selected.contains($0.name) && !$0.isMerged }.map(\.name)
-            Text(unmerged.isEmpty
-                 ? "These branches are merged. Their commits stay in the current branch."
-                 : "Not merged, their commits will be lost: \(unmerged.joined(separator: ", ")).")
-        }
+        .task { if repo.isCloned, let p = repo.path { status = await GitService.status(p) } }
         .alert("Move the folder to the Trash?", isPresented: $confirmTrash) {
             Button("Cancel", role: .cancel) {}
             Button("Move to Trash", role: .destructive) {
@@ -54,6 +53,41 @@ struct RepositoryDetailView: View {
             }
         } message: {
             Text("\(repo.path ?? "") goes to the Trash, including uncommitted changes and unpushed branches. The entry stays in the list so you can clone it again.")
+        }
+    }
+
+    private var overview: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 8) {
+                    infoRow("link", repo.origin.isEmpty ? "No origin" : repo.origin, copyable: !repo.origin.isEmpty)
+                    infoRow("folder", repo.path ?? "No local folder", copyable: repo.path != nil)
+                    if let status { statusRow(status) }
+                }
+                notes
+                envSection
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Branch, ahead/behind, uncommitted changes, stashes.
+    private func statusRow(_ s: GitStatus) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrow.triangle.branch").foregroundColor(.secondary).frame(width: 18)
+            Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.callout, design: .monospaced))
+            if let up = s.upstream {
+                Text("→ \(up)").font(.callout).foregroundColor(.secondary)
+                if s.ahead > 0 { Badge("↑\(s.ahead) to push", variant: .primary) }
+                if s.behind > 0 { Badge("↓\(s.behind) to pull", variant: .warning) }
+            } else if !s.detached {
+                Badge("no upstream", variant: .secondary)
+            }
+            if s.changed > 0 { Badge("\(s.changed) changed", variant: .warning) }
+            if s.untracked > 0 { Badge("\(s.untracked) untracked", variant: .secondary) }
+            if s.stashes > 0 { Badge("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", variant: .secondary) }
+            if s.changed == 0 && s.untracked == 0 { Text("clean").font(.caption).foregroundColor(.secondary) }
         }
     }
 
@@ -227,66 +261,6 @@ struct RepositoryDetailView: View {
             }
         }
         .sheet(isPresented: $showingEnv) { EnvFileSheet(repo: repo) }
-    }
-
-    // MARK: Branches
-
-    private var branchSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Local branches").font(AppTheme.h3)
-                if loadingBranches { ProgressView().controlSize(.small) }
-                Spacer()
-                VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Reload") { Task { await loadBranches() } }
-            }
-            ForEach(branches) { b in
-                HStack(spacing: 8) {
-                    Toggle("", isOn: Binding(
-                        get: { selected.contains(b.name) },
-                        set: { if $0 { selected.insert(b.name) } else { selected.remove(b.name) } }
-                    ))
-                    .toggleStyle(.checkbox)
-                    .labelsHidden()
-                    .disabled(b.isCurrent)
-                    Text(b.name).font(.system(.callout, design: .monospaced))
-                    if b.isCurrent { Badge("current", variant: .secondary) }
-                    if !b.isMerged && !b.isCurrent { Badge("not merged", variant: .warning) }
-                    Spacer()
-                }
-            }
-            if branches.count > 1 {
-                HStack(spacing: 12) {
-                    Button("Select merged") {
-                        selected = Set(branches.filter { $0.isMerged && !$0.isCurrent }.map(\.name))
-                    }
-                    Toggle("Clean up after (git gc)", isOn: $cleanUp).toggleStyle(.checkbox)
-                    Spacer()
-                    VariantButton("Delete Selected", icon: "trash", variant: .danger) { confirmBranches = true }
-                        .disabled(selected.isEmpty)
-                }
-                .padding(.top, 4)
-            }
-        }
-    }
-
-    private func loadBranches() async {
-        guard repo.isCloned else { return }
-        loadingBranches = true
-        branches = await manager.branches(of: repo)
-        selected = selected.filter { n in branches.contains { $0.name == n && !$0.isCurrent } }
-        loadingBranches = false
-    }
-
-    private func deleteBranches() async {
-        let names = branches.filter { selected.contains($0.name) && !$0.isCurrent }.map(\.name)
-        loadingBranches = true
-        if let err = await manager.deleteBranches(names, in: repo, cleanUp: cleanUp) {
-            state.alertQueue.enqueue(title: "Some Branches Were Not Deleted", message: err)
-        } else {
-            state.toastQueue.enqueue(message: "Deleted \(names.count) branch\(names.count == 1 ? "" : "es")")
-        }
-        selected = []
-        await loadBranches()
     }
 
     // MARK: Terminal
