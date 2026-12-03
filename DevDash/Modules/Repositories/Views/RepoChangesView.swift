@@ -95,11 +95,13 @@ struct RepoChangesView: View {
     @State private var message = ""
     @State private var busy: String?
     @FocusState private var messageFocused: Bool
+    @State private var wide = false
 
     private var path: String { repo.path ?? "" }
 
     var body: some View {
         HSplitView {
+            if !wide {
             VStack(spacing: 0) {
                 HStack(spacing: 8) {
                     let all = !changes.isEmpty && included.count == changes.count
@@ -138,12 +140,17 @@ struct RepoChangesView: View {
             }
             .frame(minWidth: 240, idealWidth: 320, maxWidth: 460)
 
+            }
             VStack(spacing: 0) {
                 if let c = selected {
                     HStack {
                         Text(c.path).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                         if let old = c.oldPath { Text("from \(old)").font(.caption).foregroundColor(.secondary) }
                         Spacer()
+                        Button { withAnimation(.easeInOut(duration: 0.18)) { wide.toggle() } } label: {
+                            Label(wide ? "Show Files" : "Full View", systemImage: wide ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        }
+                        .keyboardShortcut(.escape, modifiers: wide ? [] : [.command, .shift, .option, .control])
                         Button { openFile(c) } label: { Label("Open in VS Code", systemImage: "chevron.left.forwardslash.chevron.right") }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -315,6 +322,13 @@ struct DiffText: View {
     }
 
     private var lines: [Line] {
+        rawLines.map { Line(id: $0.id, kind: $0.kind, old: $0.old, new: $0.new, text: $0.text.replacingOccurrences(of: "\t", with: "    ")) }
+    }
+
+    private static let charWidth: CGFloat =
+        ("M" as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)]).width
+
+    private var rawLines: [Line] {
         var out: [Line] = []
         var o = 0, n = 0, inHunk = false
         for (i, raw) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
@@ -352,13 +366,17 @@ struct DiffText: View {
     }
 
     var body: some View {
+        let ls = lines
+        let longest = ls.map(\.text.count).max() ?? 0
+        // Gutter (two number columns, sign) plus the longest line.
+        let contentWidth = CGFloat(longest) * Self.charWidth + 44 + 44 + 28 + 40
         GeometryReader { geo in
             ScrollView([.vertical, .horizontal]) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(lines) { row($0) }
+                    ForEach(ls) { row($0, first: ls.first?.id) }
                 }
                 .padding(.bottom, 12)
-                .frame(minWidth: geo.size.width, alignment: .leading)
+                .frame(width: max(geo.size.width, contentWidth), alignment: .leading)
                 .textSelection(.enabled)
             }
         }
@@ -367,7 +385,7 @@ struct DiffText: View {
     }
 
     @ViewBuilder
-    private func row(_ l: Line) -> some View {
+    private func row(_ l: Line, first: Int?) -> some View {
         switch l.kind {
         case .hunk:
             HStack(spacing: 8) {
@@ -378,7 +396,7 @@ struct DiffText: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(Color.accentColor.opacity(0.08))
-            .padding(.top, l.id == lines.first?.id ? 0 : 8)
+            .padding(.top, l.id == first ? 0 : 8)
         case .note:
             Text(l.text).font(.caption).italic().foregroundColor(.secondary)
                 .padding(.horizontal, 12).padding(.vertical, 4)

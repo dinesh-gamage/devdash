@@ -70,6 +70,7 @@ struct RepoGraphView: View {
     @State private var search = ""
     @State private var loading = false
     @State private var selected: String?
+    @State private var fullDiff: CommitDiffRequest?
 
     private var path: String { repo.path ?? "" }
     static let rowHeight: CGFloat = 36
@@ -99,11 +100,18 @@ struct RepoGraphView: View {
                 if let selected {
                     Divider()
                     CommitPanel(repo: repo, hash: selected, close: { withAnimation(.easeInOut(duration: 0.18)) { self.selected = nil } },
-                                reload: { Task { await load() } })
+                                reload: { Task { await load() } },
+                                openFull: { req in withAnimation(.easeInOut(duration: 0.18)) { fullDiff = req } })
                         .id(selected)
                         .frame(width: 460)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
+            }
+        }
+        .overlay {
+            if let req = fullDiff {
+                CommitDiffViewer(repo: repo, request: req) { withAnimation(.easeInOut(duration: 0.18)) { fullDiff = nil } }
+                    .transition(.opacity)
             }
         }
         .task {
@@ -315,6 +323,116 @@ private struct BranchPicker: View {
     }
 }
 
+// MARK: - Full diff
+
+struct CommitDiffRequest {
+    let hash: String
+    let parent: String?
+    let title: String
+    let files: [GitChange]
+    let file: String
+}
+
+/// A commit's changed files as a tree with the diff beside it, laid over the whole Graph tab. Esc closes.
+private struct CommitDiffViewer: View {
+    let repo: Repository
+    let request: CommitDiffRequest
+    let close: () -> Void
+    @State private var selected = ""
+    @State private var diff = ""
+    @State private var collapsed: Set<String> = []
+
+    private var path: String { repo.path ?? "" }
+    private var nodes: [ChangeNode] { ChangeNode.flatten(request.files, collapsed: collapsed) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "doc.text.magnifyingglass").font(.title3).foregroundColor(.accentColor)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(request.title).font(.headline).lineLimit(1)
+                    Text("\(request.hash.prefix(8)) · \(request.files.count) file\(request.files.count == 1 ? "" : "s") changed")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+                Spacer()
+                Button { close() } label: { Label("Close", systemImage: "xmark") }
+                    .keyboardShortcut(.escape, modifiers: [])
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            Divider()
+            HSplitView {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(nodes) { node($0).id($0.id) }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    .listKeys(move: move, escape: close)
+                    .onChange(of: selected) { _, id in withAnimation { proxy.scrollTo(id) } }
+                }
+                .frame(minWidth: 240, idealWidth: 320, maxWidth: 460)
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(selected).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    Divider()
+                    DiffText(text: diff).id(selected)
+                }
+                .frame(minWidth: 300, maxWidth: .infinity)
+            }
+        }
+        .background(Color(NSColor.windowBackgroundColor))
+        .onAppear { selected = request.file }
+        .task(id: selected) {
+            guard !selected.isEmpty else { return }
+            diff = ""
+            diff = await GitService.commitFileDiff(path, request.hash, parent: request.parent, file: selected)
+        }
+    }
+
+    private func move(_ by: Int) {
+        let files = nodes.compactMap(\.change?.path)
+        guard !files.isEmpty else { return }
+        let i = files.firstIndex(of: selected) ?? -1
+        selected = files[max(0, min(files.count - 1, i + by))]
+    }
+
+    private func node(_ n: ChangeNode) -> some View {
+        let isSel = n.change?.path == selected
+        return HStack(spacing: 8) {
+            if let c = n.change {
+                Image(systemName: "doc").font(.caption).foregroundColor(.secondary).frame(width: 10)
+                Text(n.name).font(.callout).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 6)
+                StatusLetter(change: c)
+            } else {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+                    .rotationEffect(.degrees(collapsed.contains(n.id) ? 0 : 90)).frame(width: 10)
+                Image(systemName: "folder").foregroundColor(.secondary).font(.caption)
+                Text(n.name).font(.callout).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 6)
+                Text("\(n.files.count)").font(.caption).foregroundColor(.secondary.opacity(0.7))
+            }
+        }
+        .padding(.leading, CGFloat(n.depth) * 16 + 10)
+        .padding(.trailing, 10)
+        .frame(minHeight: 30)
+        .background(isSel ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.horizontal, 6)
+        .contentShape(Rectangle())
+        .pointerStyle(.link).onTapGesture {
+            if let c = n.change { selected = c.path }
+            else if collapsed.contains(n.id) { collapsed.remove(n.id) } else { collapsed.insert(n.id) }
+        }
+        .contextMenu {
+            if n.change != nil { Button("Copy Path") { copyToPasteboard(n.id) } }
+        }
+    }
+}
+
 // MARK: - Commit panel
 
 /// Details of one commit: message, who and when, pushed or not, branches that contain it, changed files with diffs.
@@ -323,6 +441,7 @@ private struct CommitPanel: View {
     let hash: String
     let close: () -> Void
     let reload: () -> Void
+    let openFull: (CommitDiffRequest) -> Void
     @State private var info: GitService.CommitInfo?
     @State private var task = TaskState.idle
     @State private var openFile: String?
@@ -343,6 +462,9 @@ private struct CommitPanel: View {
                 ActionTiles {
                     ActionTile("Copy Hash", "number") { copyToPasteboard(info.hash); task = .done("Copied \(info.hash.prefix(8))") }
                     ActionTile("Copy Message", "text.quote") { copyToPasteboard(info.message); task = .done("Copied the message") }
+                    if !info.files.isEmpty {
+                        ActionTile("View Changes", "doc.text.magnifyingglass") { openFull(request(info, file: info.files[0].path)) }
+                    }
                     ActionTile("Branch", "arrow.triangle.branch") { showBranch = true }
                     ActionTile("Look Around", "eye", disabled: task.isRunning) {
                         Task { await runTask($task, "Checking out…") { _ = try await GitService.check(path, ["switch", "--detach", info.hash]); reload(); return "Now on \(info.hash.prefix(8)) without a branch" } }
@@ -397,6 +519,14 @@ private struct CommitPanel: View {
                             .contentShape(Rectangle())
                             .pointerStyle(.link).onTapGesture { toggle(f.path) }
                             if openFile == f.path {
+                                HStack {
+                                    Spacer()
+                                    Button { openFull(request(info, file: f.path)) } label: {
+                                        Label("Full View", systemImage: "arrow.up.left.and.arrow.down.right")
+                                    }
+                                    .controlSize(.small)
+                                }
+                                .padding(.horizontal, 14).padding(.bottom, 6)
                                 DiffText(text: diff).frame(height: 280)
                                     .background(.quaternary.opacity(0.3))
                             }
@@ -417,6 +547,11 @@ private struct CommitPanel: View {
     }
 
     private func firstLine(_ s: String) -> String { s.components(separatedBy: "\n").first ?? s }
+
+    private func request(_ info: GitService.CommitInfo, file: String) -> CommitDiffRequest {
+        CommitDiffRequest(hash: info.hash, parent: info.parents.first, title: firstLine(info.message),
+                          files: info.files.map { GitChange(path: $0.path, oldPath: nil, code: $0.code) }, file: file)
+    }
 
     private func names(_ label: String, _ list: [String]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
