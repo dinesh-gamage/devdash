@@ -28,6 +28,10 @@ final class JarvisTests: XCTestCase {
         XCTAssertEqual(parse("not json"), [])
     }
 
+    func testParsesUsage() {
+        XCTAssertEqual(parse(#"{"usageMetadata":{"promptTokenCount":790,"responseTokenCount":60,"totalTokenCount":850}}"#), [.usage(850)])
+    }
+
     func testParsesToolCalls() {
         let events = parse(#"{"toolCall":{"functionCalls":[{"id":"c1","name":"open_app","args":{"name":"Slack"}}]}}"#)
         guard case .toolCall(let calls) = events.first else { return XCTFail("no tool call") }
@@ -164,6 +168,106 @@ final class JarvisTests: XCTestCase {
         let persona = JarvisSession.instructions(memory: "MEMORY-MARK")
         XCTAssertTrue(persona.contains("MEMORY-MARK"))
         XCTAssertTrue(persona.contains("Never end with an offer"))
+    }
+
+    // MARK: Charts
+
+    func testParseBars() {
+        let bars = JarvisTools.parseBars("web-01: 72\napi = 41.5\ndb 88 %\nno number here\n: 5")
+        XCTAssertEqual(bars, [JarvisBar(label: "web-01", value: 72), JarvisBar(label: "api", value: 41.5), JarvisBar(label: "db", value: 88)])
+        XCTAssertEqual(JarvisTools.parseBars("a: 1; b: 2").count, 2)
+        XCTAssertEqual(JarvisTools.parseBars(""), [])
+    }
+
+    // MARK: Window arranger
+
+    func testArrangerKeepsWindowsApartAndOnScreen() {
+        let area = CGRect(x: 0, y: 0, width: 1512, height: 900)
+        let hud = CGRect(x: 626, y: 340, width: 260, height: 300)
+        let ring = CGPoint(x: hud.midX, y: hud.maxY - 115)
+        var taken: [CGRect] = []
+        for h in [250.0, 250.0, 180.0, 300.0] {
+            guard let f = JarvisStage.place(size: CGSize(width: 400, height: h), hud: hud, ring: ring, taken: taken, area: area) else {
+                return XCTFail("no spot for window \(taken.count + 1)")
+            }
+            XCTAssertTrue(area.contains(f))
+            XCTAssertFalse(f.intersects(hud))
+            XCTAssertFalse(f.minX < hud.maxX && f.maxX > hud.minX, "window sits over the HUD's column")
+            for o in taken { XCTAssertFalse(f.intersects(o), "window \(taken.count + 1) overlaps another") }
+            taken.append(f)
+        }
+        XCTAssertGreaterThan(taken[0].midX, ring.x)                       // first window on the right
+        XCTAssertLessThan(taken[1].midX, ring.x)                          // second on the other side
+        XCTAssertNotEqual(taken[0].midY > ring.y, taken[1].midY > ring.y)  // and on a diagonal, not a mirror
+    }
+
+    func testLinkPathEndsOnTheEdgeFacingTheHUD() {
+        let ring = CGPoint(x: 700, y: 500)
+        let right = CGRect(x: 950, y: 560, width: 400, height: 250)
+        let path = JarvisStage.linkPath(ring: ring, radius: 104, to: right)
+        XCTAssertEqual(path.last?.x, right.minX + 4)
+        XCTAssertEqual(path.first.map { hypot($0.x - ring.x, $0.y - ring.y) } ?? 0, 104, accuracy: 0.5)
+        let left = CGRect(x: 100, y: 200, width: 400, height: 250)
+        XCTAssertEqual(JarvisStage.linkPath(ring: ring, radius: 104, to: left).last?.x, left.maxX - 4)
+        // Above the ring: the line goes into the bottom edge, never under the window.
+        let above = CGRect(x: 600, y: 700, width: 400, height: 200)
+        let up = JarvisStage.linkPath(ring: ring, radius: 104, to: above)
+        XCTAssertEqual(up.count, 3)
+        XCTAssertEqual(up.last?.y, above.minY + 4)
+        XCTAssertTrue(up.dropLast().allSatisfy { $0.y <= above.minY + 4 })
+    }
+
+    // MARK: Drawing and Music
+
+    func testSVGCleaning() {
+        let raw = """
+        Here you go: <svg viewBox="0 0 10 10" onload="alert(1)"><script>alert(2)</script>
+        <rect x="1" y="1" width="5" height="5" fill="url(http://evil.example/x)" onclick='x()'/>
+        <image href="http://evil.example/p.png"/><a href="https://evil.example">x</a>
+        <use href="#dot"/><foreignObject><div>hi</div></foreignObject><circle fill="url(#g)"/></svg> thanks
+        """
+        guard let s = JarvisSVG.clean(raw) else { return XCTFail("no svg") }
+        XCTAssertTrue(s.hasPrefix("<svg") && s.hasSuffix("</svg>"))
+        for bad in ["script", "onload", "onclick", "evil.example", "<image", "foreignObject"] {
+            XCTAssertFalse(s.contains(bad), "still contains \(bad)")
+        }
+        XCTAssertTrue(s.contains(##"href="#dot""##))      // in-drawing references stay
+        XCTAssertTrue(s.contains("url(#g)"))
+        XCTAssertNil(JarvisSVG.clean("no drawing here"))
+    }
+
+    func testAppleScriptQuote() {
+        XCTAssertEqual(JarvisMusic.quote("Focus"), #""Focus""#)
+        XCTAssertEqual(JarvisMusic.quote(#"a" & do shell script "x"#), #""a\" & do shell script \"x""#)
+        XCTAssertEqual(JarvisMusic.quote(#"back\slash"#), #""back\\slash""#)
+    }
+
+    // MARK: Reminders
+
+    func testDueDate() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertEqual(JarvisReminders.dueDate(at: "", inMinutes: 20, now: now), now.addingTimeInterval(1200))
+        let d = JarvisReminders.dueDate(at: "2027-01-05T15:30", inMinutes: nil, now: now)
+        let c = d.map { Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: $0) }
+        XCTAssertEqual(c?.hour, 15); XCTAssertEqual(c?.minute, 30); XCTAssertEqual(c?.day, 5)
+        XCTAssertNil(JarvisReminders.dueDate(at: "tomorrow", inMinutes: nil, now: now))
+        XCTAssertNil(JarvisReminders.dueDate(at: "", inMinutes: 0, now: now))
+    }
+
+    func testHealthHours() {
+        XCTAssertTrue(JarvisReminders.inHours(9, from: 8, to: 20))
+        XCTAssertFalse(JarvisReminders.inHours(3, from: 8, to: 20))
+        XCTAssertTrue(JarvisReminders.inHours(3, from: 0, to: 24))       // all day
+        XCTAssertTrue(JarvisReminders.inHours(23, from: 22, to: 6))      // overnight
+        XCTAssertTrue(JarvisReminders.inHours(2, from: 22, to: 6))
+        XCTAssertFalse(JarvisReminders.inHours(12, from: 22, to: 6))
+    }
+
+    func testSilence() {
+        XCTAssertTrue(JarvisSession.isSilence("..."))
+        XCTAssertTrue(JarvisSession.isSilence(" … "))
+        XCTAssertTrue(JarvisSession.isSilence(""))
+        XCTAssertFalse(JarvisSession.isSilence("Done."))
     }
 
     // MARK: Secrets

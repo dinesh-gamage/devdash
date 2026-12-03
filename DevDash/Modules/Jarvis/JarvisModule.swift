@@ -25,10 +25,14 @@ struct JarvisModule: DevDashModule {
 }
 
 enum JarvisPage: String, CaseIterable, Identifiable {
-    case conversation, settings
+    case conversation, todos, settings
     var id: String { rawValue }
-    var title: String { self == .conversation ? "Conversation" : "Settings" }
-    var icon: String { self == .conversation ? "bubble.left.and.bubble.right" : "gearshape" }
+    var title: String {
+        switch self { case .conversation: "Conversation"; case .todos: "Todos"; case .settings: "Settings" }
+    }
+    var icon: String {
+        switch self { case .conversation: "bubble.left.and.bubble.right"; case .todos: "checklist"; case .settings: "gearshape" }
+    }
 }
 
 struct JarvisSidebarView: View {
@@ -51,6 +55,7 @@ struct JarvisSidebarView: View {
     private func subtitle(_ p: JarvisPage) -> String {
         switch p {
         case .conversation: session.history.isEmpty ? "⌥J from any app" : "\(session.history.count) lines"
+        case .todos: JarvisReminders.shared.open.isEmpty ? "Todos and reminders" : "\(JarvisReminders.shared.open.count) open"
         case .settings: session.hasKey ? (WakeListener.shared.status == .listening ? "Hey Jarvis on · \(session.voice)" : "Gemini · \(session.voice)") : "Add your Gemini key"
         }
     }
@@ -62,6 +67,7 @@ struct JarvisDetailView: View {
     var body: some View {
         switch page {
         case .conversation: JarvisConversationView()
+        case .todos: JarvisTodosView()
         case .settings: JarvisSettingsView()
         }
     }
@@ -249,6 +255,10 @@ struct JarvisSettingsView: View {
                 }
             }
 
+            JarvisUsageSection()
+
+            JarvisHealthSection()
+
             JarvisMemorySection()
 
             SettingsSection("Microphone", note: "Jarvis uses the mic only while it is open. Echo cancellation lets you talk over it.") {
@@ -370,31 +380,140 @@ struct JarvisMemorySection: View {
     }
 }
 
-/// Panel look: HUD (no text) or card (with captions), with a preview that needs no conversation.
+/// Preview of each piece of the HUD, with no mic and no Gemini.
 struct JarvisLookSection: View {
-    @AppStorage("jarvis.panel.style") private var style = JarvisPanelStyle.hud.rawValue
     @ObservedObject private var preview = JarvisPreview.shared
     @ObservedObject private var session = JarvisSession.shared
-    @AppStorage("jarvis.panel.blur") private var blur = true
 
     var body: some View {
         SettingsSection("Look",
-                        note: "HUD shows no text box, only a yes/no question or an error when needed. Card adds live captions. Preview shows it without the mic or Gemini.") {
-            if preview.active {
-                Button("Stop Preview") { preview.stop() }
-            } else {
-                Button("Preview") { preview.start(JarvisPanelStyle(rawValue: style) ?? .hud) }
-                    .disabled(session.isActive)
-            }
+                        note: "The HUD sits in the middle of the screen; windows are arranged around it. Preview one piece at a time, without the mic or Gemini.") {
+            if preview.active { Button("Stop Preview") { preview.stop() } }
         } content: {
-            Picker("Look", selection: Binding(get: { style }, set: { new in
-                style = new
-                if preview.active { preview.start(JarvisPanelStyle(rawValue: new) ?? .hud) }
-            })) {
-                ForEach(JarvisPanelStyle.allCases, id: \.rawValue) { Text($0.title).tag($0.rawValue) }
+            HStack(spacing: 6) {
+                ForEach(JarvisPreview.Part.allCases) { p in
+                    Button(p.title) { preview.show(p) }
+                        .buttonStyle(.bordered)
+                        .tint(preview.part == p ? .blue : nil)
+                }
             }
-            .pickerStyle(.segmented).fixedSize().labelsHidden()
-            Toggle("Blur behind the ring (HUD)", isOn: $blur)
+            .disabled(session.isActive)
         }
+    }
+}
+
+/// What Jarvis used today and this week, counted by DevDash.
+struct JarvisUsageSection: View {
+    @ObservedObject private var usage = JarvisUsage.shared
+
+    var body: some View {
+        let t = usage.today
+        SettingsSection("Usage",
+                        note: "Counted by DevDash from Gemini's own reports. Google does not share the remaining free limits through the API; they are on AI Studio's usage page.") {
+            Button("AI Studio Usage") { NSWorkspace.shared.open(JarvisUsage.limitsURL) }
+        } content: {
+            ChipRow(chips: [
+                ("\(t.tokens.formatted()) tokens today", .blue),
+                ("\(t.conversations) conversations", .gray),
+                ("\(t.seconds / 60) min", .gray),
+                (t.refusals == 0 ? "no free-limit refusals" : "\(t.refusals) free-limit refusals", t.refusals == 0 ? .green : .orange),
+            ])
+        }
+    }
+}
+
+// MARK: - Todos
+
+struct JarvisTodosView: View {
+    @ObservedObject private var r = JarvisReminders.shared
+    @State private var text = ""
+    @State private var withTime = false
+    @State private var due = Date().addingTimeInterval(3600)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 12) {
+                Image(systemName: "checklist").font(.title2).foregroundColor(.blue)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Todos").font(.title2.weight(.semibold))
+                    Text("Say \"Hey Jarvis, remind me at 3 to call Sam\" or add one here. Reminders show in the middle of the screen when due.")
+                        .font(.callout).foregroundColor(.secondary)
+                }
+            }
+            HStack(spacing: 8) {
+                TextField("New todo", text: $text).textFieldStyle(.roundedBorder).onSubmit(add)
+                Toggle("At", isOn: $withTime).toggleStyle(.checkbox)
+                if withTime { DatePicker("", selection: $due, in: Date()...).labelsHidden() }
+                Button("Add", action: add).disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            List {
+                Section("Open") {
+                    if r.open.isEmpty { Text("Nothing open.").foregroundColor(.secondary) }
+                    ForEach(r.open) { t in row(t) }
+                }
+                let done = r.items.filter { $0.done != nil }.sorted { ($0.done ?? .distantPast) > ($1.done ?? .distantPast) }
+                if !done.isEmpty {
+                    Section("Done (kept 7 days)") {
+                        ForEach(done) { t in
+                            Text(t.text).strikethrough().foregroundColor(.secondary)
+                        }
+                    }
+                }
+            }
+            .listStyle(.inset)
+        }
+        .padding(24)
+    }
+
+    private func row(_ t: JarvisTodo) -> some View {
+        HStack(spacing: 10) {
+            Button { r.complete(t.id) } label: { Image(systemName: "circle").foregroundColor(.blue) }
+                .buttonStyle(.plain).pointerStyle(.link).tip("Mark done")
+            Text(t.text)
+            Spacer()
+            if let d = t.due {
+                Text(d.formatted(date: .abbreviated, time: .shortened)).font(.callout)
+                    .foregroundColor(d < Date() ? .orange : .secondary)
+            }
+            Button { r.delete(t.id) } label: { Image(systemName: "trash").foregroundColor(.red) }
+                .buttonStyle(.borderless).pointerStyle(.link).tip("Delete")
+        }
+    }
+
+    private func add() {
+        guard r.add(text, due: withTime ? due : nil) != nil else { return }
+        text = ""; withTime = false
+    }
+}
+
+/// Break, eye-rest and water reminders.
+struct JarvisHealthSection: View {
+    @ObservedObject private var r = JarvisReminders.shared
+
+    var body: some View {
+        SettingsSection("Health reminders",
+                        note: "A break after this many minutes of use; five minutes away from the keyboard and mouse counts as a break. Only between the hours below (0 to 24 = all day; 22 to 6 = overnight), and not during a conversation.") {
+            EmptyView()
+        } content: {
+            VStack(alignment: .leading, spacing: 8) {
+                stepper("Break every", $r.breakEvery, step: 5)
+                stepper("Eye rest every", $r.eyesEvery, step: 5)
+                stepper("Water every", $r.waterEvery, step: 15)
+                HStack(spacing: 8) {
+                    Text("Between")
+                    Stepper("\(r.fromHour):00", value: $r.fromHour, in: 0...23).fixedSize()
+                    Text("and")
+                    Stepper("\(r.toHour):00", value: $r.toHour, in: 1...24).fixedSize()
+                }
+                Toggle("Say reminders out loud (Mac's own voice) when Jarvis is closed", isOn: $r.speak)
+            }
+        }
+    }
+
+    private func stepper(_ label: String, _ value: Binding<Int>, step: Int) -> some View {
+        Stepper(value: value, in: 0...240, step: step) {
+            Text("\(label): \(value.wrappedValue == 0 ? "off" : "\(value.wrappedValue) min")")
+        }
+        .fixedSize()
     }
 }

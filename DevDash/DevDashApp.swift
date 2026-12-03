@@ -15,6 +15,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             HotKeys.registerAppShortcuts()
             StatusItemController.shared.apply()
             WakeListener.shared.apply()   // "Hey Jarvis", only if turned on and already allowed
+            JarvisReminders.shared.start()   // todos, reminders and health breaks
         }
         ControlServer.shared.start()
         // Once a day, 5 minutes after launch: measure what fills the disk, at low priority, for Disk Usage.

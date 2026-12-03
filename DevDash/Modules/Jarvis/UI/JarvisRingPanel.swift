@@ -12,15 +12,18 @@ struct JarvisRingPanel: View {
     let d: JarvisDisplay
     let answer: (Bool) -> Void
     @State private var hover = false
-    @AppStorage("jarvis.panel.blur") private var blur = true
 
     var body: some View {
         VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
                 let level = CGFloat(d.phase == .speaking ? d.voice : (d.phase == .listening ? d.mic : 0))
                 ZStack {
-                    if blur { JarvisBackdrop(tint: JarvisRingTint.of(d.phase, asking: d.ask != nil)).frame(width: 226, height: 226) }
-                    JarvisHUDRing(phase: d.phase, level: level, asking: d.ask != nil).frame(width: 220, height: 220)
+                    JarvisBackdrop(tint: JarvisRingTint.of(d.phase, asking: d.ask != nil)).frame(width: 226, height: 226)
+                    JarvisHUDRing(phase: d.phase, level: level, asking: d.ask != nil, music: d.music)
+                        .frame(width: 220, height: 220)
+                        // Waiting: dimmer. Hearing a voice, speaking, working or asking: full brightness.
+                        .opacity(d.phase == .listening && !d.hearing && d.ask == nil ? 0.5 : 1)
+                        .animation(.easeOut(duration: 0.25), value: d.hearing)
                 }
                 .frame(width: 230, height: 230)
                 JarvisCloseButton().opacity(hover ? 1 : 0).padding(.top, 4)
@@ -36,7 +39,7 @@ struct JarvisRingPanel: View {
                         .background(Capsule().fill(Color.black.opacity(0.55)))
                 } else {
                     Text(status).font(.system(size: 9, weight: .medium, design: .monospaced)).tracking(4)
-                        .foregroundColor(JarvisRingTint.of(d.phase, asking: false).opacity(0.55))
+                        .foregroundColor(JarvisRingTint.of(d.phase, asking: false).opacity(d.hearing ? 1 : 0.55))
                 }
             }
             .frame(maxWidth: 240)
@@ -51,7 +54,7 @@ struct JarvisRingPanel: View {
         switch d.phase {
         case .off: ""
         case .connecting: "CONNECTING"
-        case .listening: "LISTENING"
+        case .listening: d.hearing ? "HEARING YOU" : "LISTENING"
         case .speaking: "SPEAKING"
         case .working: "WORKING"
         case .failed: "ERROR"

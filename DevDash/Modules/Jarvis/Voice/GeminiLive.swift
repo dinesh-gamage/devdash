@@ -21,6 +21,7 @@ nonisolated enum LiveEvent: Equatable, Sendable {
     case toolCall([LiveFunctionCall])
     case goAway
     case resumeHandle(String)
+    case usage(Int)
 
     /// One server message can hold several events (audio + caption + turn end).
     static func parse(_ data: Data) -> [LiveEvent] {
@@ -43,6 +44,7 @@ nonisolated enum LiveEvent: Equatable, Sendable {
             out.append(.toolCall(calls.compactMap(LiveFunctionCall.init)))
         }
         if obj["goAway"] != nil { out.append(.goAway) }
+        if let u = obj["usageMetadata"] as? [String: Any], let total = u["totalTokenCount"] as? Int { out.append(.usage(total)) }
         if let su = obj["sessionResumptionUpdate"] as? [String: Any], su["resumable"] as? Bool != false,
            let h = su["newHandle"] as? String, !h.isEmpty { out.append(.resumeHandle(h)) }
         return out

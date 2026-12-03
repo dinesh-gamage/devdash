@@ -13,7 +13,17 @@ struct JarvisHUDRing: View {
     let phase: JarvisSession.Phase
     let level: CGFloat
     let asking: Bool
+    var music = false
     @State private var spin = Spin()
+
+    /// Jarvis's voice fully, the user's faintly (30%). Music playing and nobody talking: a soft beat in the voice
+    /// bars (a rhythm, not the real sound).
+    static func level(_ raw: CGFloat, speaking: Bool, music: Bool, t: Double) -> Double {
+        let lv = Double(min(1, max(0, raw))) * (speaking ? 1 : 0.3)
+        guard music, !speaking, lv < 0.1 else { return lv }
+        let beat: Double = pow(max(0, sin(t * Double.pi * 1.9)), 6)
+        return max(lv, 0.05 + 0.22 * beat)
+    }
 
     /// Turning angle that speeds up and slows down smoothly.
     final class Spin {
@@ -32,7 +42,7 @@ struct JarvisHUDRing: View {
             let busy = phase == .working || phase == .connecting
             // Mostly still when idle. Jarvis's voice drives the motion; your voice shows only faintly; working is steady.
             let speaking = phase == .speaking
-            let lv = Double(min(1, max(0, level))) * (speaking ? 1 : 0.3)
+            let lv = Self.level(level, speaking: speaking, music: music, t: t)
             let rate = busy ? 0.8 : (speaking ? 0.2 + lv * 0.8 : 0.12)
             let spinT = spin.step(t, rate: rate)       // smooth: no jump when the rate changes
             let speed = 1.0
@@ -91,7 +101,10 @@ struct JarvisHUDRing: View {
                 let bars = 72
                 for i in 0..<bars {
                     let a = Double(i) * 360 / Double(bars) - 90
-                    let ripple = 0.5 + 0.5 * sin(Double(i) * 0.9 + t * 4) * sin(Double(i) * 0.37 - t * 2.2)
+                    let di = Double(i)
+                    let w1: Double = sin(di * 0.9 + t * 4)
+                    let w2: Double = sin(di * 0.37 - t * 2.2)
+                    let ripple: Double = 0.5 + 0.5 * w1 * w2
                     let len = 2 + lv * 16 * ripple       // flat when nobody is talking
                     var p = Path()
                     p.move(to: point(r5, a)); p.addLine(to: point(r5 + len, a))

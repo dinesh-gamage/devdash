@@ -2,8 +2,8 @@
 //  JarvisPanel.swift
 //  DevDash
 //
-//  Jarvis's floating panel at the top centre of the screen, in one of two looks: the HUD ring with no text box
-//  (default), or a dark glass card with captions. Non-activating, so the app you are in stays in front.
+//  Jarvis's floating HUD in the middle of the screen: the ring on a frosted disc, no text box.
+//  Non-activating, so the app you are in stays in front.
 //  Built on open, emptied on close. JarvisPreview shows it without a conversation.
 //
 
@@ -11,33 +11,40 @@ import AppKit
 import SwiftUI
 import Combine
 
-/// Which look the floating panel uses. Chosen in Jarvis › Settings.
-enum JarvisPanelStyle: String, CaseIterable {
-    case hud, card
-    var title: String { self == .hud ? "HUD" : "Card" }
-    var size: NSSize { self == .card ? NSSize(width: 560, height: 150) : NSSize(width: 260, height: 300) }
-    static var current: JarvisPanelStyle {
-        JarvisPanelStyle(rawValue: UserDefaults.standard.string(forKey: "jarvis.panel.style") ?? "") ?? .hud
-    }
-}
-
 @MainActor
 final class JarvisPanelController {
     static let shared = JarvisPanelController()
     private var panel: JarvisPanel?
 
-    func show(style: JarvisPanelStyle = .current) {
+    func show() {
         let p = panel ?? JarvisPanel()
         panel = p
-        if !p.isVisible || p.style != style { p.present(style, on: NSScreen.main) }
+        if !p.isVisible { p.present(on: NSScreen.main) }
+        JarvisStage.shared.layout()
     }
 
-    func hide() { panel?.dismiss() }
+    func hide() { panel?.dismiss(); JarvisStage.shared.hudHidden() }
+
+    /// Ring centre and radius on screen, for the connector lines. Nil unless the HUD look is showing.
+    var ring: (center: CGPoint, radius: CGFloat)? {
+        guard let p = panel, p.isVisible else { return nil }
+        let f = p.frame
+        return (CGPoint(x: f.midX, y: f.maxY - 115), 104)
+    }
+
+    /// Where the panel sits: top centre normally, middle of the screen while side windows are open (HUD look only).
+    func frame(center: Bool) -> NSRect {
+        let size = JarvisPanel.size
+        guard let area = NSScreen.main?.visibleFrame else { return .zero }
+        // The HUD always sits in the middle of the screen.
+        return NSRect(x: area.midX - size.width / 2, y: area.midY - size.height / 2 + 40, width: size.width, height: size.height)
+    }
+
 }
 
 final class JarvisPanel: NSPanel {
+    static let size = NSSize(width: 260, height: 300)
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
-    private(set) var style: JarvisPanelStyle = .current
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -55,13 +62,10 @@ final class JarvisPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { JarvisPanelRoot.close() }
 
-    func present(_ style: JarvisPanelStyle, on screen: NSScreen?) {
-        guard let area = screen?.visibleFrame else { return }
-        self.style = style
-        let size = style.size
-        setFrame(NSRect(x: area.midX - size.width / 2, y: area.maxY - size.height - 12, width: size.width, height: size.height),
-                 display: false)
-        host.rootView = AnyView(JarvisPanelRoot(style: style))
+    func present(on screen: NSScreen?) {
+        guard screen != nil else { return }
+        setFrame(JarvisPanelController.shared.frame(center: true), display: false)
+        host.rootView = AnyView(JarvisPanelRoot())
         alphaValue = 0
         orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { $0.duration = 0.18; animator().alphaValue = 1 }
@@ -88,27 +92,26 @@ struct JarvisDisplay {
     var heard: String
     var said: String
     var ask: String?
+    var hearing = false
+    var music = false
 }
 
-/// Picks the source (live session or preview) and the look.
+/// Picks the source: live session or preview.
 struct JarvisPanelRoot: View {
-    let style: JarvisPanelStyle
     @ObservedObject private var session = JarvisSession.shared
     @ObservedObject private var preview = JarvisPreview.shared
+    @ObservedObject private var music = JarvisMusic.shared
 
     var body: some View {
         let d = preview.active
             ? JarvisDisplay(phase: preview.phase, mic: preview.level, voice: preview.level, heard: preview.heard,
-                            said: preview.said, ask: preview.ask)
+                            said: preview.said, ask: preview.ask,
+                            hearing: preview.phase == .listening && preview.level > 0.15, music: music.track?.playing == true)
             : JarvisDisplay(phase: session.phase, mic: session.micLevel, voice: session.voiceLevel, heard: session.heard,
-                            said: session.said, ask: session.ask)
-        Group {
-            switch style {
-            case .card: JarvisHUD(d: d, answer: Self.answer)
-            case .hud: JarvisRingPanel(d: d, answer: Self.answer)
-            }
-        }
-        .environment(\.colorScheme, .dark)
+                            said: session.said, ask: session.ask,
+                            hearing: session.hearing, music: music.track?.playing == true)
+        JarvisRingPanel(d: d, answer: Self.answer)
+            .environment(\.colorScheme, .dark)
     }
 
     static func close() {
@@ -139,11 +142,73 @@ final class JarvisPreview: ObservableObject {
     }
     private var task: Task<Void, Never>?
 
-    func start(_ style: JarvisPanelStyle) {
+    enum Part: String, CaseIterable, Identifiable {
+        case cycle, question, reminder, list, liveChart, bars, nowPlaying, drawing, web
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .cycle: "Full Cycle"; case .question: "Question"; case .list: "List"
+            case .liveChart: "Live Chart"; case .bars: "Bars"; case .nowPlaying: "Now Playing"; case .drawing: "Drawing"; case .web: "Web"; case .reminder: "Reminder"
+            }
+        }
+    }
+    @Published private(set) var part: Part?
+
+    /// Shows one piece on its own (the HUD stays still, listening), or the full cycle.
+    func show(_ part: Part) {
+        guard part != .cycle else { start(); return }
         guard !JarvisSession.shared.isActive else { return }
         stop(hide: false)
         active = true
-        JarvisPanelController.shared.show(style: style)
+        self.part = part
+        JarvisPanelController.shared.show()
+        phase = .listening; level = 0.03; heard = ""; said = ""
+        switch part {
+        case .question: ask = "Restart the service Redis?"
+        case .list:
+            JarvisStage.shared.open("EC2 IPs (preview)", .list(["Test server: 203.0.113.10", "API server: 203.0.113.24", "Staging web: 198.51.100.7"]))
+        case .liveChart:
+            JarvisStage.shared.open("CPU (preview)", .live(.cpu))
+            JarvisStage.shared.open("Network (preview)", .live(.network))
+        case .bars:
+            JarvisStage.shared.open("Disk per server (preview)",
+                .bars([JarvisBar(label: "web-01", value: 72), JarvisBar(label: "api-01", value: 41),
+                       JarvisBar(label: "db-01", value: 88), JarvisBar(label: "staging", value: 23)], unit: "%"))
+        case .nowPlaying:
+            JarvisStage.shared.open("Now Playing", .nowPlaying)
+        case .drawing:
+            JarvisStage.shared.open("Release flow (preview)", .drawing(Self.sampleSVG))
+        case .reminder:
+            JarvisDialogController.shared.notice(title: "Reminder", text: "Call Sam about the release (preview).", snoozable: true) { _ in
+                JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }
+            }
+        case .web:
+            JarvisStage.shared.open("Apple status (preview)", .web(URL(string: "https://www.apple.com/support/systemstatus/")!))
+        case .cycle: break
+        }
+    }
+
+    static let sampleSVG = """
+    <svg viewBox="0 0 460 330" xmlns="http://www.w3.org/2000/svg">
+      <g stroke="#5AD8FF" stroke-width="1.5" fill="rgba(90,216,255,0.12)">
+        <rect x="20" y="40" width="110" height="44" rx="6"/><rect x="175" y="40" width="110" height="44" rx="6"/>
+        <rect x="330" y="40" width="110" height="44" rx="6"/><rect x="175" y="200" width="110" height="44" rx="6"/>
+      </g>
+      <g stroke="#5AD8FF" stroke-width="1.5" fill="none">
+        <path d="M130 62 H175"/><path d="M285 62 H330"/><path d="M385 84 V222 H285"/><path d="M175 222 H75 V84"/>
+      </g>
+      <g font-size="13" text-anchor="middle"><text x="75" y="67">Commit</text><text x="230" y="67">Build</text>
+        <text x="385" y="67">Test</text><text x="230" y="227">Deploy</text></g>
+      <text x="230" y="300" font-size="11" text-anchor="middle" opacity="0.6">sample drawing</text>
+    </svg>
+    """
+
+    func start() {
+        guard !JarvisSession.shared.isActive else { return }
+        stop(hide: false)
+        active = true
+        part = .cycle
+        JarvisPanelController.shared.show()
         task = Task { [weak self] in
             let steps: [(JarvisSession.Phase, Double, String, String, String?)] = [
                 (.connecting, 1.2, "", "", nil),
@@ -162,8 +227,10 @@ final class JarvisPreview: ObservableObject {
                     guard let self, !Task.isCancelled else { return }
                     self.phase = phase; self.heard = heard; self.said = said; self.ask = ask
                     if said == "They're on screen." {
-                        JarvisDialogController.shared.show(JarvisScreen(title: "EC2 IPs (preview)",
-                            lines: ["Test server: 203.0.113.10", "API server: 203.0.113.24", "Staging web: 198.51.100.7"]))
+                        JarvisStage.shared.open("EC2 IPs (preview)",
+                            .list(["Test server: 203.0.113.10", "API server: 203.0.113.24", "Staging web: 198.51.100.7"]))
+                        JarvisStage.shared.open("Services (preview)",
+                            .list(["Redis: running", "Iviva Web: running", "Iviva API: stopped", "Postgres: running"]))
                     }
                     let end = Date().addingTimeInterval(secs)
                     while Date() < end, !Task.isCancelled {
@@ -181,79 +248,16 @@ final class JarvisPreview: ObservableObject {
         task?.cancel(); task = nil
         guard active else { return }
         active = false
+        part = nil
         phase = .off; level = 0; ask = nil
         JarvisDialogController.shared.closeAll()
+        if JarvisReminders.shared.showing == nil { JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in } }
+        JarvisStage.shared.closeAll()
         if hide { JarvisPanelController.shared.hide() }
     }
 }
 
-// MARK: - Card
-
-struct JarvisHUD: View {
-    let d: JarvisDisplay
-    let answer: (Bool) -> Void
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            JarvisReactor(phase: d.phase, mic: d.mic, voice: d.voice)
-                .frame(width: 96, height: 96)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Text("JARVIS").font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(3)
-                        .foregroundColor(JarvisStyle.tint(d.phase))
-                    Text(statusText).font(.system(size: 11, design: .monospaced)).foregroundColor(.white.opacity(0.5))
-                    Spacer()
-                    JarvisCloseButton()
-                }
-                if !d.heard.isEmpty {
-                    Text(d.heard).font(.system(size: 13)).foregroundColor(.white.opacity(0.55)).lineLimit(1)
-                        .truncationMode(.head)
-                }
-                if let ask = d.ask {
-                    Text(ask).font(.system(size: 14, weight: .medium)).foregroundColor(.orange).lineLimit(2)
-                } else {
-                    Text(mainText).font(.system(size: 15, weight: .medium)).foregroundColor(.white.opacity(0.92))
-                        .lineLimit(3).truncationMode(.head)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 6)
-        }
-        .padding(.horizontal, 18).padding(.vertical, 14)
-        .frame(width: JarvisPanelStyle.card.size.width - 16, height: JarvisPanelStyle.card.size.height - 16)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.black.opacity(0.78))
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(JarvisStyle.tint(d.phase).opacity(0.45), lineWidth: 1)
-        )
-        .shadow(color: JarvisStyle.tint(d.phase).opacity(0.25), radius: 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var statusText: String {
-        switch d.phase {
-        case .off: ""
-        case .connecting: "CONNECTING"
-        case .listening: "LISTENING"
-        case .speaking: "SPEAKING"
-        case .working: "WORKING"
-        case .failed: "ERROR"
-        }
-    }
-
-    private var mainText: String {
-        switch d.phase {
-        case .failed(let why): why
-        case .connecting: "One moment."
-        default: d.said.isEmpty ? (d.heard.isEmpty ? "Go ahead, I'm listening." : "") : d.said
-        }
-    }
-}
+// MARK: - Page emblem (the small ring on the Jarvis page)
 
 enum JarvisStyle {
     static let blue = Color(red: 0.35, green: 0.75, blue: 1.0)
@@ -320,13 +324,5 @@ struct JarvisCloseButton: View {
                 .background(Circle().stroke(Color.white.opacity(0.2)))
         }
         .buttonStyle(.plain).pointerStyle(.link).tip("Close (Esc or ⌥J)")
-    }
-}
-
-struct JarvisAskButtons: View {
-    let answer: (Bool) -> Void
-    var body: some View {
-        Button("No") { answer(false) }.buttonStyle(.bordered).tint(.red).pointerStyle(.link)
-        Button("Yes") { answer(true) }.buttonStyle(.borderedProminent).tint(.green).pointerStyle(.link)
     }
 }

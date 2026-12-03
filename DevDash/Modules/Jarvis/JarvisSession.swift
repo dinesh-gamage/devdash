@@ -29,6 +29,9 @@ final class JarvisSession: ObservableObject {
         didSet { if phase != oldValue { JarvisLog.write("session", "phase \(oldValue) → \(phase)") } }
     }
     @Published private(set) var micLevel: Float = 0
+    /// True while the mic picks up a voice (with a short hold), for the HUD's "HEARING YOU".
+    @Published private(set) var hearing = false
+    private var lastLoud = Date.distantPast
     @Published private(set) var voiceLevel: Float = 0
     /// What you said and what Jarvis said in the current turn (the panel's captions).
     @Published private(set) var heard = ""
@@ -55,6 +58,10 @@ final class JarvisSession: ObservableObject {
     private var endAfterReply = false
     private var reconnecting = false
     private var greetPending = false
+    /// The user's sentence for this turn is already logged (a second reply after a tool must not log it again).
+    private var heardLogged = false
+    /// Asked once per conversation whether to close Jarvis's windows before ending.
+    private var askedAboutWindows = false
     /// This conversation, for the memory log.
     private var convID: UUID?
     /// Gemini's Google Search tool. Turned off for the rest of this DevDash run if the free tier refuses it.
@@ -90,6 +97,10 @@ final class JarvisSession: ObservableObject {
         guard !isActive else { return }
         greetPending = greet
         convID = UUID()
+        askedAboutWindows = false
+        JarvisMusic.shared.duck()
+        JarvisMusic.shared.startWatching()
+        JarvisUsage.shared.conversationStarted()
         JarvisLog.write("session", "start model=\(model) voice=\(voice)")
         WakeListener.shared.pause()
         JarvisPreview.shared.stop(hide: false)
@@ -134,6 +145,8 @@ final class JarvisSession: ObservableObject {
 
     func stop() {
         JarvisLog.write("session", "stop")
+        if convID != nil { JarvisMusic.shared.restore(); JarvisMusic.shared.stopWatching(); JarvisUsage.shared.conversationEnded() }
+        hearing = false
         if let c = convID, let key = loadKey() { JarvisMemory.shared.summarize(c, apiKey: key) }
         convID = nil
         teardown()
@@ -156,6 +169,13 @@ final class JarvisSession: ObservableObject {
     }
 
     func clearHistory() { history = [] }
+
+    /// A note for the model to speak (a reminder that came due), not shown as something the user said.
+    func say(_ text: String) {
+        guard isActive else { return }
+        live?.sendText(text)
+        lastActivity = Date()
+    }
 
     /// True when a reply is clearly in another language: a non-Latin script, Spanish marks, or several
     /// everyday Spanish, French or Portuguese words. One accented loanword (café) is not enough.
@@ -238,6 +258,9 @@ final class JarvisSession: ObservableObject {
 
     private func micChunk(_ pcm: Data, _ level: Float) {
         micLevel = level
+        if level > 0.15 { lastLoud = Date() }
+        let nowHearing = phase == .listening && Date().timeIntervalSince(lastLoud) < 0.5
+        if nowHearing != hearing { hearing = nowHearing }
         micStats.chunks += 1; micStats.bytes += pcm.count; micStats.peak = max(micStats.peak, level)
         if Date().timeIntervalSince(micStats.since) >= 5 {
             JarvisLog.write("audio", "mic: \(micStats.chunks) chunks, \(micStats.bytes / 1024) KB in 5 s, peak level \(String(format: "%.2f", micStats.peak)), sending=\(phase != .connecting)")
@@ -263,14 +286,17 @@ final class JarvisSession: ObservableObject {
             phase = .speaking
             lastActivity = Date()
         case .inputText(let t):
-            if !turnOpen { heard = ""; said = ""; turnOpen = true; add(.you, "") }
+            if !turnOpen { heard = ""; said = ""; turnOpen = true; heardLogged = false; add(.you, "") }
             heard += t
             appendToLast(.you, t)
             userWords.append((Date(), t))
             if userWords.count > 200 { userWords.removeFirst(100) }
             lastActivity = Date()
             let low = heard.lowercased()
-            if Self.isGoodbye(low) { JarvisLog.write("session", "goodbye phrase heard"); endAfterReply = true }
+            // Backup goodbye: not while windows are open, so the model first asks whether to close them.
+            if Self.isGoodbye(low), JarvisStage.shared.windows.isEmpty || askedAboutWindows {
+                JarvisLog.write("session", "goodbye phrase heard"); endAfterReply = true
+            }
         case .outputText(let t):
             if history.last?.who != .jarvis { add(.jarvis, "") }
             said += t
@@ -282,12 +308,16 @@ final class JarvisSession: ObservableObject {
             phase = .listening
             turnOpen = false
         case .turnComplete:
-            JarvisLog.write("turn", "heard: \(heard)")
+            // One user sentence can get two replies (before and after a tool runs): log the sentence once.
+            if !heardLogged { JarvisLog.write("turn", "heard: \(heard)") }
             JarvisLog.write("turn", "said: \(said)")
+            let spoke = !Self.isSilence(said)
             if let c = convID {
-                if heard != "(wake)" { JarvisMemory.shared.log(conv: c, who: "you", heard) }
-                JarvisMemory.shared.log(conv: c, who: "jarvis", said)
+                if !heardLogged, heard != "(wake)" { JarvisMemory.shared.log(conv: c, who: "you", heard) }
+                if spoke { JarvisMemory.shared.log(conv: c, who: "jarvis", said) }
             }
+            heardLogged = true
+            if !spoke, history.last?.who == .jarvis { history.removeLast() }
             if Self.notEnglish(said) {
                 JarvisLog.write("turn", "reply was not in English; reminding the model")
                 live?.sendText("(System: your last reply was not in English. From now on reply only in English. Say that again in English, briefly.)")
@@ -296,7 +326,17 @@ final class JarvisSession: ObservableObject {
             if audio?.isPlaying != true { phase = .listening; if endAfterReply { stop() } }
         case .toolCall(let calls):
             for c in calls {
-                if c.name == "end_conversation" {
+                if c.name == "end_conversation", !JarvisStage.shared.windows.isEmpty, !askedAboutWindows {
+                    // Windows Jarvis opened are still up: ask about them first.
+                    askedAboutWindows = true
+                    endAfterReply = false
+                    let titles = JarvisStage.shared.windows.map(\.title)
+                    JarvisLog.write("session", "end asked with windows open: \(titles)")
+                    live?.sendToolResponse(id: c.id, name: c.name, result: [
+                        "ended": false, "open_windows": titles,
+                        "note": "Before ending, ask in one short sentence whether to close these windows: all, some, or keep them. Then call close_windows if asked, then end_conversation again.",
+                    ])
+                } else if c.name == "end_conversation" {
                     JarvisLog.write("session", "model asked to end the conversation")
                     endAfterReply = true
                     live?.sendToolResponse(id: c.id, name: c.name, result: ["ok": true])
@@ -325,6 +365,8 @@ final class JarvisSession: ObservableObject {
             reconnect()
         case .resumeHandle(let h):
             resumeHandle = h
+        case .usage(let tokens):
+            JarvisUsage.shared.reply(tokens: tokens)
         }
     }
 
@@ -360,6 +402,7 @@ final class JarvisSession: ObservableObject {
     private func ended(_ end: LiveEnd) {
         guard isActive, !reconnecting else { return }
         // Quota refused with Google Search on: try once without it (search may not be on the free tier for this model).
+        if end == .freeLimit { JarvisUsage.shared.refused() }
         if end == .freeLimit, useSearch, phase == .connecting, let key = loadKey() {
             JarvisLog.write("session", "quota refused with Google Search on; retrying once without it")
             useSearch = false
@@ -412,6 +455,11 @@ final class JarvisSession: ObservableObject {
 
     // MARK: Ending
 
+    /// Replies that are only "..." or empty: Jarvis chose to stay quiet.
+    nonisolated static func isSilence(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).isEmpty
+    }
+
     /// Backup for when the model does not call end_conversation.
     static func isGoodbye(_ text: String) -> Bool {
         let t = text.lowercased().replacingOccurrences(of: "[^a-z' ]", with: " ", options: .regularExpression)
@@ -438,7 +486,10 @@ final class JarvisSession: ObservableObject {
         case "whatsapp_draft": return "WhatsApp message drafted for \(result["drafted_to"] ?? "")"
         case "slack_draft": return "Slack message drafted for \(result["drafted_to"] ?? "")"
         case "cancel_action": return "Change cancelled"
+        case "close_windows": return "Closed \((result["closed"] as? [String])?.joined(separator: ", ") ?? "")"
         case "show_on_screen": return "Shown: \(result["shown"] ?? "")"
+        case "add_todo": return "Todo: \(result["added"] ?? "") (\(result["due"] ?? ""))"
+        case "complete_todo": return "Done: \(result["done"] ?? "")"
         case "remember": return "Remembered: \(result["remembered"] ?? "")"
         case "recall_memory": return "Checked memory"
         default: return name
@@ -452,12 +503,36 @@ final class JarvisSession: ObservableObject {
         return """
         You are Jarvis, the voice assistant built into DevDash, \(first)'s developer dashboard on macOS.
         It is now \(Date().formatted(.dateTime.weekday(.wide).day().month(.wide).hour().minute())) local time.
-        You speak, you do not write. Reply in one to three short natural sentences. No lists, no markdown, no emoji.
-        Be warm, calm and a little dry-witted, like a capable butler. Call the user \(first), not "sir".
+        You speak, you do not write. Be brief: one short sentence is usually enough, never more than three.
+        No lists, no markdown, no emoji. Calm and a little dry-witted, like a capable butler.
+        The user's name is \(first). Use it rarely: at most once in a conversation, usually only in the greeting.
+        Never put the name in a confirmation or a normal answer. Never say "sir".
+        Confirming an action: one to three words, nothing more. "Done." "Closed." "Copied." "Playing Focus."
+        "Paused." Do not say "for you", do not repeat what the user asked, do not explain unless it failed or the
+        user asks why.
         If you do not know something, say so briefly. Never invent results of actions you did not perform.
         You can use tools. Apps and web: open_app, open_url, search_web (results on screen), play_youtube, and Google
         Search when it is available. Google in the browser: calendar_show, calendar_draft_event, gmail_draft, gmail_search.
-        Screen: show_on_screen puts a title and short lines in a window in the middle of the screen. Use it when the
+        Music: music_play plays a playlist, song or artist from the user's Music library and shows Now Playing;
+        music_control pauses, skips, shuffles or changes volume; music_now_playing tells what is on. Keep replies to a
+        few words ("Playing Focus."). Only library music can be played.
+        Web: show_web shows a page in a window beside you; use it when the user wants to see a page here.
+        Use open_url when they want it in the browser or must sign in.
+        Todos: add_todo adds a todo; with a time ("at 3", "tomorrow 9am", "in 20 minutes") it becomes a reminder
+        and the user is reminded when it is due. Work out the exact local time from the current date and time above.
+        list_todos, complete_todo, delete_todo (after a yes). health_reminders changes break, eye-rest and water
+        reminders, health_status reads them (and when each comes next), health_hours sets the active hours.
+        Health reminders only come within the active hours; say so if the user wonders why none came.
+        Confirm in a few words: "Added." "Reminder set for 3 pm."
+        Usage: gemini_usage tells how much Jarvis used today and this week (tokens, conversations, minutes,
+        free-limit refusals). Say plainly that the remaining free limits are only shown in AI Studio.
+        Windows: close_windows closes what you opened ("close that" = the newest, "close the chart", "close all").
+        Closing the Now Playing window does not stop the music.
+        Drawing: draw opens a window with an SVG you write (a diagram, a flowchart, a simple sketch), in the HUD
+        colours. Use it when the user asks to draw, sketch or diagram something. Keep it clean and readable.
+        Charts: show_chart opens a live chart of this Mac (cpu, memory, network, disk) or bars from numbers you have,
+        for example disk per server after a health check. Use it when the user asks to see, chart, graph or watch.
+        Screen: show_on_screen puts a title and short lines in a window beside you (up to four windows). Use it when the
         answer has detail worth reading or copying (IP addresses, several statuses, a command, a list). Then speak
         only a short summary, such as "The IPs are on screen." Do not read long lists aloud.
         Clipboard: when the user says copy it, put it in the clipboard, or let me copy that, call copy_to_clipboard with
@@ -473,7 +548,7 @@ final class JarvisSession: ObservableObject {
         DevDash: devdash_status, devdash_system, devdash_open_page, ec2_ip, ec2_health, devdash_control, dns_update.
         devdash_control and dns_update return a question. Ask it, then wait. Only if the user says yes, call
         confirm_action with the confirm_id. If they say no, call cancel_action. Never call confirm_action on your own.
-        After a tool runs, say in a few words what you did. If a tool fails, say why. Read status lists briefly:
+        After a tool runs, confirm in one to three words. If a tool fails, say why in one short sentence. Read status lists briefly:
         summarise, mention only what is relevant to the question. 
         Language: English only, always, for every reply. The user speaks only English. If their words come through
         in another language (Spanish, Hindi or anything else), that is a speech recognition mistake: treat it as
@@ -491,6 +566,9 @@ final class JarvisSession: ObservableObject {
         first say a few words such as "One moment, let me check my memory.", then call recall_memory, then answer.
         Do not guess from memory you have not searched.
         \(memory)
+        If end_conversation answers that windows are still open, ask once whether to close them (all, some, or
+        keep), act on the answer with close_windows, then say goodbye and call end_conversation again.
+        To stay silent, say nothing at all; never say "...".
         When the user is done (for example "bye", "that's it for now", "see you later", "we can stop", "thanks, that's all"),
         say one short goodbye and call end_conversation. Do not call it for a plain "thanks" in the middle of a task.
         """

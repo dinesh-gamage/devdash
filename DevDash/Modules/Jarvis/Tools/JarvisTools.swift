@@ -55,13 +55,54 @@ enum JarvisTools {
             fn("gmail_search", "Open Gmail in the browser showing a search, e.g. \"from:alex\", \"is:unread\".",
                ["query": ("STRING", "Gmail search words.")], required: ["query"]),
 
-            fn("show_on_screen", "Show a titled list of short lines in a window in the middle of the screen, with a Copy button.",
+            fn("show_on_screen", "Show a titled list of short lines in a window beside the HUD, with a Copy button. Several can be open at once.",
                ["title": ("STRING", "Two or three words, e.g. \"EC2 IPs\"."),
                 "lines": ("STRING", "The lines to show, separated by newlines. Short, one fact per line.")],
                required: ["title", "lines"]),
+            fn("show_chart", "Open a chart beside the HUD. Either a live chart of this Mac (metric: cpu, memory, network, disk; last 60 s, updating), or bars from data you have (data + unit).",
+               ["title": ("STRING", "Short title, e.g. \"CPU\" or \"Disk per server\"."),
+                "metric": ("STRING", "cpu, memory, network or disk for a live chart. Omit when giving data."),
+                "data": ("STRING", "For bars: one \"label: number\" per line, e.g. \"web: 72\"."),
+                "unit": ("STRING", "Unit for bars, e.g. %, GB, ms.")],
+               required: ["title"]),
+            fn("draw", "Draw a diagram or simple picture in a window beside the HUD, as SVG you write.",
+               ["title": ("STRING", "Short title."),
+                "svg": ("STRING", "One <svg> element with a viewBox about 460x330. Style: lines stroke=\"#5AD8FF\" stroke-width 1.5, shapes fill=\"none\" or fill=\"rgba(90,216,255,0.12)\", text fill=\"#DDF5FF\" font-size 12-14. No background rect, no scripts, no images, no links. Keep it simple: at most about 40 elements.")],
+               required: ["title", "svg"]),
+            fn("music_play", "Play from the Music app's library: a playlist, a song, or an artist. With nothing given, resume. Opens the Now Playing window.",
+               ["playlist": ("STRING", "Playlist name."), "song": ("STRING", "Song title words."), "artist": ("STRING", "Artist name.")]),
+            fn("music_control", "Control the Music app: pause, resume, next, previous, stop, shuffle_on, shuffle_off, volume_up, volume_down, volume (with value 0-100).",
+               ["action": ("STRING", "One of the actions."), "value": ("INTEGER", "Volume 0-100, only for action volume.")],
+               required: ["action"]),
+            fn("music_now_playing", "Say what is playing in the Music app and show the Now Playing window.", [:]),
+            fn("show_web", "Show a web page in a window beside the HUD (a status page, docs, a news page). For signing in, use open_url instead.",
+               ["url": ("STRING", "Full https:// address."), "title": ("STRING", "Short title.")],
+               required: ["url"]),
+            fn("gemini_usage", "How much Jarvis has used Gemini today and in the last 7 days, counted by DevDash.", [:]),
+            fn("close_windows", "Close windows you opened beside the HUD (lists, charts, Now Playing, drawings).",
+               ["which": ("STRING", "\"all\", \"last\" for the newest, or words from its title or kind, e.g. \"cpu chart\", \"now playing\", \"drawing\".")],
+               required: ["which"]),
             fn("copy_to_clipboard", "Put text on the Mac clipboard so the user can paste it. Use when they say copy it, put it in the clipboard, let me copy that.",
                ["text": ("STRING", "Exactly the text to copy, nothing added. For an IP, just the IP.")], required: ["text"]),
             fn("my_ip", "This Mac's IP addresses: local network addresses, and the public internet address.", [:]),
+
+            // Todos and reminders
+            fn("add_todo", "Add a todo. With a time it is also a reminder: Jarvis reminds the user when it is due.",
+               ["text": ("STRING", "The todo, short, e.g. \"Call Sam about the release\"."),
+                "at": ("STRING", "Local due time as YYYY-MM-DDTHH:MM, if the user gave a time or day."),
+                "in_minutes": ("INTEGER", "Minutes from now, for \"in 20 minutes\".")],
+               required: ["text"]),
+            fn("list_todos", "List open todos and reminders, and show them in a window.", [:]),
+            fn("complete_todo", "Mark a todo done.", ["query": ("STRING", "Words from the todo.")], required: ["query"]),
+            fn("delete_todo", "Delete a todo. Returns a question; nothing is removed until the user says yes.",
+               ["query": ("STRING", "Words from the todo.")], required: ["query"]),
+            fn("health_reminders", "Turn health reminders on or off or change how often: break (after minutes of use), eyes (look far away), water.",
+               ["kind": ("STRING", "break, eyes or water."), "every_minutes": ("INTEGER", "How often; 0 turns it off.")],
+               required: ["kind", "every_minutes"]),
+            fn("health_status", "Read the current health reminder settings, the active hours, and when each comes next.", [:]),
+            fn("health_hours", "Set the hours health reminders are active. 0 and 24 means all day.",
+               ["from_hour": ("INTEGER", "Start hour 0-23."), "to_hour": ("INTEGER", "End hour 1-24.")],
+               required: ["from_hour", "to_hour"]),
 
             // Memory
             fn("remember", "Save a fact to long-term memory when the user says remember, note or don't forget.",
@@ -137,13 +178,67 @@ enum JarvisTools {
             case .failed(let why): result = ["error": why]
             }
         case "copy_to_clipboard": result = copy(str("text"))
+        case "show_web":
+            if let u = URL(string: str("url")), let scheme = u.scheme?.lowercased(), ["https", "http"].contains(scheme), u.host != nil {
+                JarvisStage.shared.open(str("title").isEmpty ? (u.host ?? "Web") : str("title"), .web(u))
+                result = ["ok": true, "shown": u.host ?? ""]
+            } else { result = ["error": "Only web addresses (https) can be shown."] }
+        case "gemini_usage": result = JarvisUsage.shared.report()
+        case "close_windows":
+            let open = JarvisStage.shared.windows.map(\.title)
+            let closed = JarvisStage.shared.close(matching: str("which"))
+            result = closed.isEmpty
+                ? ["error": open.isEmpty ? "No windows are open." : "No window matches that. Open: \(open.joined(separator: ", "))."]
+                : ["ok": true, "closed": closed]
+        case "draw":
+            if let svg = JarvisSVG.clean(str("svg")) {
+                JarvisStage.shared.open(str("title").isEmpty ? "Drawing" : str("title"), .drawing(svg))
+                result = ["ok": true, "shown": "drawing"]
+            } else { result = ["error": "That was not an <svg> element."] }
+        case "music_play":
+            result = JarvisMusic.shared.play(playlist: str("playlist"), song: str("song"), artist: str("artist"))
+            if result["error"] == nil { JarvisStage.shared.open("Now Playing", .nowPlaying) }
+        case "music_control":
+            result = JarvisMusic.shared.control(str("action"), value: args["value"] as? Int)
+        case "music_now_playing":
+            JarvisMusic.shared.refresh()
+            if let t = JarvisMusic.shared.track {
+                result = ["name": t.name, "artist": t.artist, "album": t.album, "playing": t.playing]
+                JarvisStage.shared.open("Now Playing", .nowPlaying)
+            } else { result = ["playing": false, "note": "Nothing is playing in Music."] }
+        case "show_chart": result = showChart(title: str("title"), metric: str("metric"), data: str("data"), unit: str("unit"))
         case "show_on_screen":
             let lines = str("lines").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             if lines.isEmpty { result = ["error": "Nothing to show."] } else {
-                JarvisDialogController.shared.show(JarvisScreen(title: str("title"), lines: Array(lines.prefix(30))))
+                JarvisStage.shared.open(str("title"), .list(Array(lines.prefix(30))))
                 result = ["ok": true, "shown": str("title")]
             }
         case "my_ip": result = await myIP()
+        case "add_todo": result = addTodo(str("text"), at: str("at"), inMinutes: args["in_minutes"] as? Int)
+        case "list_todos":
+            let open = JarvisReminders.shared.open
+            let lines = open.map { t in t.due.map { "\(t.text) — \($0.formatted(date: .abbreviated, time: .shortened))" } ?? t.text }
+            if !lines.isEmpty { JarvisStage.shared.open("Todos", .list(lines)) }
+            result = ["open": lines, "count": lines.count]
+        case "complete_todo":
+            let hits = JarvisReminders.shared.find(str("query"))
+            if hits.count == 1 { JarvisReminders.shared.complete(hits[0].id); result = ["ok": true, "done": hits[0].text] }
+            else { result = ["error": hits.isEmpty ? "No open todo matches that." : "Several match: \(hits.map(\.text).joined(separator: "; ")). Which one?"] }
+        case "delete_todo":
+            let hits = JarvisReminders.shared.find(str("query"))
+            if hits.count == 1 {
+                let t = hits[0]
+                result = ask(.success(JarvisPlan(question: "Delete the todo \"\(t.text)\"?") {
+                    JarvisReminders.shared.delete(t.id); return ["ok": true, "done": "deleted \(t.text)"]
+                }))
+            } else { result = ["error": hits.isEmpty ? "No open todo matches that." : "Several match: \(hits.map(\.text).joined(separator: "; ")). Which one?"] }
+        case "health_reminders": result = healthReminders(str("kind"), every: args["every_minutes"] as? Int ?? 0)
+        case "health_status": result = JarvisReminders.shared.healthStatus()
+        case "health_hours":
+            let r = JarvisReminders.shared
+            r.fromHour = max(0, min(23, args["from_hour"] as? Int ?? 8))
+            r.toHour = max(1, min(24, args["to_hour"] as? Int ?? 20))
+            result = r.healthStatus()
         case "remember":
             result = JarvisMemory.shared.remember(str("fact")).map { ["ok": true, "remembered": $0.text] } ?? ["error": "Nothing to remember."]
         case "recall_memory":
@@ -216,6 +311,65 @@ enum JarvisTools {
         }
         NSWorkspace.shared.open(results)
         return ["ok": true, "note": "Opened the search results; the user can pick a video."]
+    }
+
+    // MARK: Todos
+
+    static func addTodo(_ text: String, at: String, inMinutes: Int?) -> [String: Any] {
+        let due = JarvisReminders.dueDate(at: at, inMinutes: inMinutes)
+        if !at.isEmpty && due == nil && inMinutes == nil { return ["error": "Time must be YYYY-MM-DDTHH:MM."] }
+        if let d = due, d < Date().addingTimeInterval(-60) { return ["error": "That time has already passed."] }
+        guard let t = JarvisReminders.shared.add(text, due: due) else { return ["error": "Nothing to add."] }
+        return ["ok": true, "added": t.text, "due": t.due.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "no time"]
+    }
+
+    static func healthReminders(_ kind: String, every raw: Int) -> [String: Any] {
+        let every = max(0, min(240, raw))
+        let r = JarvisReminders.shared
+        switch kind.lowercased() {
+        case "break": r.breakEvery = every
+        case "eyes", "eye": r.eyesEvery = every
+        case "water", "drink": r.waterEvery = every
+        default: return ["error": "Kind must be break, eyes or water."]
+        }
+        return ["ok": true, "kind": kind, "every_minutes": every, "hours": "\(r.fromHour):00 to \(r.toHour):00"]
+    }
+
+    // MARK: Charts
+
+    static func showChart(title: String, metric: String, data: String, unit: String) -> [String: Any] {
+        if let m = JarvisMetric(rawValue: metric.lowercased()) {
+            JarvisStage.shared.open(title.isEmpty ? m.title : title, .live(m))
+            return ["ok": true, "shown": "live \(m.title) chart"]
+        }
+        let bars = parseBars(data)
+        guard !bars.isEmpty else { return ["error": "Give a metric (cpu, memory, network, disk) or data lines like \"web: 72\"."] }
+        JarvisStage.shared.open(title, .bars(Array(bars.prefix(20)), unit: unit))
+        return ["ok": true, "shown": "\(bars.count) bars"]
+    }
+
+    /// "label: 12.5" per line (also "label = 12.5" or "label 12.5 %"); lines without a number are skipped.
+    nonisolated static func parseBars(_ data: String) -> [JarvisBar] {
+        func number(_ s: Substring) -> Double? {
+            guard let r = s.range(of: #"-?\d+(\.\d+)?"#, options: .regularExpression) else { return nil }
+            return Double(s[r])
+        }
+        return data.split(whereSeparator: { $0 == "\n" || $0 == ";" }).compactMap { raw in
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            let label: String, value: Double?
+            if let sep = line.lastIndex(where: { $0 == ":" || $0 == "=" }) {
+                label = line[..<sep].trimmingCharacters(in: .whitespaces)
+                value = number(line[line.index(after: sep)...])
+            } else {
+                // "db 88 %": the label is everything before the first token that is a number.
+                let tokens = line.split(separator: " ")
+                guard let i = tokens.firstIndex(where: { Double($0) != nil }) else { return nil }
+                label = tokens[..<i].joined(separator: " ")
+                value = Double(tokens[i])
+            }
+            guard let value, !label.isEmpty else { return nil }
+            return JarvisBar(label: label, value: value)
+        }
     }
 
     // MARK: Clipboard and IP

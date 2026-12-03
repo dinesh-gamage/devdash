@@ -23,9 +23,14 @@ final class JarvisDialogModel: ObservableObject {
     static let shared = JarvisDialogModel()
     @Published var ask: String?
     @Published var screen: JarvisScreen?
+    /// A reminder or health nudge: Done / Snooze.
+    @Published var notice: (title: String, text: String, snoozable: Bool)?
+    var noticeAction: (JarvisNoticeAction) -> Void = { _ in }
     /// Where Yes / No go (the session, or the preview).
     var answer: (Bool) -> Void = { _ in }
 }
+
+enum JarvisNoticeAction { case done, snooze }
 
 @MainActor
 final class JarvisDialogController {
@@ -60,6 +65,14 @@ final class JarvisDialogController {
         }
     }
 
+    /// Shows a reminder (title nil clears it).
+    func notice(title: String?, text: String, snoozable: Bool, action: @escaping (JarvisNoticeAction) -> Void) {
+        let m = JarvisDialogModel.shared
+        m.noticeAction = action
+        m.notice = title.map { ($0, text, snoozable) }
+        refresh()
+    }
+
     func closeAll() {
         autoClose?.cancel()
         JarvisDialogModel.shared.ask = nil
@@ -69,10 +82,10 @@ final class JarvisDialogController {
 
     private func refresh() {
         let m = JarvisDialogModel.shared
-        if m.ask == nil && m.screen == nil { panel?.dismiss(); return }
+        if m.ask == nil && m.screen == nil && m.notice == nil { panel?.dismiss(); return }
         let p = panel ?? JarvisDialogPanel()
         panel = p
-        p.present(asking: m.ask != nil, lines: m.screen?.lines.count ?? 0)
+        p.present(asking: m.ask != nil || m.notice != nil, lines: m.screen?.lines.count ?? 0)
     }
 }
 
@@ -97,8 +110,12 @@ final class JarvisDialogPanel: NSPanel {
     override func keyDown(with e: NSEvent) {
         let m = JarvisDialogModel.shared
         switch e.keyCode {
-        case 36, 76: if m.ask != nil { m.answer(true) }                       // Return, Enter
-        case 53: if m.ask != nil { m.answer(false) } else { JarvisDialogController.shared.closeAll() }   // Esc
+        case 36, 76:                                                           // Return, Enter
+            if m.ask != nil { m.answer(true) } else if m.notice != nil { m.noticeAction(.done) }
+        case 53:                                                               // Esc
+            if m.ask != nil { m.answer(false) }
+            else if let n = m.notice { m.noticeAction(n.snoozable ? .snooze : .done) }
+            else { JarvisDialogController.shared.closeAll() }
         default: super.keyDown(with: e)
         }
     }
@@ -107,7 +124,11 @@ final class JarvisDialogPanel: NSPanel {
         guard let area = NSScreen.main?.visibleFrame else { return }
         let w: CGFloat = 480
         let h: CGFloat = asking ? 210 : min(440, 150 + CGFloat(lines) * 22)
-        let frame = NSRect(x: area.midX - w / 2, y: area.midY - h / 2 + 60, width: w, height: h)
+        // With side windows open the HUD is in the middle: put the question just below it.
+        let hud = JarvisPanelController.shared.frame(center: true)
+        // The HUD sits in the middle: put the question just below it.
+        let y = max(area.minY + 20, hud.minY - h - 12)
+        let frame = NSRect(x: area.midX - w / 2, y: y, width: w, height: h)
         if isVisible { setFrame(frame, display: true, animate: true); makeKey(); return }
         setFrame(frame, display: false)
         alphaValue = 0
@@ -120,7 +141,7 @@ final class JarvisDialogPanel: NSPanel {
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; animator().alphaValue = 0 }) { [weak self] in
             Task { @MainActor in
                 let m = JarvisDialogModel.shared
-                if m.ask == nil && m.screen == nil { self?.orderOut(nil) }
+                if m.ask == nil && m.screen == nil && m.notice == nil { self?.orderOut(nil) }
             }
         }
     }
@@ -132,17 +153,18 @@ struct JarvisDialogView: View {
     @ObservedObject private var m = JarvisDialogModel.shared
     @State private var copied = false
 
-    private var tint: Color { m.ask != nil ? .orange : CyberFrame.blue }
+    private var tint: Color { m.ask != nil || m.notice != nil ? .orange : CyberFrame.blue }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 Circle().fill(tint).frame(width: 6, height: 6).shadow(color: tint, radius: 4)
-                Text(m.ask != nil ? "JARVIS // CONFIRM" : "JARVIS // \(m.screen?.title.uppercased() ?? "")")
+                Text(m.ask != nil ? "JARVIS // CONFIRM"
+                     : "JARVIS // \((m.notice?.title ?? m.screen?.title ?? "").uppercased())")
                     .font(.system(size: 11, weight: .semibold, design: .monospaced)).tracking(2.5)
                     .foregroundColor(tint).lineLimit(1)
                 Spacer()
-                if m.ask == nil {
+                if m.ask == nil && m.notice == nil {
                     Button { JarvisDialogController.shared.closeAll() } label: {
                         Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundColor(.white.opacity(0.6))
                     }
@@ -162,6 +184,17 @@ struct JarvisDialogView: View {
                     Spacer()
                     CyberButton(title: "NO", color: .red) { m.answer(false) }
                     CyberButton(title: "YES", color: .green) { m.answer(true) }
+                }
+            } else if let n = m.notice {
+                Text(n.text).font(.system(size: 17, weight: .medium)).foregroundColor(.white.opacity(0.95))
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                HStack(spacing: 12) {
+                    Text(n.snoozable ? "RETURN = DONE   ESC = SNOOZE" : "RETURN = DONE")
+                        .font(.system(size: 9, design: .monospaced)).foregroundColor(.white.opacity(0.35))
+                    Spacer()
+                    if n.snoozable { CyberButton(title: "SNOOZE 10 MIN", color: CyberFrame.blue) { m.noticeAction(.snooze) } }
+                    CyberButton(title: "DONE", color: .green) { m.noticeAction(.done) }
                 }
             } else if let screen = m.screen {
                 ScrollView {

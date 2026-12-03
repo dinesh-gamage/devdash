@@ -133,6 +133,9 @@ nonisolated final class JarvisAudio: @unchecked Sendable {
         _ = engine.mainMixerNode
         if voiceProcessing {
             try input.setVoiceProcessingEnabled(true)
+            // Lower other apps' sound (a video in the browser) while the conversation is open.
+            input.voiceProcessingOtherAudioDuckingConfiguration =
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: true, duckingLevel: .max)
             JarvisLog.write("audio", "voice processing on (in=\(input.isVoiceProcessingEnabled) out=\(engine.outputNode.isVoiceProcessingEnabled))")
         }
         let hw = input.outputFormat(forBus: 0)

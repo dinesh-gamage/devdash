@@ -19,6 +19,10 @@ nonisolated final class BuiltInMic: NSObject, AVCaptureAudioDataOutputSampleBuff
     private let session = AVCaptureSession()
     private let queue = DispatchQueue(label: "jarvis.builtin-mic")
     private let onBuffer: @Sendable (AVAudioPCMBuffer) -> Void
+    /// Capture delivers ~94 small buffers a second; they are joined into ~85 ms chunks so everything after does
+    /// about 8× less work.
+    private static let chunk: AVAudioFrameCount = 4096
+    private var pending: AVAudioPCMBuffer?
 
     init(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) {
         self.onBuffer = onBuffer
@@ -76,6 +80,15 @@ nonisolated final class BuiltInMic: NSObject, AVCaptureAudioDataOutputSampleBuff
         let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames),
                                                                   into: buf.mutableAudioBufferList)
         guard status == noErr else { return }
-        onBuffer(buf)
+        // Called on `queue` only, so `pending` needs no lock.
+        if pending == nil { pending = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: Self.chunk + 2048) }
+        guard let acc = pending, let src = buf.floatChannelData?[0], let dst = acc.floatChannelData?[0] else { return }
+        let n = min(Int(frames), Int(acc.frameCapacity - acc.frameLength))
+        (dst + Int(acc.frameLength)).update(from: src, count: n)
+        acc.frameLength += AVAudioFrameCount(n)
+        if acc.frameLength >= Self.chunk {
+            pending = nil
+            onBuffer(acc)
+        }
     }
 }
