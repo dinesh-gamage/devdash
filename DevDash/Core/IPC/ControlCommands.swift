@@ -22,7 +22,7 @@ enum ControlCommands {
       devdash script list
       devdash script run <name> [args…]             runs in DevDash, output streams here
       devdash secret get <title> [--project P] [--field F]
-      devdash secret env <service-or-script>        prints export lines for its secret variables
+      devdash secret env <service|script|repo>      prints export lines for its variables
 
     Names ignore case, spaces, - and _. Secrets need Touch ID once per program per secret (1 hour).
 
@@ -241,8 +241,12 @@ enum ControlCommands {
                 env = e
             } else if let s = findScript(a[1]) {
                 env = ScriptLibrary.shared.meta(for: s).secretEnv
+            } else if let r = RepositoriesState.shared.manager.repos.first(where: { norm($0.name) == norm(a[1]) }) {
+                // Plain repository variables need no approval.
+                for k in r.env.keys.sorted() { conn.out("export \(k)='\(r.env[k]!.replacingOccurrences(of: "'", with: "'\\''"))'\n") }
+                env = r.secretEnv
             } else {
-                conn.err("No service or script '\(a[1])'.\n"); return 5
+                conn.err("No service, script or repository '\(a[1])'.\n"); return 5
             }
             let names = env.keys.sorted()
             if names.isEmpty { return 0 }

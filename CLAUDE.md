@@ -138,6 +138,8 @@ Key components in `Modules/ServiceManager/`:
 - Copy of the repomanager app. UserDefaults `repositories`, scan roots in `repositories.roots` (default ~/eutech, ~/personal). Backup `repositories.json`.
 - Scan walks the roots (depth 20, skips dot folders, node_modules, symlinks, doesn't enter a repo) and upserts by origin (ssh/https forms match). Clone/setup/run notes are kept.
 - "Cloned" = the folder has `.git`, checked live. Branch delete never touches the current branch and warns on unmerged ones. "Move local folder to Trash" keeps the entry.
+- Setup and Run are text or a linked library script (`setupScript` / `runScript`), run in Terminal in the repo folder.
+- Per-repo `env` and `secretEnv` (Credentials references). Terminal runs load them from a 0600 temp file deleted after reading. The .env sheet masks secrets until Reveal; Save .env warns when git does not ignore the file. `devdash secret env <repo>` prints them.
 - Import takes a DevDash export or repomanager's `mongoexport` output. git runs with argument arrays (ShellCommand), never a shell string.
 
 ### EC2 Manager Module

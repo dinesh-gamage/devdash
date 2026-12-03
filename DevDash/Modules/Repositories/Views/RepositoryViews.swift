@@ -29,6 +29,7 @@ struct RepositoryDetailView: View {
                     infoRow("folder", repo.path ?? "No local folder", copyable: repo.path != nil)
                 }
                 notes
+                envSection
                 if repo.isCloned { branchSection }
             }
             .padding(24)
@@ -149,7 +150,7 @@ struct RepositoryDetailView: View {
                         Button(action: run) { Image(systemName: "play.fill") }.buttonStyle(.plain).foregroundColor(.accentColor)
                             .help("Run in Terminal")
                     } else if inRepo, repo.isCloned, let dir = repo.path {
-                        Button { terminal("cd \(ShellCommand.quote(dir))\n\(text)") } label: { Image(systemName: "play.fill") }
+                        Button { terminalInRepo("cd \(ShellCommand.quote(dir))\n\(text)") } label: { Image(systemName: "play.fill") }
                             .buttonStyle(.plain).foregroundColor(.accentColor).help("Run in Terminal, in the repository folder")
                     }
                 }
@@ -171,7 +172,7 @@ struct RepositoryDetailView: View {
     }
 
     private func runScript(_ s: LibraryScript, in dir: String) {
-        terminal("cd \(ShellCommand.quote(dir)) && DEVDASH_SCRIPTS=\(ShellCommand.quote(ScriptLibrary.folderURL.path)) bash \(ShellCommand.quote(s.url.path))")
+        terminalInRepo("cd \(ShellCommand.quote(dir)) && DEVDASH_SCRIPTS=\(ShellCommand.quote(ScriptLibrary.folderURL.path)) bash \(ShellCommand.quote(s.url.path))")
     }
 
     private func openInScripts(_ s: LibraryScript) {
@@ -192,6 +193,40 @@ struct RepositoryDetailView: View {
         } catch {
             state.alertQueue.enqueue(title: "Couldn't Create Script", message: error.localizedDescription)
         }
+    }
+
+    // MARK: Environment
+
+    @State private var showingEnv = false
+
+    private var envSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Environment").font(AppTheme.h3)
+                Spacer()
+                if !repo.env.isEmpty || !repo.secretEnv.isEmpty {
+                    VariantButton(icon: "doc.plaintext", variant: .secondary, tooltip: "View as .env, or save a .env file") { showingEnv = true }
+                }
+            }
+            if repo.env.isEmpty && repo.secretEnv.isEmpty {
+                Text("No variables. Add them with Edit. Setup and Run get them in Terminal.")
+                    .font(.callout).foregroundColor(.secondary)
+            }
+            ForEach(repo.env.keys.sorted(), id: \.self) { k in
+                HStack(spacing: 8) {
+                    Text(k).font(.system(.callout, design: .monospaced))
+                    Text(repo.env[k]!).font(.system(.callout, design: .monospaced)).foregroundColor(.secondary)
+                        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                }
+            }
+            ForEach(repo.secretEnv.keys.sorted(), id: \.self) { k in
+                HStack(spacing: 8) {
+                    Text(k).font(.system(.callout, design: .monospaced))
+                    Label(repo.secretEnv[k]!.label, systemImage: "key.fill").font(.callout).foregroundColor(.secondary)
+                }
+            }
+        }
+        .sheet(isPresented: $showingEnv) { EnvFileSheet(repo: repo) }
     }
 
     // MARK: Branches
@@ -256,6 +291,17 @@ struct RepositoryDetailView: View {
 
     // MARK: Terminal
 
+    /// Setup / run: loads the repository's variables first. Missing secrets are reported, the rest still runs.
+    private func terminalInRepo(_ cmd: String) {
+        let missing = manager.environment(for: repo).missing
+        if !missing.isEmpty {
+            state.alertQueue.enqueue(title: "Some Secrets Are Missing", message: "Not found in Credentials: \(missing.joined(separator: ", ")). Running without them.")
+        }
+        do { terminal(try manager.terminalCommand(cmd, for: repo)) } catch {
+            state.alertQueue.enqueue(title: "Couldn't Run", message: error.localizedDescription)
+        }
+    }
+
     private func terminal(_ cmd: String) {
         do { try TerminalLauncher.open(command: cmd) } catch {
             state.alertQueue.enqueue(title: "Couldn't Open Terminal", message: error.localizedDescription)
@@ -284,8 +330,14 @@ struct RepositoryEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var repo: Repository
     @State private var path = ""
+    @State private var envVars: [EnvVar] = []
+    @State private var secretVars: [SecretVar] = []
 
     var body: some View {
+        ScrollView { form }.frame(width: 600).frame(minHeight: 520, idealHeight: 720)
+    }
+
+    private var form: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(RepositoriesState.shared.manager.repo(repo.id) == nil ? "Add Repository" : "Edit Repository").font(.headline)
             FormField(label: "Name") { TextField("my-service", text: $repo.name).textFieldStyle(.roundedBorder) }
@@ -304,6 +356,23 @@ struct RepositoryEditor: View {
             FormField(label: "Clone", hint: "Empty = git clone <origin>.") { codeField($repo.instructions.clone, height: 40) }
             stepField("Setup", text: $repo.instructions.setup, script: $repo.instructions.setupScript)
             stepField("Run", text: $repo.instructions.run, script: $repo.instructions.runScript)
+            FormField(label: "Variables", hint: "Plain values for setup and run.") {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach($envVars) { $v in
+                        HStack(spacing: 8) {
+                            TextField("KEY", text: $v.key).textFieldStyle(.roundedBorder).frame(maxWidth: 160)
+                            TextField("value", text: $v.value).textFieldStyle(.roundedBorder)
+                            Button { envVars.removeAll { $0.id == v.id } } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    Button { envVars.append(EnvVar(key: "", value: "")) } label: { Label("Add Variable", systemImage: "plus.circle").font(.callout) }
+                        .buttonStyle(.plain).foregroundColor(.accentColor)
+                }
+            }
+            FormField(label: "Secret Variables", hint: "Passwords and tokens stay in Credentials. Read when used.") {
+                SecretVarsEditor(vars: $secretVars)
+            }
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -311,6 +380,8 @@ struct RepositoryEditor: View {
                     let p = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
                     repo.path = p.isEmpty ? nil : p
                     repo.name = repo.name.trimmingCharacters(in: .whitespaces)
+                    repo.env = Dictionary(envVars.filter { !$0.key.isEmpty }.map { ($0.key, $0.value) }) { _, b in b }
+                    repo.secretEnv = Dictionary(secretVars.filter { !$0.name.isEmpty && !$0.ref.title.isEmpty }.map { ($0.name, $0.ref) }) { _, b in b }
                     RepositoriesState.shared.manager.upsert(repo)
                     RepositoriesState.shared.selectedID = repo.id
                     dismiss()
@@ -320,8 +391,12 @@ struct RepositoryEditor: View {
             }
         }
         .padding(20)
-        .frame(width: 560)
-        .onAppear { path = repo.path ?? "" }
+        .frame(width: 600)
+        .onAppear {
+            path = repo.path ?? ""
+            envVars = repo.env.keys.sorted().map { EnvVar(key: $0, value: repo.env[$0]!) }
+            secretVars = repo.secretEnv.keys.sorted().map { SecretVar(name: $0, ref: repo.secretEnv[$0]!) }
+        }
     }
 
     /// Text, or a script from Service Manager › Scripts. Both run in the local folder.
@@ -382,5 +457,66 @@ struct ScanRootsEditor: View {
         }
         .padding(20)
         .frame(width: 480)
+    }
+}
+
+// MARK: - .env view / save
+
+/// The repository's variables as a .env file. Secrets stay hidden until Reveal.
+struct EnvFileSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let repo: Repository
+    @State private var reveal = false
+    @State private var note: String?
+
+    private var manager: RepositoryManager { RepositoriesState.shared.manager }
+
+    var body: some View {
+        let env = manager.environment(for: repo)
+        let text = RepositoryManager.dotenv(env.values, mask: reveal ? [] : Set(repo.secretEnv.keys))
+        VStack(alignment: .leading, spacing: 12) {
+            Text(".env for \(repo.name)").font(.headline)
+            Text(text)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+            if !env.missing.isEmpty {
+                Text("Not found in Credentials: \(env.missing.joined(separator: ", "))").font(.caption).foregroundColor(.orange)
+            }
+            if let note { Text(note).font(.caption).foregroundColor(.secondary) }
+            HStack {
+                Toggle("Reveal secrets", isOn: $reveal).toggleStyle(.checkbox).disabled(repo.secretEnv.isEmpty)
+                Spacer()
+                Button("Copy") { copyToPasteboard(RepositoryManager.dotenv(env.values, mask: reveal ? [] : Set(repo.secretEnv.keys))) }
+                Button("Save .env…") { Task { await save(env.values) } }
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 560)
+    }
+
+    /// Writes the real values (0600). Warns when the file would not be ignored by git.
+    private func save(_ values: [String: String]) async {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = ".env"
+        panel.showsHiddenFiles = true
+        if let p = repo.path { panel.directoryURL = URL(fileURLWithPath: p) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let p = repo.path, url.path.hasPrefix(p + "/") {
+            let rel = String(url.path.dropFirst(p.count + 1))
+            if await manager.isEnvIgnored(repo, file: rel) == false {
+                let a = NSAlert()
+                a.messageText = "\(rel) is not in .gitignore"
+                a.informativeText = "git could commit it, secrets included. Save anyway?"
+                a.addButton(withTitle: "Cancel")
+                a.addButton(withTitle: "Save Anyway")
+                guard a.runModal() == .alertSecondButtonReturn else { return }
+            }
+        }
+        FileManager.default.createFile(atPath: url.path, contents: Data(RepositoryManager.dotenv(values).utf8), attributes: [.posixPermissions: 0o600])
+        note = "Saved \(url.path) (only you can read it)."
     }
 }

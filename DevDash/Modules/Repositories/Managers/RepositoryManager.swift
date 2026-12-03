@@ -27,6 +27,10 @@ struct Repository: Codable, Identifiable, Hashable {
     var origin: String
     var path: String?
     var instructions = RepoInstructions()
+    /// Plain variables for setup / run.
+    var env: [String: String] = [:]
+    /// Secret variables read from Credentials when they are used. Only references are stored.
+    var secretEnv: SecretEnv = [:]
     var lastScanned: Date?
 
     var isCloned: Bool {
@@ -49,7 +53,7 @@ struct Repository: Codable, Identifiable, Hashable {
         return s.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, origin, path, instructions, lastScanned }
+    enum CodingKeys: String, CodingKey { case id, name, origin, path, instructions, env, secretEnv, lastScanned }
 
     init(name: String, origin: String, path: String? = nil, instructions: RepoInstructions = RepoInstructions()) {
         self.name = name
@@ -68,6 +72,8 @@ struct Repository: Codable, Identifiable, Hashable {
         if path?.isEmpty == true { path = nil }
         instructions = (try? c.decode(RepoInstructions.self, forKey: .instructions)) ?? RepoInstructions()
         lastScanned = try? c.decode(Date.self, forKey: .lastScanned)
+        env = (try? c.decode([String: String].self, forKey: .env)) ?? [:]
+        secretEnv = (try? c.decode(SecretEnv.self, forKey: .secretEnv)) ?? [:]
         if name.isEmpty { name = path.map { ($0 as NSString).lastPathComponent } ?? Self.originKey(origin).components(separatedBy: "/").last ?? "repo" }
     }
 }
@@ -214,6 +220,41 @@ final class RepositoryManager: ObservableObject {
             _ = await git(path, ["gc", "--prune=now"])
         }
         return errors.isEmpty ? nil : errors.joined(separator: "\n")
+    }
+
+    // MARK: Environment
+
+    /// Plain and secret variables, secrets read from Credentials now. Missing secrets are listed, not fatal.
+    func environment(for r: Repository) -> (values: [String: String], missing: [String]) {
+        let (secrets, missing) = SecretResolver.environment(r.secretEnv)
+        return (r.env.merging(secrets) { _, s in s }, missing)
+    }
+
+    /// `KEY=value` lines. Values are single-quoted when they need it.
+    static func dotenv(_ values: [String: String], mask: Set<String> = []) -> String {
+        values.keys.sorted().map { k in
+            let v = mask.contains(k) ? "••••••" : values[k]!
+            let safe = v.range(of: #"^[A-Za-z0-9_./:@+-]*$"#, options: .regularExpression) != nil
+            return "\(k)=" + (safe ? v : "'" + v.replacingOccurrences(of: "'", with: "'\\''") + "'")
+        }.joined(separator: "\n") + (values.isEmpty ? "" : "\n")
+    }
+
+    /// A Terminal command that loads the variables first. They go through a 0600 temp file that is deleted
+    /// right after it is read, so values are not in the command line or shell history.
+    func terminalCommand(_ cmd: String, for r: Repository) throws -> String {
+        let values = environment(for: r).values
+        guard !values.isEmpty else { return cmd }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("devdash-env-\(UUID().uuidString).sh")
+        let body = values.keys.sorted().map { "export \($0)=\(ShellCommand.quote(values[$0]!))" }.joined(separator: "\n") + "\n"
+        FileManager.default.createFile(atPath: url.path, contents: Data(body.utf8), attributes: [.posixPermissions: 0o600])
+        let f = ShellCommand.quote(url.path)
+        return ". \(f); rm -f \(f); \(cmd)"
+    }
+
+    /// Is `.env` in this repo ignored by git? nil when not a git folder.
+    func isEnvIgnored(_ r: Repository, file: String) async -> Bool? {
+        guard let path = r.path, r.isCloned else { return nil }
+        return await git(path, ["check-ignore", "-q", file]).exitCode == 0
     }
 
     // MARK: Folder
