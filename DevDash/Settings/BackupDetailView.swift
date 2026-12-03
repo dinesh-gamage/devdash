@@ -10,13 +10,13 @@ import SwiftUI
 struct BackupDetailView: View {
     @ObservedObject private var backupManager = BackupManager.shared
     @ObservedObject private var moduleRegistry = ModuleRegistry.shared
-    @ObservedObject private var accentColor = AppTheme.AccentColor.shared
     @ObservedObject private var authManager = BiometricAuthManager.shared
     @ObservedObject private var toastQueue = SettingsState.shared.toastQueue
-    @State private var isConfigUnlocked = false
+    @State private var showingSetup = false
     @State private var showingPassphrasePrompt = false
     @State private var passphrase = ""
     @State private var confirmPassphrase = ""
+    @State private var passphraseError: String?
 
     // Config fields
     @State private var s3Bucket = ""
@@ -30,7 +30,6 @@ struct BackupDetailView: View {
     // Save feedback
     @State private var saveError: String?
 
-
     private let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
@@ -38,149 +37,125 @@ struct BackupDetailView: View {
         return formatter
     }()
 
+    private var configured: Bool { backupManager.hasValidConfig() }
+    private var hasPassphrase: Bool { FileEncryption.shared.hasPassphrase() }
+
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            ModuleDetailHeader(
-                title: "Backup"
-            )
-
-            Divider()
-
-            ScrollView {
-                VStack(spacing: 24) {
-                    // Hide backup section when editing config
-                    if backupManager.hasValidConfig() && !isConfigUnlocked {
-                        backupActionSection
-                    }
-
-                    // Configuration section - changes based on state
-                    if isConfigUnlocked {
-                        // Show full form when unlocked
-                        configurationFormSection
-                    } else {
-                        // Show status card when locked
-                        configurationStatusCard
-                    }
-
-                    Spacer()
-                }
-                .padding(20)
+        SettingsPage("Backup", icon: "arrow.triangle.2.circlepath", chips: chips, line: summaryLine) {
+            if configured {
+                settingsTile("Back Up Now", "icloud.and.arrow.up", tint: .accentColor,
+                             disabled: backupManager.isBackupInProgress, performBackup)
             }
+            if !backupManager.status.failedModules.isEmpty {
+                settingsTile("View Errors", "exclamationmark.triangle", tint: .red) { showingErrorDetails = true }
+            }
+            settingsTile(configured ? "Edit Setup" : "Set Up", "gearshape", tint: configured ? nil : .accentColor, openSetup)
+            settingsTile("Passphrase", "lock", openPassphrase)
+        } content: {
+            if backupManager.isBackupInProgress {
+                TaskStatusView(state: .running("Backing up modules to S3"))
+            }
+            if !configured {
+                Notice("Backup is not set up. Set a passphrase and an S3 bucket to store encrypted backups.")
+            }
+            modulesSection
+            if configured { configurationSection }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(NSColor.windowBackgroundColor))
-        .sheet(isPresented: $showingPassphrasePrompt) {
-            passphrasePromptView
-        }
-        .sheet(isPresented: $showingErrorDetails) {
-            errorDetailsView
-        }
-        .onAppear {
-            loadConfig()
-        }
+        .sheet(isPresented: $showingSetup) { setupSheet }
+        .sheet(isPresented: $showingPassphrasePrompt) { passphrasePromptView }
+        .sheet(isPresented: $showingErrorDetails) { errorDetailsView }
+        .onAppear { loadConfig() }
     }
 
-    // MARK: - Backup Action Section (Modern Design)
+    // MARK: - Summary
 
-    private var backupActionSection: some View {
-        HStack(spacing: 24) {
-            // Left: Cloud icon
-            Image(systemName: lastBackupWasSuccessful ? "icloud.and.arrow.up.fill" : "icloud.and.arrow.up")
-                .font(.system(size: 56))
-                .foregroundColor(accentColor.current)
-                .frame(width: 80)
+    private var chips: [(String, Color)] {
+        var c: [(String, Color)] = [configured ? ("Set up", .secondary) : ("Not set up", .orange)]
+        c.append(hasPassphrase ? ("Encrypted", .green) : ("No passphrase", .orange))
+        if backupManager.isBackupInProgress {
+            c.append(("Backing up", .blue))
+        } else if !backupManager.status.failedModules.isEmpty {
+            c.append(("\(backupManager.status.failedModules.count) failed", .red))
+        }
+        return c
+    }
 
-            Divider()
+    private var summaryLine: String {
+        if let date = lastSuccessfulBackupDate { return "Last backup " + dateFormatter.string(from: date) + "." }
+        return "No backup yet. Backups are encrypted with your passphrase and stored in AWS S3."
+    }
 
-            // Middle: Status and module list
-            VStack(alignment: .leading, spacing: 12) {
-                // Last backup status
-                HStack(spacing: 8) {
-                    Text("Last Success:")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
+    // Computed property for last successful backup
+    private var lastSuccessfulBackupDate: Date? {
+        backupManager.status.successfulModules.isEmpty ? nil : backupManager.status.lastBackupDate
+    }
 
-                    if let lastBackup = lastSuccessfulBackupDate {
-                        Text(dateFormatter.string(from: lastBackup))
-                            .font(.subheadline)
-                            .fontWeight(.medium)
-                    } else {
-                        Text("Never")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
+    // MARK: - Modules
 
-                    if !lastBackupWasSuccessful && backupManager.status.hasAnyBackup {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
-                            .font(.caption)
-                    }
-                }
+    private var orderedModules: [any DevDashModule] {
+        moduleRegistry.modules.filter { $0.id != "settings" } + moduleRegistry.modules.filter { $0.id == "settings" }
+    }
 
-                // Module list with status indicators
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(moduleRegistry.modules.filter { $0.id != "settings" }, id: \.id) { module in
-                        moduleBackupRow(for: module)
-                    }
-                    // Settings module
-                    if let settingsModule = moduleRegistry.modules.first(where: { $0.id == "settings" }) {
-                        moduleBackupRow(for: settingsModule)
-                    }
-                }
-            }
-
-            Spacer()
-
-            // Right: Backup button and error view
-            VStack(spacing: 12) {
-                VariantButton(
-                    "Backup Now",
-                    icon: "arrow.triangle.2.circlepath",
-                    variant: .primary,
-                    isLoading: backupManager.isBackupInProgress,
-                    action: performBackup
-                )
-
-                if !backupManager.status.failedModules.isEmpty {
-                    VariantButton(
-                        "View Errors",
-                        icon: "exclamationmark.triangle",
-                        variant: .danger,
-                        action: { showingErrorDetails = true }
-                    )
+    private var modulesSection: some View {
+        let modules = orderedModules
+        return SettingsSection("Modules", note: "What each module saved in the last backup.") {
+            InfoBox {
+                ForEach(Array(modules.enumerated()), id: \.element.id) { i, module in
+                    if i > 0 { Divider() }
+                    moduleBackupRow(for: module)
                 }
             }
         }
-        .padding(20)
-        .background(Color(NSColor.controlBackgroundColor))
-        .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(accentColor.current.opacity(0.2), lineWidth: 1)
-        )
     }
 
     // Module backup row with status indicator and progress
     private func moduleBackupRow(for module: any DevDashModule) -> some View {
-        HStack(spacing: 8) {
-            // Status indicator
-            moduleStatusIndicator(for: module)
+        let failed = backupManager.status.failedModules.contains { $0.moduleName == module.name }
+            && backupManager.moduleProgressMap[module.name] == nil
+        return HStack(spacing: 12) {
+            moduleStatusIndicator(for: module).frame(width: 18)
+            Text(module.name).font(.callout.weight(.medium))
+            Spacer(minLength: 12)
+            moduleTrailing(for: module)
+            if failed {
+                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
+        .pointerStyle(failed ? .link : nil)
+        .onTapGesture { if failed { showingErrorDetails = true } }
+    }
 
-            // Module name
-            Text(module.name)
-                .font(.callout)
-
-            Spacer()
-
-            // Progress bar during backup (show for all modules when backup is in progress)
-            if let moduleProgress = backupManager.moduleProgressMap[module.name],
-               !moduleProgress.isComplete {
-                ProgressView(value: moduleProgress.progress, total: 1.0)
+    @ViewBuilder
+    private func moduleTrailing(for module: any DevDashModule) -> some View {
+        if let p = backupManager.moduleProgressMap[module.name] {
+            if !p.isComplete {
+                Text(p.status).font(.caption).foregroundColor(.secondary)
+                ProgressView(value: p.progress, total: 1.0)
                     .progressViewStyle(.linear)
                     .frame(width: 100)
-                    .tint(moduleProgress.progress > 0 ? accentColor.current : .gray)
+                    .tint(p.progress > 0 ? .accentColor : .gray)
+            } else if p.error == nil {
+                ChipRow(chips: [("Saved", .green)])
+            } else {
+                ChipRow(chips: [(p.status == "Cancelled" ? "Cancelled" : "Failed", p.status == "Cancelled" ? .orange : .red)])
             }
+        } else if let st = backupManager.status.moduleStatuses.first(where: { $0.moduleName == module.name }) {
+            if st.success {
+                if let t = st.timestamp {
+                    Text(dateFormatter.string(from: t)).font(.caption).foregroundColor(.secondary)
+                } else {
+                    ChipRow(chips: [("Saved", .green)])
+                }
+            } else if st.errorMessage != nil {
+                ChipRow(chips: [("Failed", .red)])
+            } else {
+                Text("Not backed up").font(.caption).foregroundColor(.secondary)
+            }
+        } else {
+            Text("Not backed up").font(.caption).foregroundColor(.secondary)
         }
     }
 
@@ -189,517 +164,171 @@ struct BackupDetailView: View {
     private func moduleStatusIndicator(for module: any DevDashModule) -> some View {
         let moduleName = module.name
 
-        // Check if module has active progress
         if let moduleProgress = backupManager.moduleProgressMap[moduleName] {
             if !moduleProgress.isComplete {
-                // In progress or pending
                 if moduleProgress.status == "Pending..." {
-                    Circle()
-                        .fill(Color.secondary.opacity(0.3))
-                        .frame(width: 8, height: 8)
+                    Circle().fill(Color.secondary.opacity(0.3)).frame(width: 8, height: 8)
                 } else {
-                    ProgressView()
-                        .scaleEffect(0.6)
-                        .frame(width: 12, height: 12)
+                    ProgressView().controlSize(.small)
                 }
+            } else if moduleProgress.error == nil {
+                Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+            } else if moduleProgress.status == "Cancelled" {
+                Image(systemName: "minus.circle.fill").foregroundColor(.orange)
             } else {
-                // Complete (success, failed, or cancelled)
-                if moduleProgress.error == nil {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                        .font(.caption)
-                } else if moduleProgress.status == "Cancelled" {
-                    Image(systemName: "minus.circle.fill")
-                        .foregroundColor(.orange)
-                        .font(.caption)
-                } else {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundColor(.red)
-                        .font(.caption)
-                }
+                Image(systemName: "xmark.circle.fill").foregroundColor(.red)
             }
         } else if let status = backupManager.status.moduleStatuses.first(where: { $0.moduleName == moduleName }) {
-            // Use last backup status
-            if status.success {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundColor(.green)
-                    .font(.caption)
-            } else {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundColor(.red)
-                    .font(.caption)
-            }
+            Image(systemName: status.success ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundColor(status.success ? .green : .red)
         } else {
-            // No status yet
-            Circle()
-                .fill(Color.secondary.opacity(0.3))
-                .frame(width: 8, height: 8)
+            Circle().fill(Color.secondary.opacity(0.3)).frame(width: 8, height: 8)
         }
     }
 
-    // Computed property for last successful backup
-    private var lastSuccessfulBackupDate: Date? {
-        backupManager.status.successfulModules.isEmpty ? nil : backupManager.status.lastBackupDate
-    }
+    // MARK: - Configuration
 
-    // Check if last backup was successful
-    private var lastBackupWasSuccessful: Bool {
-        backupManager.status.hasAnyBackup &&
-        !backupManager.status.successfulModules.isEmpty &&
-        backupManager.status.failedModules.isEmpty
-    }
-
-    // MARK: - Configuration Status Card (when locked - Horizontal Layout)
-
-    private var configurationStatusCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Configuration")
-                .font(AppTheme.h2)
-
-            if backupManager.hasValidConfig() {
-                // Configuration is set up - Three column layout
-                HStack(spacing: 24) {
-                    // Left: Icon
-                    Image(systemName: "checkmark.shield.fill")
-                        .font(.system(size: 56))
-                        .foregroundColor(accentColor.current)
-                        .frame(width: 80)
-
-                    Divider()
-
-                    // Middle: Configuration details
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "externaldrive.fill")
-                                .foregroundColor(accentColor.current)
-                                .frame(width: 20)
-                            Text("S3 Bucket:")
-                                .font(.callout)
-                                .foregroundColor(.secondary)
-                            Text(backupManager.config?.s3Bucket ?? "")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                        }
-
-                        HStack(spacing: 4) {
-                            Image(systemName: "folder.fill")
-                                .foregroundColor(accentColor.current)
-                                .frame(width: 20)
-                            Text("Path:")
-                                .font(.callout)
-                                .foregroundColor(.secondary)
-                            Text(backupManager.config?.s3Path ?? "")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                        }
-
-                        HStack(spacing: 4) {
-                            Image(systemName: "key.fill")
-                                .foregroundColor(accentColor.current)
-                                .frame(width: 20)
-                            Text("AWS Profile:")
-                                .font(.callout)
-                                .foregroundColor(.secondary)
-                            Text(backupManager.config?.awsProfile ?? "")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                        }
-
-                        HStack(spacing: 4) {
-                            Image(systemName: "globe")
-                                .foregroundColor(accentColor.current)
-                                .frame(width: 20)
-                            Text("Region:")
-                                .font(.callout)
-                                .foregroundColor(.secondary)
-                            Text(backupManager.config?.awsRegion ?? "")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                        }
-
-                        if FileEncryption.shared.hasPassphrase() {
-                            HStack(spacing: 4) {
-                                Image(systemName: "lock.shield.fill")
-                                    .foregroundColor(.green)
-                                    .frame(width: 20)
-                                Text("Encryption:")
-                                    .font(.callout)
-                                    .foregroundColor(.secondary)
-                                Text("Enabled")
-                                    .font(.callout)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(.green)
-                            }
-                        }
-                    }
-
-                    Spacer()
-
-                    // Right: Edit button
-                    VariantButton(
-                        "Edit Configuration",
-                        icon: "pencil",
-                        variant: .primary,
-                        action: unlockConfig
-                    )
-                }
-                .padding(20)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(accentColor.current.opacity(0.2), lineWidth: 1)
-                )
-            } else {
-                // Not configured yet - Three column layout
-                HStack(spacing: 24) {
-                    // Left: Icon
-                    Image(systemName: "externaldrive.badge.exclamationmark")
-                        .font(.system(size: 56))
-                        .foregroundColor(.orange)
-                        .frame(width: 80)
-
-                    Divider()
-
-                    // Middle: Description
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Set up S3 backup to securely store your data in the cloud.")
-                            .font(.callout)
-                            .foregroundColor(.secondary)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                                    .font(.caption)
-                                Text("Encrypted backups with your passphrase")
-                                    .font(.caption)
-                            }
-
-                            HStack(spacing: 8) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                                    .font(.caption)
-                                Text("Automatic sync to AWS S3")
-                                    .font(.caption)
-                            }
-
-                            HStack(spacing: 8) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                                    .font(.caption)
-                                Text("Restore on any device with your passphrase")
-                                    .font(.caption)
-                            }
-                        }
-                    }
-
-                    Spacer()
-
-                    // Right: Configure button
-                    VariantButton(
-                        "Configure Backup",
-                        icon: "gear",
-                        variant: .primary,
-                        action: unlockConfig
-                    )
-                }
-                .padding(20)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(12)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12)
-                        .stroke(accentColor.current.opacity(0.2), lineWidth: 1)
-                )
+    private var configurationSection: some View {
+        SettingsSection("Configuration", note: "Where backups go and which AWS profile uploads them.") {
+            Button(action: openSetup) { Label("Edit", systemImage: "pencil") }
+                .buttonStyle(.bordered).controlSize(.regular)
+        } content: {
+            InfoBox {
+                infoLine("S3 bucket", backupManager.config?.s3Bucket ?? "", mono: true)
+                Divider()
+                infoLine("Path prefix", backupManager.config?.s3Path ?? "", mono: true)
+                Divider()
+                infoLine("AWS Vault profile", backupManager.config?.awsProfile ?? "")
+                Divider()
+                infoLine("Region", backupManager.config?.awsRegion ?? "", mono: true)
+                Divider()
+                infoLine("Encryption", hasPassphrase ? "AES-256-GCM, passphrase set" : "No passphrase",
+                         color: hasPassphrase ? .primary : .orange)
             }
+        }
+    }
+
+    // MARK: - Setup Sheet
+
+    private var setupSheet: some View {
+        SheetForm(configured ? "Edit Backup Setup" : "Set Up Backup",
+                  subtitle: "Backups are encrypted with your passphrase, then uploaded to this S3 bucket with the AWS Vault profile.",
+                  width: 640) {
+            if let error = saveError { Notice(error, color: .red, icon: "xmark.octagon.fill") }
+            if !hasPassphrase {
+                Notice("Set the encryption passphrase before saving. Close this and use the Passphrase tile.")
+            }
+            field("S3 bucket") { InputField("my-devdash-backups", text: $s3Bucket, mono: true) }
+            field("Path prefix") { InputField("devdash-backups/", text: $s3Path, mono: true) }
+            field("AWS Vault profile") {
+                AWSVaultProfilePicker(selectedProfile: $selectedProfile, selectedRegion: $selectedRegion)
+            }
+            field("AWS region", note: "Filled in from the profile when it has one.") {
+                InputField("us-east-1", text: $selectedRegion, mono: true)
+            }
+        } footer: {
+            Spacer()
+            Button("Cancel") {
+                saveError = nil
+                loadConfig()
+                showingSetup = false
+            }
+            .keyboardShortcut(.cancelAction)
+            Button("Save", action: saveConfig)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(s3Bucket.isEmpty || s3Path.isEmpty || selectedProfile.isEmpty || selectedRegion.isEmpty || !hasPassphrase)
+        }
+    }
+
+    private func field<C: View>(_ label: String, note: String? = nil, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.callout.weight(.medium))
+            content()
+            if let note { Text(note).font(.caption).foregroundColor(.secondary) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: - Configuration Form Section (when unlocked)
-
-    private var configurationFormSection: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            // Header with unlock indicator
-            HStack {
-                Text("Configuration")
-                    .font(AppTheme.h2)
-
-                Spacer()
-
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.open.fill")
-                        .foregroundColor(.green)
-                    Text("Unlocked")
-                        .foregroundColor(.green)
-                        .font(.callout)
-                        .fontWeight(.medium)
-                }
-            }
-
-            // Save feedback messages (errors only - success uses toast)
-            if let error = saveError {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.red)
-                    Text(error)
-                        .font(.callout)
-                        .foregroundColor(.red)
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.red.opacity(0.1))
-                .cornerRadius(8)
-            }
-
-            // Encryption Passphrase Section
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Image(systemName: "lock.shield.fill")
-                        .foregroundColor(accentColor.current)
-                        .font(.title2)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Encryption Passphrase")
-                            .font(.headline)
-
-                        if FileEncryption.shared.hasPassphrase() {
-                            HStack(spacing: 6) {
-                                Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.green)
-                                    .font(.caption)
-                                Text("Passphrase is set")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                        } else {
-                            Text("Required for backup encryption")
-                                .font(.caption)
-                                .foregroundColor(.orange)
-                        }
-                    }
-
-                    Spacer()
-
-                    VariantButton(
-                        FileEncryption.shared.hasPassphrase() ? "Change Passphrase" : "Set Passphrase",
-                        variant: FileEncryption.shared.hasPassphrase() ? .secondary : .primary,
-                        action: { showingPassphrasePrompt = true }
-                    )
-                }
-                .padding(16)
-                .background(Color(NSColor.controlBackgroundColor))
-                .cornerRadius(8)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(accentColor.current.opacity(0.2), lineWidth: 1)
-                )
-            }
-
-            // S3 Configuration Section
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(spacing: 8) {
-                    Image(systemName: "externaldrive.fill")
-                        .foregroundColor(accentColor.current)
-                    Text("AWS S3 Configuration")
-                        .font(.headline)
-                }
-
-                // Two columns with fixed width inputs
-                VStack(spacing: 16) {
-                    // Row 1: S3 Bucket & S3 Path
-                    HStack(alignment: .top, spacing: 24) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("S3 Bucket")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                            TextField("my-devdash-backups", text: $s3Bucket)
-                                .textFieldStyle(.app)
-                                .frame(width: 300)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("S3 Path Prefix")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                            TextField("devdash-backups/", text: $s3Path)
-                                .textFieldStyle(.app)
-                                .frame(width: 300)
-                        }
-
-                        Spacer()
-                    }
-
-                    // Row 2: AWS Vault Profile & AWS Region
-                    HStack(alignment: .top, spacing: 24) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("AWS Vault Profile")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                            AWSVaultProfilePicker(selectedProfile: $selectedProfile, selectedRegion: $selectedRegion)
-                                .frame(width: 300)
-                        }
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("AWS Region")
-                                .font(.callout)
-                                .fontWeight(.medium)
-                            TextField("us-east-1", text: $selectedRegion)
-                                .textFieldStyle(.app)
-                                .frame(width: 300)
-                        }
-
-                        Spacer()
-                    }
-                }
-            }
-            .padding(16)
-            .background(Color(NSColor.controlBackgroundColor))
-            .cornerRadius(8)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(accentColor.current.opacity(0.2), lineWidth: 1)
-            )
-
-            // Action buttons
-            HStack(spacing: 12) {
-                Spacer()
-
-                VariantButton(
-                    "Cancel",
-                    icon: "xmark",
-                    variant: .secondary,
-                    action: {
-                        saveError = nil
-                        loadConfig()
-                        lockConfig()
-                    }
-                )
-
-                VariantButton(
-                    "Save Configuration",
-                    icon: "checkmark",
-                    variant: .primary,
-                    action: saveConfig
-                )
-                .disabled(s3Bucket.isEmpty || s3Path.isEmpty || selectedProfile.isEmpty || selectedRegion.isEmpty || !FileEncryption.shared.hasPassphrase())
-            }
-        }
-        .padding(20)
-        .background(Color(NSColor.controlBackgroundColor))
-        .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(accentColor.current.opacity(0.2), lineWidth: 1)
-        )
     }
 
     // MARK: - Passphrase Prompt
 
     private var passphrasePromptView: some View {
-        VStack(spacing: 20) {
-            Text(FileEncryption.shared.hasPassphrase() ? "Change Encryption Passphrase" : "Set Encryption Passphrase")
-                .font(.title2)
-                .fontWeight(.bold)
-
-            Text("This passphrase encrypts your backup files. You'll need it to restore backups on other devices.")
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .multilineTextAlignment(.center)
-
-            SecureField("Enter Passphrase (min 8 characters)", text: $passphrase)
-                .textFieldStyle(.app)
-
-            SecureField("Confirm Passphrase", text: $confirmPassphrase)
-                .textFieldStyle(.app)
-
-            HStack(spacing: 12) {
-                VariantButton(
-                    "Cancel",
-                    variant: .secondary,
-                    action: {
-                        passphrase = ""
-                        confirmPassphrase = ""
-                        showingPassphrasePrompt = false
-                    }
-                )
-
-                VariantButton(
-                    "Save",
-                    variant: .primary,
-                    action: savePassphrase
-                )
-                .disabled(passphrase.count < 8 || passphrase != confirmPassphrase)
+        SheetForm(hasPassphrase ? "Change Encryption Passphrase" : "Set Encryption Passphrase",
+                  subtitle: "This passphrase encrypts your backup files. You need it to restore backups on other devices.") {
+            if let passphraseError { Notice(passphraseError, color: .red, icon: "xmark.octagon.fill") }
+            field("Passphrase", note: "At least 8 characters.") {
+                SecureField("Passphrase", text: $passphrase).textFieldStyle(.app)
             }
+            field("Confirm passphrase",
+                  note: !confirmPassphrase.isEmpty && passphrase != confirmPassphrase ? "The two entries do not match." : nil) {
+                SecureField("Type it again", text: $confirmPassphrase).textFieldStyle(.app)
+            }
+        } footer: {
+            Spacer()
+            Button("Cancel") {
+                passphrase = ""
+                confirmPassphrase = ""
+                passphraseError = nil
+                showingPassphrasePrompt = false
+            }
+            .keyboardShortcut(.cancelAction)
+            Button("Save Passphrase", action: savePassphrase)
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(passphrase.count < 8 || passphrase != confirmPassphrase)
         }
-        .padding(30)
-        .frame(width: 400)
     }
 
     // MARK: - Error Details View
 
     private var errorDetailsView: some View {
-        VStack(spacing: 20) {
-            // Header
-            HStack {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.title)
-                    .foregroundColor(.red)
-
-                Text("Backup Errors")
-                    .font(.title2)
-                    .fontWeight(.bold)
-
-                Spacer()
-            }
-
-            Divider()
-
-            // Error list
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(backupManager.status.failedModules) { moduleStatus in
-                        VStack(alignment: .leading, spacing: 8) {
-                            // Module name
-                            HStack {
-                                Image(systemName: "xmark.circle.fill")
-                                    .foregroundColor(.red)
-                                Text(moduleStatus.moduleName)
-                                    .font(.headline)
-                            }
-
-                            // Error message
-                            if let error = moduleStatus.errorMessage {
-                                Text(error)
-                                    .font(.callout)
-                                    .foregroundColor(.secondary)
-                                    .padding(12)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.red.opacity(0.1))
-                                    .cornerRadius(8)
-                            }
-                        }
-                        .padding(.vertical, 4)
+        let failed = backupManager.status.failedModules
+        return SheetForm("Backup Errors",
+                         subtitle: "\(failed.count) module\(failed.count == 1 ? "" : "s") failed in the last backup.",
+                         width: 640, scrolls: true) {
+            ForEach(failed) { moduleStatus in
+                InfoBox {
+                    HStack(spacing: 10) {
+                        Image(systemName: "xmark.circle.fill").foregroundColor(.red)
+                        Text(moduleStatus.moduleName).font(.callout.weight(.medium))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    if let error = moduleStatus.errorMessage {
+                        Divider()
+                        Text(error)
+                            .font(.system(.callout, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            .frame(maxHeight: 300)
-
-            // Close button
-            HStack {
-                Spacer()
-                VariantButton(
-                    "Close",
-                    variant: .secondary,
-                    action: { showingErrorDetails = false }
-                )
-            }
+        } footer: {
+            Spacer()
+            Button("Close") { showingErrorDetails = false }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
         }
-        .padding(30)
-        .frame(width: 500)
+        .frame(maxHeight: 560)
     }
 
     // MARK: - Actions
+
+    private func openSetup() {
+        saveError = nil
+        loadConfig()
+        showingSetup = true
+    }
+
+    private func openPassphrase() {
+        passphrase = ""
+        confirmPassphrase = ""
+        passphraseError = nil
+        showingPassphrasePrompt = true
+    }
 
     private func loadConfig() {
         if let config = backupManager.config {
@@ -749,17 +378,8 @@ struct BackupDetailView: View {
         )
         backupManager.saveConfig(config)
 
-        // Show success toast and lock config
         toastQueue.enqueue(message: "Configuration saved successfully")
-        lockConfig()
-    }
-
-    private func unlockConfig() {
-        isConfigUnlocked = true
-    }
-
-    private func lockConfig() {
-        isConfigUnlocked = false
+        showingSetup = false
     }
 
     private func savePassphrase() {
@@ -769,10 +389,11 @@ struct BackupDetailView: View {
             try FileEncryption.shared.savePassphrase(passphrase, context: context)
             passphrase = ""
             confirmPassphrase = ""
+            passphraseError = nil
             showingPassphrasePrompt = false
             toastQueue.enqueue(message: "Encryption passphrase saved successfully")
         } catch {
-            // Handle error (show alert)
+            passphraseError = "Could not save the passphrase: \(error.localizedDescription)"
         }
     }
 
@@ -781,7 +402,6 @@ struct BackupDetailView: View {
             do {
                 try await backupManager.backupAllModules(modules: moduleRegistry.modules)
             } catch {
-                // Show error alert
                 print("Backup failed: \(error.localizedDescription)")
             }
         }
@@ -796,13 +416,14 @@ struct AWSVaultProfilePicker: View {
     @ObservedObject private var manager = AWSVaultManagerState.shared.manager
 
     var body: some View {
-        Picker("", selection: $selectedProfile) {
+        Picker(selection: $selectedProfile) {
             Text("Select Profile").tag("")
             ForEach(manager.profiles) { profile in
                 Text(profile.name).tag(profile.name)
             }
-        }
+        } label: { EmptyView() }
         .labelsHidden()
+        .fixedSize()
         .onChange(of: selectedProfile) { oldValue, newValue in
             // Auto-fill region from selected profile
             if let profile = manager.profiles.first(where: { $0.name == newValue }),
