@@ -114,15 +114,8 @@ struct RepoBranchesView: View {
         .sheet(isPresented: $showTidy) { TidyUpSheet(repo: repo, items: items, base: base) { Task { await reload() } } }
         .sheet(isPresented: $showPatterns) { ProtectedPatternsSheet() }
         .sheet(isPresented: $showAddRemote) { AddRemoteSheet(path: path) { Task { await reload() } } }
-        .alert(item: $confirm) { c in
-            c.remote
-            ? Alert(title: Text("Delete \(c.item.name) on \(c.item.remotes.compactMap(\.remote).joined(separator: ", "))?"),
-                    message: Text("This deletes it on the server for everyone."),
-                    primaryButton: .destructive(Text("Delete on Remote")) { Task { await deleteRemote(c.item) } }, secondaryButton: .cancel())
-            : Alert(title: Text("Delete \(c.item.name) on this Mac?"),
-                    message: Text(c.item.isMerged ? "It is merged. The copy on the remote, if any, stays."
-                                                  : "It is not merged into \(base ?? "the default branch"). Commits only on this branch will be lost."),
-                    primaryButton: .destructive(Text("Delete")) { Task { await deleteLocal(c.item) } }, secondaryButton: .cancel())
+        .sheet(item: $confirm) { c in
+            DeleteBranchSheet(repo: repo, item: c.item, remote: c.remote, base: base) { Task { await reload() } }
         }
     }
 
@@ -240,22 +233,6 @@ struct RepoBranchesView: View {
         await run("Checking out \(i.name)…") { try await GitService.checkout(path, b) }
     }
 
-    private func deleteLocal(_ i: BranchItem) async {
-        guard !isProtected(i), !i.isCurrent else { return }
-        await run("Deleting \(i.name)…") {
-            let errs = await GitService.deleteLocal(path, [i.name])
-            if let e = errs.first { throw NSError(domain: "git", code: 1, userInfo: [NSLocalizedDescriptionKey: e]) }
-        }
-    }
-
-    private func deleteRemote(_ i: BranchItem) async {
-        guard !isProtected(i) else { return }
-        await run("Deleting \(i.name) on the remote…") {
-            let errs = await GitService.deleteRemote(path, i.remotes)
-            if !errs.isEmpty { throw NSError(domain: "git", code: 1, userInfo: [NSLocalizedDescriptionKey: errs.joined(separator: "\n")]) }
-        }
-    }
-
     private func removeRemote(_ r: GitRemote) async {
         let a = NSAlert()
         a.messageText = "Remove remote '\(r.name)'?"
@@ -310,8 +287,12 @@ struct TidyUpSheet: View {
     @State private var deleteGone = false
     @State private var compact = false
     @State private var working: String?
+    @State private var unpushed: [String: Int] = [:]
+    @State private var typed = ""
 
     private var manager: RepositoryManager { RepositoriesState.shared.manager }
+    private var chosen: [BranchItem] { (deleteMerged ? merged : []) + (deleteGone ? gone : []) }
+    private var risky: [BranchItem] { chosen.filter { (unpushed[$0.name] ?? 0) > 0 } }
     private func safe(_ i: BranchItem) -> Bool { i.local != nil && !i.isCurrent && !manager.isProtected(i.name, in: repo) }
     private var merged: [BranchItem] { items.filter { safe($0) && $0.isMerged } }
     private var gone: [BranchItem] { items.filter { safe($0) && $0.gone && !$0.isMerged } }
@@ -332,17 +313,31 @@ struct TidyUpSheet: View {
             }
             .toggleStyle(.checkbox)
             Text("Protected and current branches are always skipped.").font(.caption).foregroundColor(.secondary)
+            if !risky.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("\(risky.count) branch\(risky.count == 1 ? " has" : "es have") commits that are on no remote. Those commits will be lost.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption.weight(.medium)).foregroundColor(.orange)
+                    Text(risky.map { "\($0.name) (\(unpushed[$0.name]!))" }.joined(separator: ", "))
+                        .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary).lineLimit(4)
+                }
+                TypeToConfirm(word: "delete", text: $typed)
+            }
             HStack {
                 if let working { ProgressView().controlSize(.small); Text(working).font(.caption) }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working != nil)
                 Button("Tidy Up") { Task { await run() } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(working != nil || !((deleteMerged && !merged.isEmpty) || (deleteGone && !gone.isEmpty) || compact))
+                    .disabled(working != nil || !((deleteMerged && !merged.isEmpty) || (deleteGone && !gone.isEmpty) || compact)
+                              || (!risky.isEmpty && typed != "delete"))
             }
         }
         .padding(20)
         .frame(width: 520)
+        .task {
+            for i in merged + gone { unpushed[i.name] = await GitService.unpushedCount(repo.path ?? "", branch: i.name) }
+        }
     }
 
     private func step(_ on: Binding<Bool>, _ title: String, _ hint: String, _ list: [BranchItem]) -> some View {
@@ -452,5 +447,81 @@ struct ProtectedPatternsSheet: View {
         }
         .padding(20)
         .frame(width: 420)
+    }
+}
+
+// MARK: - Delete one branch
+
+/// Deletes one branch here or on the remote. When the branch holds commits found nowhere else,
+/// the branch name must be typed first.
+struct DeleteBranchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let repo: Repository
+    let item: BranchItem
+    let remote: Bool
+    let base: String?
+    let onDone: () -> Void
+    @State private var lost: Int?
+    @State private var typed = ""
+    @State private var working = false
+
+    private var path: String { repo.path ?? "" }
+    private var remotes: String { item.remotes.compactMap(\.remote).joined(separator: ", ") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(remote ? "Delete \(item.name) on \(remotes)?" : "Delete \(item.name) on this Mac?").font(.headline)
+            Text(remote ? "This deletes it on the server for everyone." : "The copy on the remote, if any, stays.")
+                .font(.callout).foregroundColor(.secondary)
+            if let lost {
+                if lost == 0 {
+                    Label(remote ? "Its commits are also in other branches. Nothing is lost."
+                                 : "All its commits are on a remote. Nothing is lost.", systemImage: "checkmark.circle.fill")
+                        .font(.callout).foregroundColor(.green)
+                } else {
+                    Label(remote ? "\(lost) commit\(lost == 1 ? " is" : "s are") only on this remote branch. They will be lost."
+                                 : "\(lost) commit\(lost == 1 ? " is" : "s are") on no remote. They will be lost.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout.weight(.medium)).foregroundColor(.orange)
+                    TypeToConfirm(word: item.name, text: $typed)
+                }
+            } else {
+                HStack { ProgressView().controlSize(.small); Text("Checking where its commits are…").font(.caption) }
+            }
+            HStack {
+                if working { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(remote ? "Delete on Remote" : "Delete", role: .destructive) { Task { await run() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(lost == nil || working || ((lost ?? 0) > 0 && typed != item.name))
+            }
+        }
+        .padding(20)
+        .frame(width: 480)
+        .task {
+            if remote {
+                var n = 0
+                for b in item.remotes { n += await GitService.onlyHereCount(path, ref: b.ref) }
+                lost = n
+            } else {
+                lost = await GitService.unpushedCount(path, branch: item.name)
+            }
+        }
+    }
+
+    private func run() async {
+        let manager = RepositoriesState.shared.manager
+        guard !manager.isProtected(item.name, in: repo), !item.isCurrent || remote else { return }
+        working = true
+        let errs = remote ? await GitService.deleteRemote(path, item.remotes) : await GitService.deleteLocal(path, [item.name])
+        working = false
+        if !errs.isEmpty {
+            RepositoriesState.shared.alertQueue.enqueue(title: "Couldn't Delete \(item.name)", message: errs.joined(separator: "\n"))
+        } else {
+            RepositoriesState.shared.toastQueue.enqueue(message: "Deleted \(item.name)" + (remote ? " on \(remotes)" : ""))
+        }
+        onDone()
+        dismiss()
     }
 }

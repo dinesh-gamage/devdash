@@ -65,7 +65,8 @@ struct RepoGraphView: View {
     @State private var branches: [GitBranch] = []
     @State private var picked: Set<String> = []        // branch names; empty = all
     @State private var localOnly = false
-    @State private var limit = 500
+    @State private var limit = 100
+    @State private var showPicker = false
     @State private var search = ""
     @State private var loading = false
     @State private var selected: String?
@@ -111,26 +112,21 @@ struct RepoGraphView: View {
 
     private var toolbar: some View {
         HStack(spacing: 10) {
-            Menu {
-                Button("All branches") { picked = []; reload() }
-                Divider()
-                Section("Local") {
-                    ForEach(branches.filter { !$0.isRemote }) { b in toggleItem(b.name) }
+            Button { showPicker.toggle() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                    Text(picked.isEmpty ? "All branches" : picked.count == 1 ? picked.first! : "\(picked.count) branches").lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2)
                 }
-                ForEach(Array(Set(branches.compactMap(\.remote))).sorted(), id: \.self) { remote in
-                    Section(remote) {
-                        ForEach(branches.filter { $0.remote == remote }) { b in toggleItem(b.name) }
-                    }
-                }
-            } label: {
-                Label(picked.isEmpty ? "All branches" : "\(picked.count) branch\(picked.count == 1 ? "" : "es")",
-                      systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .popover(isPresented: $showPicker, arrowEdge: .bottom) {
+                BranchPicker(branches: branches, picked: $picked) { reload() }
             }
             .fixedSize()
             Toggle("Local only", isOn: $localOnly).toggleStyle(.checkbox).fixedSize().disabled(!picked.isEmpty)
                 .onChange(of: localOnly) { _, _ in reload() }
             Picker("", selection: $limit) {
-                ForEach([200, 500, 2000, 5000], id: \.self) { Text("\($0) commits").tag($0) }
+                ForEach([100, 500, 2000, 5000], id: \.self) { Text("\($0) commits").tag($0) }
             }
             .labelsHidden().fixedSize()
             .onChange(of: limit) { _, _ in reload() }
@@ -141,13 +137,6 @@ struct RepoGraphView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-    }
-
-    private func toggleItem(_ name: String) -> some View {
-        Toggle(name, isOn: Binding(get: { picked.contains(name) }, set: {
-            if $0 { picked.insert(name) } else { picked.remove(name) }
-            reload()
-        }))
     }
 
     private func reload() { Task { await load() } }
@@ -247,5 +236,55 @@ private struct RefBadge: View {
             .padding(.horizontal, 5).padding(.vertical, 1)
             .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
             .foregroundColor(color == .secondary ? .secondary : color)
+    }
+}
+
+/// Searchable branch list with checkboxes. Empty selection means all branches.
+private struct BranchPicker: View {
+    let branches: [GitBranch]
+    @Binding var picked: Set<String>
+    let onChange: () -> Void
+    @State private var search = ""
+
+    private var shown: [GitBranch] {
+        let list = branches.sorted { ($0.isRemote ? 1 : 0, $0.name) < ($1.isRemote ? 1 : 0, $1.name) }
+        return search.isEmpty ? list : list.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search branches", text: $search).textFieldStyle(.roundedBorder)
+            HStack {
+                Button("All branches") { picked = []; onChange() }.disabled(picked.isEmpty)
+                Spacer()
+                if !search.isEmpty {
+                    Button("Select \(shown.count) shown") { picked.formUnion(shown.map(\.name)); onChange() }.disabled(shown.isEmpty)
+                }
+            }
+            .buttonStyle(.link)
+            .font(.caption)
+            Divider()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(shown) { b in
+                        Toggle(isOn: Binding(get: { picked.contains(b.name) }, set: {
+                            if $0 { picked.insert(b.name) } else { picked.remove(b.name) }
+                            onChange()
+                        })) {
+                            HStack(spacing: 6) {
+                                Text(b.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                                if b.isCurrent { Badge("current", variant: .primary) }
+                                if b.isRemote { Text(b.remote ?? "").font(.caption2).foregroundColor(.secondary) }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                    if shown.isEmpty { Text("No branch matches").font(.caption).foregroundColor(.secondary) }
+                }
+            }
+            .frame(height: 320)
+        }
+        .padding(12)
+        .frame(width: 380)
     }
 }

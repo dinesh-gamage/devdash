@@ -7,6 +7,7 @@
 
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct RepositoryDetailView: View {
     let repo: Repository
@@ -18,7 +19,7 @@ struct RepositoryDetailView: View {
     private var manager: RepositoryManager { state.manager }
 
     enum RepoTab: String, CaseIterable, Identifiable {
-        case overview = "Overview", branches = "Branches", graph = "Graph", storage = "Storage"
+        case overview = "Overview", changes = "Changes", branches = "Branches", graph = "Graph", storage = "Storage"
         var id: String { rawValue }
     }
 
@@ -27,7 +28,12 @@ struct RepositoryDetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
                 if repo.isCloned {
-                    Picker("", selection: $tab) { ForEach(RepoTab.allCases) { Text($0.rawValue).tag($0) } }
+                    Picker("", selection: $tab) {
+                        ForEach(RepoTab.allCases) { t in
+                            let n = (status?.changed ?? 0) + (status?.untracked ?? 0)
+                            Text(t == .changes && n > 0 ? "Changes (\(n))" : t.rawValue).tag(t)
+                        }
+                    }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
             }
@@ -37,12 +43,13 @@ struct RepositoryDetailView: View {
             Divider()
             switch repo.isCloned ? tab : .overview {
             case .overview: overview
+            case .changes: RepoChangesView(repo: repo)
             case .branches: RepoBranchesView(repo: repo)
             case .graph: RepoGraphView(repo: repo)
             case .storage: RepoStorageView(repo: repo)
             }
         }
-        .task { if repo.isCloned, let p = repo.path { status = await GitService.status(p) } }
+        .task(id: tab) { if repo.isCloned, let p = repo.path { status = await GitService.status(p) } }
         .alert("Move the folder to the Trash?", isPresented: $confirmTrash) {
             Button("Cancel", role: .cancel) {}
             Button("Move to Trash", role: .destructive) {
@@ -62,6 +69,7 @@ struct RepositoryDetailView: View {
                     infoRow("link", repo.origin.isEmpty ? "No origin" : repo.origin, copyable: !repo.origin.isEmpty)
                     infoRow("folder", repo.path ?? "No local folder", copyable: repo.path != nil)
                     if let status { statusRow(status) }
+                    if repo.isCloned { workspaceRow }
                 }
                 notes
                 envSection
@@ -83,8 +91,17 @@ struct RepositoryDetailView: View {
             } else if !s.detached {
                 Badge("no upstream", variant: .secondary)
             }
-            if s.changed > 0 { Badge("\(s.changed) changed", variant: .warning) }
-            if s.untracked > 0 { Badge("\(s.untracked) untracked", variant: .secondary) }
+            if s.changed + s.untracked > 0 {
+                Button { tab = .changes } label: {
+                    HStack(spacing: 4) {
+                        if s.changed > 0 { Badge("\(s.changed) changed", variant: .warning) }
+                        if s.untracked > 0 { Badge("\(s.untracked) new", variant: .secondary) }
+                        Text("View").font(.caption)
+                    }
+                }
+                .buttonStyle(.link)
+                .help("See the changes")
+            }
             if s.stashes > 0 { Badge("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", variant: .secondary) }
             if s.changed == 0 && s.untracked == 0 { Text("clean").font(.caption).foregroundColor(.secondary) }
         }
@@ -101,6 +118,10 @@ struct RepositoryDetailView: View {
             }
             Spacer()
             if repo.isCloned, let path = repo.path {
+                VariantButton(icon: "chevron.left.forwardslash.chevron.right", variant: .primary,
+                              tooltip: repo.workspace.map { "Open \(($0 as NSString).lastPathComponent) in VS Code" } ?? "Open in VS Code") {
+                    openInVSCode([VSCode.target(for: repo) ?? path])
+                }
                 VariantButton(icon: "terminal", variant: .primary, tooltip: "Open in Terminal") { terminal("cd \(ShellCommand.quote(path))") }
                 VariantButton(icon: "folder", variant: .primary, tooltip: "Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
@@ -113,6 +134,55 @@ struct RepositoryDetailView: View {
                 VariantButton(icon: "trash", variant: .danger, tooltip: "Move local folder to Trash") { confirmTrash = true }
             }
         }
+    }
+
+    /// The linked .code-workspace, or workspaces found for this repo to link.
+    private var workspaceRow: some View {
+        let found = VSCode.workspaces(for: repo).filter { $0 != repo.workspace }
+        return HStack(spacing: 8) {
+            Image(systemName: "rectangle.3.group").foregroundColor(.secondary).frame(width: 18)
+            if let w = repo.workspace {
+                Text(w).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                if !FileManager.default.fileExists(atPath: w) { Badge("missing", variant: .danger) }
+            } else {
+                Text("No VS Code workspace linked").font(.callout).foregroundColor(.secondary)
+            }
+            Menu {
+                if let w = repo.workspace {
+                    Button("Open Workspace") { openInVSCode([w]) }
+                    if let p = repo.path { Button("Open Folder Instead") { openInVSCode([p]) } }
+                    Divider()
+                }
+                if !found.isEmpty {
+                    Section("Found") {
+                        ForEach(found, id: \.self) { f in Button("Link \((f as NSString).lastPathComponent)") { setWorkspace(f) } }
+                    }
+                }
+                Button("Choose Workspace File…") { chooseWorkspace() }
+                if repo.workspace != nil { Button("Unlink") { setWorkspace(nil) } }
+            } label: {
+                Text(repo.workspace == nil ? (found.isEmpty ? "Link…" : "Link (\(found.count) found)") : "Change")
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+        }
+    }
+
+    private func setWorkspace(_ path: String?) {
+        var r = repo
+        r.workspace = path
+        manager.upsert(r)
+    }
+
+    private func chooseWorkspace() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "code-workspace") ?? .json]
+        panel.directoryURL = repo.path.map { URL(fileURLWithPath: ($0 as NSString).deletingLastPathComponent) }
+        panel.message = "Choose the VS Code workspace for \(repo.name)"
+        if panel.runModal() == .OK, let url = panel.url { setWorkspace(url.path) }
+    }
+
+    private func openInVSCode(_ paths: [String]) {
+        if !VSCode.open(paths) { state.alertQueue.enqueue(title: "VS Code Not Found", message: "Install Visual Studio Code to open repositories from here.") }
     }
 
     private func infoRow(_ icon: String, _ text: String, copyable: Bool) -> some View {

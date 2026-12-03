@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import SwiftUI
 
 struct GitBranch: Identifiable, Hashable {
     var id: String { ref }
@@ -73,15 +74,103 @@ struct GitStatus: Equatable {
     var stashes = 0
 }
 
+/// One changed file in the working tree.
+struct GitChange: Identifiable, Hashable {
+    var id: String { path }
+    let path: String
+    let oldPath: String?
+    /// Two-letter porcelain code: index then worktree, "??" for untracked.
+    let code: String
+    var isUntracked: Bool { code == "??" }
+    var label: String {
+        if isUntracked { return "New" }
+        let c = code.replacingOccurrences(of: " ", with: "")
+        if c.contains("D") { return "Deleted" }
+        if c.contains("R") { return "Renamed" }
+        if c.contains("A") { return "Added" }
+        if c.contains("U") { return "Conflict" }
+        return "Modified"
+    }
+}
+
 struct StorageReport {
-    struct Item: Identifiable, Hashable { var id: String { path + hash }; let path: String; let bytes: Int64; let hash: String }
+    struct Item: Identifiable, Hashable {
+        var id: String { path + hash }
+        let path: String
+        let bytes: Int64
+        var hash = ""
+        /// For history items: the file is no longer in the current code.
+        var removed = false
+    }
+
+    enum Kind: String, CaseIterable, Identifiable {
+        case code, history, loose, lfs, gitOther, dependencies, build, ignored, untracked
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .code: "Your code"
+            case .history: "Git history"
+            case .loose: "Git leftovers"
+            case .lfs: "Git LFS files"
+            case .gitOther: "Git internals"
+            case .dependencies: "Installed dependencies"
+            case .build: "Build output"
+            case .ignored: "Other ignored files"
+            case .untracked: "New files, not committed"
+            }
+        }
+        var hint: String {
+            switch self {
+            case .code: "Committed files in the folder now."
+            case .history: "Every commit on every branch and tag, packed. Shrinks only when branches or tags are removed and then compacted."
+            case .loose: "Loose objects, old reflog and deleted branch data. Compact removes them."
+            case .lfs: "Large files stored by Git LFS."
+            case .gitOther: "Index, logs and hooks."
+            case .dependencies: "node_modules, packages, virtual envs. An install restores them."
+            case .build: "bin, obj, dist, build and caches. A build makes them again."
+            case .ignored: "Ignored by .gitignore, such as local settings and .env files. Review before deleting."
+            case .untracked: "Not committed yet and not ignored."
+            }
+        }
+        var color: Color {
+            switch self {
+            case .code: .blue
+            case .history: .purple
+            case .loose: .pink
+            case .lfs: .indigo
+            case .gitOther: .gray
+            case .dependencies: .orange
+            case .build: .yellow
+            case .ignored: .teal
+            case .untracked: .green
+            }
+        }
+    }
+
+    struct Part: Identifiable {
+        var id: Kind { kind }
+        let kind: Kind
+        var bytes: Int64
+        var items: [Item] = []
+    }
+
     var folderBytes: Int64 = 0
     var gitBytes: Int64 = 0
-    var nodeModulesBytes: Int64?
-    var packBytes: Int64 = 0
+    /// Where history is stored. Outside the folder for a worktree (shared with its other worktrees).
+    var gitDir = ""
+    var gitDirInside = true
+    var worktrees = 1
+    /// Folder plus history stored elsewhere.
+    var totalBytes: Int64 { gitDirInside ? folderBytes : folderBytes + gitBytes }
+    var parts: [Part] = []
     var looseObjects = 0
     var historyLargest: [Item] = []
     var folderLargest: [Item] = []
+    var localBranches = 0
+    var tags = 0
+    var remoteBranches = 0
+
+    func part(_ k: Kind) -> Part? { parts.first { $0.kind == k } }
 }
 
 @MainActor
@@ -193,12 +282,25 @@ enum GitService {
         return r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)   // git fetch reports on stderr
     }
 
-    /// Drops reflog entries and unreachable objects, then repacks. Returns bytes freed in .git.
+    /// The shared git folder (for a worktree, the main repository's), whether it sits inside `path`,
+    /// and how many worktrees use it.
+    static func gitDir(_ path: String) async -> (dir: String, inside: Bool, worktrees: Int) {
+        var dir = await git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if dir.isEmpty { dir = (path as NSString).appendingPathComponent(".git") }
+        dir = URL(fileURLWithPath: dir).standardizedFileURL.path
+        let root = URL(fileURLWithPath: path).standardizedFileURL.path
+        let wt = await git(path, ["worktree", "list", "--porcelain"]).stdout.split(separator: "\n").filter { $0.hasPrefix("worktree ") }.count
+        return (dir, dir.hasPrefix(root + "/"), max(1, wt))
+    }
+
+    /// Drops reflog entries and unreachable objects, then repacks. Returns bytes freed in the git folder.
     static func cleanUp(_ path: String) async -> Int64 {
-        let before = await duBytes((path as NSString).appendingPathComponent(".git"))
+        let dir = await gitDir(path).dir
+        let before = await duBytes(dir)
         await git(path, ["reflog", "expire", "--expire=now", "--all"])
         await git(path, ["gc", "--prune=now"])
-        let after = await duBytes((path as NSString).appendingPathComponent(".git"))
+        let after = await duBytes(dir)
         return max(0, before - after)
     }
 
@@ -270,31 +372,100 @@ enum GitService {
         return (Int64(r.stdout.split(separator: "\t").first.map(String.init) ?? "") ?? 0) * 1024
     }
 
+    static let dependencyFolders: Set<String> = ["node_modules", "bower_components", "packages", ".venv", "venv", "Pods", "vendor", ".gradle", ".yarn", ".pnpm-store"]
+    static let buildFolders: Set<String> = ["bin", "obj", "dist", "build", "out", ".next", ".nuxt", "target", "coverage", ".cache",
+                                            ".parcel-cache", ".turbo", "DerivedData", ".angular", ".svelte-kit", "TestResults"]
+
+    /// du -sk for many paths in few calls. Returns bytes per path.
+    static func duMany(_ paths: [String]) async -> [String: Int64] {
+        var out: [String: Int64] = [:]
+        let env = await environment()
+        for chunk in stride(from: 0, to: paths.count, by: 200).map({ Array(paths[$0..<min($0 + 200, paths.count)]) }) {
+            let r = await ShellCommand.run("/usr/bin/du", ["-sk"] + chunk, env: env)
+            for line in r.stdout.split(separator: "\n") {
+                let p = line.split(separator: "\t", maxSplits: 1)
+                if p.count == 2, let k = Int64(p[0]) { out[String(p[1])] = k * 1024 }
+            }
+        }
+        return out
+    }
+
+    private static func lines(_ s: String) -> [String] { s.split(separator: "\n").map(String.init).filter { !$0.isEmpty } }
+
     static func storage(_ path: String) async -> StorageReport {
         var rep = StorageReport()
+        let g = await gitDir(path)
+        let gitDir = g.dir
+        rep.gitDir = g.dir
+        rep.gitDirInside = g.inside
+        rep.worktrees = g.worktrees
+        func abs(_ rel: String) -> String { (path as NSString).appendingPathComponent(rel.hasSuffix("/") ? String(rel.dropLast()) : rel) }
+
         rep.folderBytes = await duBytes(path)
-        rep.gitBytes = await duBytes((path as NSString).appendingPathComponent(".git"))
-        let nm = (path as NSString).appendingPathComponent("node_modules")
-        if FileManager.default.fileExists(atPath: nm) { rep.nodeModulesBytes = await duBytes(nm) }
+        rep.gitBytes = await duBytes(gitDir)
+        var pack: Int64 = 0, loose: Int64 = 0
         for line in await git(path, ["count-objects", "-v"]).stdout.split(separator: "\n") {
             let kv = line.components(separatedBy: ": ")
-            guard kv.count == 2 else { continue }
-            if kv[0] == "size-pack", let k = Int64(kv[1]) { rep.packBytes = k * 1024 }
-            if kv[0] == "count", let n = Int(kv[1]) { rep.looseObjects = n }
+            guard kv.count == 2, let n = Int64(kv[1]) else { continue }
+            switch kv[0] {
+            case "size-pack": pack = n * 1024
+            case "size", "size-garbage": loose += n * 1024
+            case "count": rep.looseObjects = Int(n)
+            default: break
+            }
         }
-        // Largest files ever committed (any branch), one entry per path.
+        let lfsDir = (gitDir as NSString).appendingPathComponent("lfs")
+        let lfs = FileManager.default.fileExists(atPath: lfsDir) ? await duBytes(lfsDir) : 0
+
+        // Ignored and untracked, as git sees them (folders collapsed).
+        let ignored = lines(await git(path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory"]).stdout)
+        let untracked = lines(await git(path, ["ls-files", "--others", "--exclude-standard", "--directory"]).stdout)
+        let sizes = await duMany((ignored + untracked).map(abs))
+        var deps: [StorageReport.Item] = [], build: [StorageReport.Item] = [], other: [StorageReport.Item] = []
+        for rel in ignored {
+            let item = StorageReport.Item(path: rel, bytes: sizes[abs(rel)] ?? 0)
+            let name = (rel.hasSuffix("/") ? String(rel.dropLast()) : rel).components(separatedBy: "/").last ?? rel
+            if rel.hasSuffix("/") && dependencyFolders.contains(name) { deps.append(item) }
+            else if rel.hasSuffix("/") && buildFolders.contains(name) { build.append(item) }
+            else { other.append(item) }
+        }
+        let new = untracked.map { StorageReport.Item(path: $0, bytes: sizes[abs($0)] ?? 0) }
+        func total(_ l: [StorageReport.Item]) -> Int64 { l.reduce(0) { $0 + $1.bytes } }
+        func sorted(_ l: [StorageReport.Item]) -> [StorageReport.Item] { l.sorted { $0.bytes > $1.bytes } }
+        let outside = total(deps) + total(build) + total(other) + total(new)
+        rep.parts = [
+            .init(kind: .code, bytes: max(0, rep.folderBytes - (g.inside ? rep.gitBytes : 0) - outside)),
+            .init(kind: .history, bytes: pack),
+            .init(kind: .loose, bytes: loose),
+            .init(kind: .lfs, bytes: lfs),
+            .init(kind: .gitOther, bytes: max(0, rep.gitBytes - pack - loose - lfs)),
+            .init(kind: .dependencies, bytes: total(deps), items: sorted(deps)),
+            .init(kind: .build, bytes: total(build), items: sorted(build)),
+            .init(kind: .ignored, bytes: total(other), items: sorted(other)),
+            .init(kind: .untracked, bytes: total(new), items: sorted(new)),
+        ].filter { $0.bytes > 0 }
+
+        rep.localBranches = lines(await git(path, ["for-each-ref", "--format=%(refname)", "refs/heads"]).stdout).count
+        rep.remoteBranches = lines(await git(path, ["for-each-ref", "--format=%(refname)", "refs/remotes"]).stdout).filter { !$0.hasSuffix("/HEAD") }.count
+        rep.tags = lines(await git(path, ["tag", "-l"]).stdout).count
+
+        // Largest files ever committed (any branch), one entry per path, marked when no longer in the code.
         let objects = await git(path, ["rev-list", "--objects", "--all"]).stdout
         let sized = await git(path, ["cat-file", "--batch-check=%(objecttype) %(objectname) %(objectsize) %(rest)"], input: Data(objects.utf8)).stdout
+        let current = Set(lines(await git(path, ["ls-files"]).stdout))
         rep.historyLargest = await Task.detached {
             var best: [String: StorageReport.Item] = [:]
             for line in sized.split(separator: "\n") {
                 let p = line.split(separator: " ", maxSplits: 3).map(String.init)
                 guard p.count == 4, p[0] == "blob", let n = Int64(p[2]), n > 0 else { continue }
-                if (best[p[3]]?.bytes ?? 0) < n { best[p[3]] = .init(path: p[3], bytes: n, hash: String(p[1].prefix(9))) }
+                if (best[p[3]]?.bytes ?? 0) < n {
+                    best[p[3]] = .init(path: p[3], bytes: n, hash: String(p[1].prefix(9)), removed: !current.contains(p[3]))
+                }
             }
-            return Array(best.values.sorted { $0.bytes > $1.bytes }.prefix(30))
+            return Array(best.values.sorted { $0.bytes > $1.bytes }.prefix(25))
         }.value
-        // Largest files in the folder now, outside .git and node_modules.
+        // Largest files in the folder now, outside .git and dependency folders.
+        let skip = dependencyFolders
         rep.folderLargest = await Task.detached {
             var items: [StorageReport.Item] = []
             let root = URL(fileURLWithPath: path)
@@ -302,14 +473,84 @@ enum GitService {
             guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys) else { return [] }
             for case let url as URL in en {
                 let name = url.lastPathComponent
-                if name == ".git" || name == "node_modules" { en.skipDescendants(); continue }
+                if name == ".git" || skip.contains(name) { en.skipDescendants(); continue }
                 guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isDirectory != true else { continue }
                 let n = Int64(v.totalFileAllocatedSize ?? v.fileSize ?? 0)
-                if n > 512 * 1024 { items.append(.init(path: String(url.path.dropFirst(root.path.count + 1)), bytes: n, hash: "")) }
+                if n > 512 * 1024 { items.append(.init(path: String(url.path.dropFirst(root.path.count + 1)), bytes: n)) }
             }
-            return Array(items.sorted { $0.bytes > $1.bytes }.prefix(30))
+            return Array(items.sorted { $0.bytes > $1.bytes }.prefix(25))
         }.value
         return rep
+    }
+
+    // MARK: Safety checks
+
+    /// Commits on a local branch that are on no remote branch. 0 = everything is pushed somewhere.
+    static func unpushedCount(_ path: String, branch: String) async -> Int {
+        Int(await git(path, ["rev-list", "--count", "refs/heads/" + branch, "--not", "--remotes"]).stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    /// Commits only reachable from this remote branch (in no other branch, local or remote, or tag).
+    static func onlyHereCount(_ path: String, ref: String) async -> Int {
+        Int(await git(path, ["rev-list", "--count", ref, "--not", "--exclude=" + ref, "--all"]).stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }
+
+    // MARK: Free up space
+
+    /// Branches checked out in any worktree of this repository. Git refuses to delete them.
+    static func checkedOutBranches(_ path: String) async -> Set<String> {
+        Set(await git(path, ["worktree", "list", "--porcelain"]).stdout.split(separator: "\n")
+            .filter { $0.hasPrefix("branch refs/heads/") }.map { String($0.dropFirst("branch refs/heads/".count)) })
+    }
+
+    static func tags(_ path: String) async -> [String] { lines(await git(path, ["tag", "-l"]).stdout) }
+
+    static func deleteTags(_ path: String, _ names: [String]) async {
+        for chunk in stride(from: 0, to: names.count, by: 200).map({ Array(names[$0..<min($0 + 200, names.count)]) }) {
+            await git(path, ["tag", "-d"] + chunk)
+        }
+    }
+
+    /// Remote-tracking branches that no local branch follows, except the default branch.
+    static func unusedRemoteRefs(_ path: String) async -> [String] {
+        let tracked = Set(lines(await git(path, ["for-each-ref", "--format=%(upstream)", "refs/heads"]).stdout))
+        let head = await git(path, ["symbolic-ref", "refs/remotes/origin/HEAD"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return lines(await git(path, ["for-each-ref", "--format=%(refname)", "refs/remotes"]).stdout)
+            .filter { !$0.hasSuffix("/HEAD") && !tracked.contains($0) && $0 != head }
+    }
+
+    static func deleteRefs(_ path: String, _ refs: [String]) async {
+        let input = refs.map { "delete \($0)\n" }.joined()
+        await git(path, ["update-ref", "--stdin"], input: Data(input.utf8))
+    }
+
+    // MARK: Changes
+
+    static func changes(_ path: String) async -> [GitChange] {
+        let out = await git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).stdout
+        var list: [GitChange] = []
+        var parts = out.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)[...]
+        while let e = parts.popFirst(), e.count > 3 {
+            let code = String(e.prefix(2))
+            var old: String?
+            if code.contains("R") || code.contains("C") { old = parts.popFirst() }
+            list.append(GitChange(path: String(e.dropFirst(3)), oldPath: old, code: code))
+        }
+        return list
+    }
+
+    static func diff(_ path: String, _ c: GitChange) async -> String {
+        let r: ShellCommand.Result
+        if c.isUntracked {
+            r = await git(path, ["diff", "--no-index", "--", "/dev/null", c.path])
+        } else {
+            let hasHead = await git(path, ["rev-parse", "--verify", "--quiet", "HEAD"]).exitCode == 0
+            r = await git(path, ["diff"] + (hasHead ? ["HEAD"] : ["--cached"]) + ["--", c.path] + (c.oldPath.map { [$0] } ?? []))
+        }
+        let text = r.stdout
+        return text.count > 400_000 ? String(text.prefix(400_000)) + "\n… cut, the diff is too long to show" : text
     }
 }
 

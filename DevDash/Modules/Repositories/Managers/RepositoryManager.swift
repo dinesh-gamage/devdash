@@ -33,6 +33,8 @@ struct Repository: Codable, Identifiable, Hashable {
     var secretEnv: SecretEnv = [:]
     /// Branch names (or `prefix/*`) that can't be deleted here, on top of the global list.
     var protectedBranches: [String] = []
+    /// A .code-workspace file VS Code opens for this repo, instead of the folder.
+    var workspace: String?
     var lastScanned: Date?
 
     var isCloned: Bool {
@@ -55,7 +57,7 @@ struct Repository: Codable, Identifiable, Hashable {
         return s.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, origin, path, instructions, env, secretEnv, protectedBranches, lastScanned }
+    enum CodingKeys: String, CodingKey { case id, name, origin, path, instructions, env, secretEnv, protectedBranches, workspace, lastScanned }
 
     init(name: String, origin: String, path: String? = nil, instructions: RepoInstructions = RepoInstructions()) {
         self.name = name
@@ -77,6 +79,7 @@ struct Repository: Codable, Identifiable, Hashable {
         env = (try? c.decode([String: String].self, forKey: .env)) ?? [:]
         secretEnv = (try? c.decode(SecretEnv.self, forKey: .secretEnv)) ?? [:]
         protectedBranches = (try? c.decode([String].self, forKey: .protectedBranches)) ?? []
+        workspace = try? c.decode(String.self, forKey: .workspace)
         if name.isEmpty { name = path.map { ($0 as NSString).lastPathComponent } ?? Self.originKey(origin).components(separatedBy: "/").last ?? "repo" }
     }
 }
