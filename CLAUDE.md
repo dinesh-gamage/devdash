@@ -11,8 +11,8 @@ DevDash is a native macOS application built with SwiftUI for managing local deve
 4. **AWS Vault Profiles** - Manage aws-vault profiles and cached credential sessions
 5. **Resource Monitor** - System and DevDash CPU/memory/swap/network/disk metrics and top processes
 6. **Storage Manager** - Scan for junk, caches, large/old and duplicate files, then move them to Trash
-7. **Docker Manager** - Containers and images on two engines: Docker (Colima) and Apple Containers
-8. **Virtual Machines** - Lima VMs and Apple container machines
+7. **Containers & VMs** (`docker-manager`) - Containers and images on Docker (Colima) and Apple Containers, then Lima VMs and Apple container machines
+8. **Virtual Machines** (`vm-manager`) - hidden module (`showsInModuleList = false`): its VMs show inside Containers & VMs; kept for the vms.json backup
 9. **Route 53 Records** - Keep selected A records pointed at EC2 IPs
 10. **Settings** - Encrypted per-module backup to S3 and restore
 11. **Dashboard** - Home screen with count widgets and summary panels from each module

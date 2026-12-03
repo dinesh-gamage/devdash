@@ -10,9 +10,9 @@ import Combine
 
 struct DockerManagerModule: DevDashModule {
     let id = "docker-manager"
-    let name = "Docker Manager"
+    let name = "Containers & VMs"
     let icon = "shippingbox.fill"
-    let description = "Containers on Colima and Apple Containers"
+    let description = "Colima, Apple containers and Lima VMs"
     let accentColor = Color.blue
 
     func makeSidebarView() -> AnyView {
@@ -40,18 +40,25 @@ enum DockerSection: Identifiable, Hashable {
     case host(ContainerEngine)
     case containers(ContainerEngine)
     case images(ContainerEngine)
+    /// "Virtual Machines" heading row, then one row per VM (by VMInfo.id).
+    case vms
+    case vm(String)
 
     var id: String {
         switch self {
         case .host(let e): return "host-\(e.rawValue)"
         case .containers(let e): return "containers-\(e.rawValue)"
         case .images(let e): return "images-\(e.rawValue)"
+        case .vms: return "vms"
+        case .vm(let id): return "vm-\(id)"
         }
     }
 
-    var engine: ContainerEngine {
+    /// The container engine of the section; nil for VMs.
+    var engine: ContainerEngine? {
         switch self {
         case .host(let e), .containers(let e), .images(let e): return e
+        case .vms, .vm: return nil
         }
     }
 
@@ -122,6 +129,11 @@ class DockerManagerState: ObservableObject {
 
 struct DockerManagerSidebarView: View {
     @ObservedObject var state = DockerManagerState.shared
+    @ObservedObject var vmState = VMManagerState.shared
+
+    private var items: [DockerSection] {
+        DockerSection.all + [.vms] + vmState.manager.vms.map { .vm($0.id) }
+    }
 
     var body: some View {
         ModuleSidebarList(
@@ -136,10 +148,10 @@ struct DockerManagerSidebarView: View {
                     state.manager.exportContainers()
                 }
             ],
-            items: DockerSection.all,
+            items: items,
             emptyState: EmptyStateConfig(
                 icon: "shippingbox",
-                title: "Docker Manager",
+                title: "Containers & VMs",
                 subtitle: "Manage engines, containers, and images"
             ),
             selectedItem: Binding(
@@ -148,6 +160,18 @@ struct DockerManagerSidebarView: View {
             )
         ) { section, isSelected in
             row(section, isSelected: isSelected)
+        }
+        .task { await vmState.manager.refresh() }
+        .alertQueue(vmState.alertQueue)
+        .confirmAlert("Delete \(vmState.vmToDelete?.name ?? "VM")?", isPresented: Binding(
+            get: { vmState.vmToDelete != nil },
+            set: { if !$0 { vmState.vmToDelete = nil } }
+        ), message: "Deletes the VM and its disk. This cannot be undone.", word: "delete", action: "Delete") {
+            if let vm = vmState.vmToDelete {
+                if state.selectedSection == .vm(vm.id) { state.selectedSection = .vms }
+                Task { await vmState.manager.delete(vm) }
+            }
+            vmState.vmToDelete = nil
         }
         // Fill the counts as soon as an engine is up, not only when its page is opened.
         .task(id: runningEngines) {
@@ -207,8 +231,32 @@ struct DockerManagerSidebarView: View {
     private func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 
     private func row(_ section: DockerSection, isSelected: Bool) -> ModuleSidebarListItem {
-        let engine = section.engine
         let select = { state.selectedSection = section }
+        if case .vms = section {
+            let all = vmState.manager.vms
+            return ModuleSidebarListItem(
+                icon: .image(systemName: "desktopcomputer", color: all.contains(where: \.isRunning) ? AppTheme.statusRunning : AppTheme.statusStopped),
+                title: "Virtual Machines",
+                subtitle: vmState.manager.isLoading && all.isEmpty ? "Loading"
+                    : all.isEmpty ? "None found" : "\(all.filter(\.isRunning).count) of \(plural(all.count, "VM")) running",
+                isSelected: isSelected,
+                onTap: select
+            )
+        }
+        if case .vm(let id) = section {
+            let vm = vmState.manager.vms.first { $0.id == id }
+            let action = vm.flatMap { vmState.manager.busy[$0.id] }
+            return ModuleSidebarListItem(
+                icon: .image(systemName: vm?.provider.icon ?? "desktopcomputer",
+                             color: vm?.isRunning == true ? AppTheme.statusRunning : AppTheme.statusStopped),
+                title: vm?.name ?? id,
+                subtitle: vm.map { "\($0.provider.displayName) • \(action ?? $0.status)" } ?? "",
+                isSelected: isSelected,
+                indent: 20,
+                onTap: select
+            )
+        }
+        let engine = section.engine ?? .docker
         switch section {
         case .host:
             let running = state.isRunning(engine)
@@ -245,6 +293,8 @@ struct DockerManagerSidebarView: View {
                 indent: 20,
                 onTap: select
             )
+        case .vms, .vm:
+            fatalError("handled above")
         }
     }
 }
@@ -253,6 +303,7 @@ struct DockerManagerSidebarView: View {
 
 struct DockerManagerDetailView: View {
     @ObservedObject var state = DockerManagerState.shared
+    @ObservedObject var vmState = VMManagerState.shared
 
     var body: some View {
         if let section = state.selectedSection {
@@ -264,6 +315,14 @@ struct DockerManagerDetailView: View {
                     ContainersListDetailView(engine: engine)
                 case .images(let engine):
                     ImagesListDetailView(engine: engine)
+                case .vms:
+                    VMListDetailView()
+                case .vm(let id):
+                    if let vm = vmState.manager.vms.first(where: { $0.id == id }) {
+                        VMDetailView(vm: vm, output: vmState.manager.output(for: vm))
+                    } else {
+                        VMListDetailView()
+                    }
                 }
             }
             .id(section)  // Reset view state when switching engine

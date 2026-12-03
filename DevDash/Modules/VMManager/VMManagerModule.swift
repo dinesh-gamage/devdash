@@ -12,13 +12,15 @@ struct VMManagerModule: DevDashModule {
     let icon = "desktopcomputer"
     let description = "Lima VMs and Apple container machines"
     let accentColor = Color.blue
+    /// Shown inside Containers & VMs; kept as a module so VMs are still backed up.
+    var showsInModuleList: Bool { false }
 
     func makeSidebarView() -> AnyView {
-        AnyView(VMManagerSidebarView())
+        AnyView(EmptyView())
     }
 
     func makeDetailView() -> AnyView {
-        AnyView(VMManagerDetailView())
+        AnyView(VMListDetailView())
     }
 
     // MARK: - Backup Support
@@ -57,81 +59,61 @@ class VMManagerState: ObservableObject {
     }
 }
 
-// MARK: - Sidebar View
+// MARK: - VM list page (shown in Containers & VMs)
 
-struct VMManagerSidebarView: View {
+/// All VMs with their state; a row opens the VM page.
+struct VMListDetailView: View {
     @ObservedObject var state = VMManagerState.shared
 
     var body: some View {
-        ModuleSidebarList(
-            toolbarButtons: [
-                ToolbarButtonConfig(icon: "arrow.clockwise", help: "Refresh") {
-                    Task { await state.manager.refresh() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top, spacing: 24) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Virtual Machines").font(.title2.weight(.semibold))
+                        ChipRow(chips: [
+                            ("\(state.manager.vms.filter(\.isRunning).count) running", .green),
+                            ("\(state.manager.vms.count) total", .secondary),
+                        ])
+                        Text("Lima VMs and Apple container machines on this Mac.").font(.callout).foregroundColor(.secondary)
+                    }
+                    Spacer(minLength: 16)
+                    ActionTile("Refresh", "arrow.clockwise", disabled: state.manager.isLoading) {
+                        Task { await state.manager.refresh() }
+                    }
+                    .frame(width: 88)
                 }
-            ],
-            items: state.manager.vms,
-            emptyState: EmptyStateConfig(
-                icon: "desktopcomputer",
-                title: state.manager.isLoading ? "Loading" : "No VMs Found",
-                subtitle: "Create one with limactl or container machine create"
-            ),
-            selectedItem: $state.selectedVM,
-            searchEnabled: true,
-            searchPlaceholder: "Search VMs",
-            searchFilter: { v, t in v.name.localizedCaseInsensitiveContains(t) || v.provider.rawValue.localizedCaseInsensitiveContains(t) },
-            orderKey: "vms"
-        ) { vm, isSelected in
-            let action = state.manager.busy[vm.id]
-            return ModuleSidebarListItem(
-                icon: .image(systemName: vm.provider.icon, color: vm.isRunning ? AppTheme.statusRunning : AppTheme.statusStopped),
-                title: vm.name,
-                subtitle: "\(vm.provider.displayName) • \(action ?? vm.status)",
-                isSelected: isSelected,
-                onTap: { state.selectedVM = vm }
-            )
-        }
-        .alertQueue(state.alertQueue)
-        .confirmAlert("Delete \(state.vmToDelete?.name ?? "VM")?", isPresented: Binding(
-            get: { state.vmToDelete != nil },
-            set: { if !$0 { state.vmToDelete = nil } }
-        ), message: "Deletes the VM and its disk. This cannot be undone.", word: "delete", action: "Delete") {
-            if let vm = state.vmToDelete {
-                if state.selectedVM?.id == vm.id { state.selectedVM = nil }
-                Task { await state.manager.delete(vm) }
+                if state.manager.vms.isEmpty {
+                    Notice(state.manager.isLoading ? "Loading" : "No VMs found. Create one with limactl or container machine create.",
+                           color: .secondary, icon: "info.circle")
+                } else {
+                    InfoBox {
+                        ForEach(Array(state.manager.vms.enumerated()), id: \.element.id) { i, vm in
+                            if i > 0 { Divider() }
+                            HStack(spacing: 12) {
+                                Image(systemName: vm.provider.icon)
+                                    .foregroundColor(vm.isRunning ? AppTheme.statusRunning : AppTheme.statusStopped)
+                                    .frame(width: 18)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(vm.name).font(.callout.weight(.medium))
+                                    Text(vm.provider.displayName).font(.caption).foregroundColor(.secondary)
+                                }
+                                Spacer()
+                                ChipRow(chips: [(state.manager.busy[vm.id] ?? vm.status, vm.isRunning ? .green : .secondary)])
+                                Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .frame(minHeight: 48)
+                            .contentShape(Rectangle())
+                            .pointerStyle(.link)
+                            .onTapGesture { DockerManagerState.shared.selectedSection = .vm(vm.id) }
+                        }
+                    }
+                }
             }
-            state.vmToDelete = nil
+            .padding(.horizontal, 24).padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .task {
-            await state.manager.refresh()
-        }
-        .onAppear {
-            AppTheme.AccentColor.shared.set(.blue)
-        }
-    }
-}
-
-// MARK: - Detail View
-
-struct VMManagerDetailView: View {
-    @ObservedObject var state = VMManagerState.shared
-
-    var body: some View {
-        // Read live data from the manager, not the selection snapshot
-        if let id = state.selectedVM?.id, let vm = state.manager.vms.first(where: { $0.id == id }) {
-            VMDetailView(vm: vm, output: state.manager.output(for: vm))
-                .id(vm.id)
-        } else {
-            VStack(spacing: 10) {
-                Image(systemName: "desktopcomputer")
-                    .font(.system(size: 44))
-                    .foregroundColor(.secondary)
-                Text("Select a VM")
-                    .font(.title3.weight(.semibold))
-                Text("Pick a VM in the sidebar to start, stop or open a shell.")
-                    .font(.callout)
-                    .foregroundColor(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
+        .task { await state.manager.refresh() }
     }
 }

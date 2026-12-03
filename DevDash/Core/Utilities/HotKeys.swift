@@ -23,7 +23,6 @@ enum HotKeys {
         ("resource-monitor", kVK_ANSI_M, "M"),
         ("storage-manager", kVK_ANSI_F, "F"),
         ("docker-manager", kVK_ANSI_D, "D"),
-        ("vm-manager", kVK_ANSI_V, "V"),
         ("db-explorer", kVK_ANSI_B, "B"),
     ]
 
