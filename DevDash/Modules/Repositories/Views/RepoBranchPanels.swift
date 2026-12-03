@@ -825,6 +825,10 @@ private struct TidyUpPanel: View {
                     }
                 } label: { Label("Delete \(picked.count) Branch\(picked.count == 1 ? "" : "es")", systemImage: "trash") }
                 .buttonStyle(.borderedProminent).tint(.red).frame(maxWidth: .infinity)
+                if case .done = task {
+                    Button("Compact in Storage to Get the Space Back") { RepositoriesState.shared.openTab = "Storage" }
+                        .buttonStyle(.link).frame(maxWidth: .infinity)
+                }
                 .disabled(picked.isEmpty || task.isRunning || (!risky.isEmpty && typed != "delete"))
             }
         }

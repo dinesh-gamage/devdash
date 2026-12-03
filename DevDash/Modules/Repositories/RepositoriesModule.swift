@@ -34,6 +34,8 @@ final class RepositoriesState: ObservableObject {
     @Published var editing: Repository?
     @Published var showingRoots = false
     @Published var showingVPN = false
+    /// Asks the open repository page to switch tab (e.g. Tidy Up → Storage).
+    @Published var openTab: String?
     @Published var toDelete: Repository?
     private var forward: Any?
 

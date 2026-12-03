@@ -55,6 +55,9 @@ struct RepositoryDetailView: View {
             }
         }
         .task(id: tab) { await refresh() }
+        .onChange(of: state.openTab) { _, t in
+            if let t, let next = RepoTab(rawValue: t) { tab = next; state.openTab = nil }
+        }
         .sheet(isPresented: $showAddRemote) { AddRemoteSheet(path: repo.path ?? "") { Task { await refresh() } } }
         .alert(item: $removeRemote) { r in
             Alert(title: Text("Remove remote '\(r.name)'?"), message: Text("Only this clone forgets it. Nothing changes on the server."),
