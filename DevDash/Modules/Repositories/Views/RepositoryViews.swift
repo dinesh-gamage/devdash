@@ -371,7 +371,7 @@ struct RepositoryDetailView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: "arrow.triangle.branch").font(.title2).foregroundColor(repo.isCloned ? .cyan : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(repo.name).font(AppTheme.h1)
@@ -379,12 +379,15 @@ struct RepositoryDetailView: View {
                     .font(.callout).foregroundColor(.secondary)
             }
             Spacer()
-            if !repo.isCloned && !repo.origin.isEmpty {
-                VariantButton("Clone", icon: "square.and.arrow.down", variant: .primary) { cloneInto() }
-            }
-            VariantButton(icon: "pencil", variant: .primary, tooltip: "Edit") { state.editing = repo }
-            if repo.isCloned {
-                VariantButton(icon: "trash", variant: .danger, tooltip: "Move local folder to Trash") { confirmTrash = true }
+            HStack(spacing: 10) {
+                if !repo.isCloned && !repo.origin.isEmpty {
+                    ActionTile("Clone", "square.and.arrow.down") { cloneInto() }.frame(width: 88)
+                }
+                ActionTile("Edit", "pencil") { state.editing = repo }.frame(width: 88)
+                if repo.isCloned {
+                    ActionTile("Trash", "trash", tint: .red) { confirmTrash = true }.frame(width: 88)
+                        .tip("Move the local folder to the Trash")
+                }
             }
         }
     }
