@@ -55,7 +55,6 @@ class CredentialsManagerState: ObservableObject {
     @Published var credentialToDelete: Credential?
     @Published var showingDeleteConfirmation = false
     @Published var showingDeleteAllConfirmation = false
-    @Published var deleteAllConfirmationText = ""
 
     // Search/Filter
     @Published var searchText = ""
@@ -83,6 +82,21 @@ class CredentialsManagerState: ObservableObject {
         toastQueue.enqueue(message: "\(fieldName) copied to clipboard")
     }
 
+    /// Copies a secret. Clipboard managers skip it, and it is cleared after 30 s unless something else was copied.
+    func copySecret(_ text: String, fieldName: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        pasteboard.addTypes([concealed], owner: nil)
+        pasteboard.setData(Data(), forType: concealed)
+        let copied = pasteboard.changeCount
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+            if pasteboard.changeCount == copied { pasteboard.clearContents() }
+        }
+        toastQueue.enqueue(message: "\(fieldName) copied. Clears in 30 seconds")
+    }
+
     var filteredCredentials: [Credential] {
         manager.filtered(search: searchText, project: selectedProject, category: selectedCategory)
     }
@@ -106,7 +120,6 @@ struct CredentialsManagerSidebarView: View {
                     state.manager.exportCredentials()
                 },
                 ToolbarButtonConfig(icon: "trash", help: "Delete All Credentials") {
-                    state.deleteAllConfirmationText = ""
                     state.showingDeleteAllConfirmation = true
                 }
             ],
@@ -121,7 +134,7 @@ struct CredentialsManagerSidebarView: View {
             ),
             selectedItem: $state.selectedCredential,
             searchEnabled: true,
-            searchPlaceholder: "Search credentials...",
+            searchPlaceholder: "Search credentials",
             searchFilter: { credential, searchText in credential.matches(searchText) },
             headerContent: {
                 // Project filter, plus a category menu
@@ -147,8 +160,10 @@ struct CredentialsManagerSidebarView: View {
                             Image(systemName: state.selectedCategory == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                         }
                         .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
                         .fixedSize()
-                        .help(state.selectedCategory ?? "Filter by category")
+                        .pointerStyle(.link)
+                        .tip(state.selectedCategory ?? "Filter by category")
                     }
                     .padding(.horizontal, 12)
                     .background(Color(NSColor.controlBackgroundColor))
@@ -191,41 +206,34 @@ struct CredentialsManagerSidebarView: View {
             CredentialFormView(manager: state.manager, credential: credential)
         }
         .alertQueue(state.alertQueue)
-        .alert("Delete Credential", isPresented: $state.showingDeleteConfirmation) {
-            Button("Cancel", role: .cancel) {
+        .confirmAlert(
+            "Delete \(state.credentialToDelete.map { "'\($0.title)'" } ?? "Credential")?",
+            isPresented: $state.showingDeleteConfirmation,
+            message: "This removes it from the vault. It cannot be undone. Services, scripts and repositories that use it will stop getting its values.",
+            word: "delete",
+            action: "Delete"
+        ) {
+            if let credential = state.credentialToDelete {
+                let credentialTitle = credential.title
+                if state.selectedCredential == credential {
+                    state.selectedCredential = nil
+                }
+                state.manager.delete(credential)
+                state.toastQueue.enqueue(message: "'\(credentialTitle)' deleted")
                 state.credentialToDelete = nil
             }
-            Button("Delete", role: .destructive) {
-                if let credential = state.credentialToDelete {
-                    let credentialTitle = credential.title
-                    if state.selectedCredential == credential {
-                        state.selectedCredential = nil
-                    }
-                    state.manager.delete(credential)
-                    state.toastQueue.enqueue(message: "'\(credentialTitle)' deleted")
-                    state.credentialToDelete = nil
-                }
-            }
-        } message: {
-            if let credential = state.credentialToDelete {
-                Text("Are you sure you want to delete '\(credential.title)'? This action cannot be undone.")
-            }
         }
-        .alert("Delete All Credentials", isPresented: $state.showingDeleteAllConfirmation) {
-            TextField("Type 'confirm'", text: $state.deleteAllConfirmationText)
-            Button("Cancel", role: .cancel) {
-                state.deleteAllConfirmationText = ""
-            }
-            Button("Delete All", role: .destructive) {
-                let count = state.manager.credentials.count
-                state.selectedCredential = nil
-                state.manager.clearAll()
-                state.toastQueue.enqueue(message: "Deleted \(count) credential\(count == 1 ? "" : "s")")
-                state.deleteAllConfirmationText = ""
-            }
-            .disabled(state.deleteAllConfirmationText.lowercased() != "confirm")
-        } message: {
-            Text("This will permanently delete all \(state.manager.credentials.count) credential\(state.manager.credentials.count == 1 ? "" : "s") from the vault. Type 'confirm' to proceed.")
+        .confirmAlert(
+            "Delete All Credentials?",
+            isPresented: $state.showingDeleteAllConfirmation,
+            message: "This permanently deletes all \(state.manager.credentials.count) credential\(state.manager.credentials.count == 1 ? "" : "s") from the vault. Services, scripts and repositories that use them will stop getting their values.",
+            word: "delete",
+            action: "Delete All"
+        ) {
+            let count = state.manager.credentials.count
+            state.selectedCredential = nil
+            state.manager.clearAll()
+            state.toastQueue.enqueue(message: "Deleted \(count) credential\(count == 1 ? "" : "s")")
         }
         .onAppear {
             AppTheme.AccentColor.shared.set(.green)
@@ -281,5 +289,6 @@ struct CategoryFilterButton: View {
                 .cornerRadius(12)
         }
         .buttonStyle(.plain)
+        .pointerStyle(.link)
     }
 }

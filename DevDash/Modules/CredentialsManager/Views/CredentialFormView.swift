@@ -23,88 +23,96 @@ struct CredentialFormView: View {
             fields: [CredentialField(key: "Password", value: "", isSecret: true)]))
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(isNew ? "Add Credential" : "Edit Credential").font(AppTheme.h2)
-                Spacer()
-                Button { dismiss() } label: { Image(systemName: "xmark").foregroundColor(.secondary) }
-                    .buttonStyle(.plain)
-            }
-            .padding(20)
-            Divider()
+    private var hasLogin: Bool { draft.username?.isEmpty == false || draft.url?.isEmpty == false }
+    private var hasNotes: Bool { draft.notes?.isEmpty == false }
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    FormField(label: "Title") {
-                        TextField("e.g., Production Database", text: $draft.title).textFieldStyle(.app)
+    var body: some View {
+        SheetForm(isNew ? "Add Credential" : "Edit Credential",
+                  subtitle: "Secret fields are sealed in the vault and stay masked until revealed.",
+                  width: 720, scrolls: true) {
+            FormField(label: "Title") {
+                TextField("e.g., Production Database", text: $draft.title).textFieldStyle(.app)
+            }
+            HStack(alignment: .top, spacing: 18) {
+                FormField(label: "Project") {
+                    HStack(spacing: 8) {
+                        TextField("None", text: optional($draft.project)).textFieldStyle(.app)
+                        Menu {
+                            Button("None") { draft.project = nil }
+                            ForEach(manager.projects, id: \.self) { p in Button(p) { draft.project = p } }
+                        } label: { Image(systemName: "chevron.down") }
+                        .menuStyle(.borderlessButton)
+                        .menuIndicator(.hidden)
+                        .fixedSize()
+                        .disabled(manager.projects.isEmpty)
+                        .pointerStyle(.link)
+                        .tip("Pick a project")
                     }
-                    HStack(alignment: .top, spacing: 16) {
-                        FormField(label: "Project") {
-                            HStack(spacing: 4) {
-                                TextField("None", text: optional($draft.project)).textFieldStyle(.app)
-                                Menu {
-                                    Button("None") { draft.project = nil }
-                                    ForEach(manager.projects, id: \.self) { p in Button(p) { draft.project = p } }
-                                } label: { Image(systemName: "chevron.down") }
-                                .menuStyle(.borderlessButton)
-                                .fixedSize()
-                                .disabled(manager.projects.isEmpty)
-                            }
-                        }
-                        FormField(label: "Category") {
-                            Picker("Category", selection: $draft.category) {
-                                ForEach(CredentialCategory.all, id: \.self) { Text($0).tag($0) }
-                            }
-                            .labelsHidden()
-                        }
+                }
+                FormField(label: "Category", width: 220) {
+                    Picker(selection: $draft.category) {
+                        ForEach(CredentialCategory.all, id: \.self) { Text($0).tag($0) }
+                    } label: { EmptyView() }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+
+            fields
+
+            FoldBox("Login", summary: draft.username ?? draft.url, icon: "person", startOpen: hasLogin) {
+                Divider()
+                VStack(alignment: .leading, spacing: 14) {
+                    FormField(label: "Username") {
+                        TextField("user@example.com", text: optional($draft.username)).textFieldStyle(.app)
                     }
                     FormField(label: "URL / Server") {
                         TextField("https://example.com", text: optional($draft.url)).textFieldStyle(.app)
                     }
-                    FormField(label: "Username") {
-                        TextField("user@example.com", text: optional($draft.username)).textFieldStyle(.app)
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Fields").font(AppTheme.h3)
-                            Spacer()
-                            Button { draft.fields.append(CredentialField(key: "", value: "", isSecret: true)) } label: {
-                                Label("Add Field", systemImage: "plus.circle").font(.caption)
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                        ForEach($draft.fields) { $field in
-                            FieldRow(field: $field) { draft.fields.removeAll { $0.id == field.id } }
-                        }
-                    }
-
-                    FormField(label: "Notes") {
-                        TextEditor(text: optional($draft.notes))
-                            .frame(height: 70)
-                            .padding(4)
-                            .background(Color(NSColor.textBackgroundColor))
-                            .cornerRadius(4)
-                            .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color(NSColor.separatorColor), lineWidth: 1))
-                    }
                 }
-                .padding(20)
+                .padding(14)
             }
 
-            Divider()
-            HStack(spacing: 12) {
-                if let errorMessage { Text(errorMessage).font(.caption).foregroundColor(.red).lineLimit(2) }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isNew ? "Add" : "Save") { save() }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(draft.title.trimmingCharacters(in: .whitespaces).isEmpty)
+            FoldBox("Notes", summary: draft.notes?.components(separatedBy: .newlines).first, icon: "note.text", startOpen: hasNotes) {
+                Divider()
+                TextEditor(text: optional($draft.notes))
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 90)
+                    .padding(6)
+                    .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.18)))
+                    .padding(14)
             }
-            .padding(20)
+        } footer: {
+            if let errorMessage {
+                Text(errorMessage).font(.callout).foregroundColor(.red).lineLimit(2)
+            }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(isNew ? "Add" : "Save") { save() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(draft.title.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .frame(width: 620, height: 680)
+        .frame(minHeight: 480, idealHeight: 680)
+    }
+
+    private var fields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Fields").font(.callout.weight(.medium))
+                Text("Passwords, tokens and other values. Tick Secret to mask a value.").font(.caption).foregroundColor(.secondary)
+            }
+            ForEach($draft.fields) { $field in
+                FieldRow(field: $field) { draft.fields.removeAll { $0.id == field.id } }
+            }
+            Button { draft.fields.append(CredentialField(key: "", value: "", isSecret: true)) } label: {
+                Label("Add Field", systemImage: "plus")
+            }
+            .pointerStyle(.link)
+            .padding(.top, 2)
+        }
     }
 
     private func save() {
@@ -122,14 +130,15 @@ struct CredentialFormView: View {
     }
 }
 
+/// One field: name, value (masked when secret), reveal and generate for secrets, Secret check box, remove.
 private struct FieldRow: View {
     @Binding var field: CredentialField
     let onDelete: () -> Void
     @State private var revealed = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            TextField("Name", text: $field.key).textFieldStyle(.app).frame(width: 150)
+        HStack(spacing: 10) {
+            TextField("Name", text: $field.key).textFieldStyle(.app).frame(maxWidth: 170)
             Group {
                 if field.isSecret && !revealed {
                     SecureField("Value", text: $field.value)
@@ -140,14 +149,30 @@ private struct FieldRow: View {
             .textFieldStyle(.app)
             .font(.system(.body, design: .monospaced))
             if field.isSecret {
-                Button { revealed.toggle() } label: { Image(systemName: revealed ? "eye.slash" : "eye") }
-                    .buttonStyle(.borderless).help(revealed ? "Hide" : "Show")
-                Button { field.value = PasswordGenerator.make(); revealed = true } label: { Image(systemName: "dice") }
-                    .buttonStyle(.borderless).help("Generate a 24-character password")
+                iconButton(revealed ? "eye.slash" : "eye", tip: revealed ? "Hide" : "Show") { revealed.toggle() }
+                iconButton("dice", tip: "Generate a 24-character password") {
+                    field.value = PasswordGenerator.make()
+                    revealed = true
+                }
             }
-            Toggle("Secret", isOn: $field.isSecret).toggleStyle(.switch).controlSize(.mini)
-            Button(action: onDelete) { Image(systemName: "trash").foregroundColor(.red) }
-                .buttonStyle(.plain).help("Remove field")
+            HStack(spacing: 6) {
+                CheckBox(on: field.isSecret, size: 18)
+                Text("Secret").font(.callout)
+            }
+            .contentShape(Rectangle())
+            .pointerStyle(.link)
+            .onTapGesture { field.isSecret.toggle() }
+            .tip("Mask this value")
+            RemoveRowButton(help: "Remove field", action: onDelete)
         }
+    }
+
+    private func iconButton(_ icon: String, tip: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).foregroundColor(.secondary).frame(width: 24, height: 24).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .tip(tip)
     }
 }
