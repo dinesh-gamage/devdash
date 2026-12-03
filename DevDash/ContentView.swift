@@ -190,7 +190,7 @@ struct ContentView: View {
                 module.makeDetailView()
             } else {
                 // Dashboard/Home view
-                DashboardView(onSelectModule: { moduleId in
+                HiveView(onSelectModule: { moduleId in
                     withAnimation {
                         selectedModuleId = moduleId
                         showingModuleList = false
