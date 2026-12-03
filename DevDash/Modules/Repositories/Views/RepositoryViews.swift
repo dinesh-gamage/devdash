@@ -635,6 +635,7 @@ struct RepositoryEditor: View {
     @State private var path = ""
     @State private var envVars: [EnvVar] = []
     @State private var secretVars: [SecretVar] = []
+    @State private var groupID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -668,6 +669,17 @@ struct RepositoryEditor: View {
                         p.canChooseFiles = false
                         p.canChooseDirectories = true
                         if p.runModal() == .OK, let u = p.url { path = u.path }
+                    }
+                }
+            }
+            let groups = RepositoriesState.shared.manager.groups
+            if !groups.isEmpty {
+                FormField(label: "Group", hint: "Where it shows in the sidebar.") {
+                    HStack(spacing: 0) {
+                        SearchPicker(items: [PickItem(id: UUID?.none, title: "Ungrouped")]
+                                        + groups.map { PickItem(id: Optional($0.id), title: $0.name, detail: "\($0.repoIDs.count) repos") },
+                                     selection: $groupID, icon: "folder")
+                        Spacer(minLength: 0)
                     }
                 }
             }
@@ -708,6 +720,7 @@ struct RepositoryEditor: View {
         .frame(width: 760)
         .onAppear {
             path = repo.path ?? ""
+            groupID = RepositoriesState.shared.manager.groupID(of: repo.id)
             envVars = repo.env.keys.sorted().map { EnvVar(key: $0, value: repo.env[$0]!) }
             secretVars = repo.secretEnv.keys.sorted().map { SecretVar(name: $0, ref: repo.secretEnv[$0]!) }
         }
@@ -724,6 +737,7 @@ struct RepositoryEditor: View {
                 repo.env = Dictionary(envVars.filter { !$0.key.isEmpty }.map { ($0.key, $0.value) }) { _, b in b }
                 repo.secretEnv = Dictionary(secretVars.filter { !$0.name.isEmpty && !$0.ref.title.isEmpty }.map { ($0.name, $0.ref) }) { _, b in b }
                 RepositoriesState.shared.manager.upsert(repo)
+                RepositoriesState.shared.manager.setGroup(repo.id, groupID)
                 RepositoriesState.shared.selectedID = repo.id
                 dismiss()
             }

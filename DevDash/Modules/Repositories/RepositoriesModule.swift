@@ -78,7 +78,7 @@ struct RepositoriesSidebarView: View {
     @ObservedObject private var state = RepositoriesState.shared
 
     var body: some View {
-        ModuleSidebarList(
+        RepoSidebarList(
             toolbarButtons: [
                 ToolbarButtonConfig(icon: "plus.circle", help: "Add Repository") { state.editing = Repository(name: "", origin: "") },
                 ToolbarButtonConfig(icon: "arrow.triangle.2.circlepath", help: "Scan folders for repositories") { state.scan() },
@@ -87,34 +87,13 @@ struct RepositoriesSidebarView: View {
                 ToolbarButtonConfig(icon: "folder.badge.gearshape", help: "Folders to scan") { state.showingRoots = true },
                 ToolbarButtonConfig(icon: "lock.shield", help: "VPN for private git hosts") { state.showingVPN = true },
             ],
-            items: state.manager.repos,
             emptyState: EmptyStateConfig(
                 icon: "arrow.triangle.branch", title: "No Repositories",
                 subtitle: "Scan your folders to find the clones",
                 buttonText: "Scan", buttonIcon: "arrow.triangle.2.circlepath",
                 buttonAction: { state.scan() }
-            ),
-            selectedItem: Binding(get: { state.manager.repos.first { $0.id == state.selectedID } }, set: { state.selectedID = $0?.id }),
-            searchEnabled: true,
-            searchPlaceholder: "Search repositories...",
-            searchFilter: { r, t in
-                r.name.localizedCaseInsensitiveContains(t) || r.origin.localizedCaseInsensitiveContains(t) || (r.path ?? "").localizedCaseInsensitiveContains(t)
-            },
-            orderKey: "repositories"
-        ) { repo, isSelected in
-            ModuleSidebarListItem(
-                icon: .image(systemName: "arrow.triangle.branch", color: repo.isCloned ? .cyan : .secondary),
-                title: repo.name,
-                subtitle: repo.isCloned ? nil : "Not cloned",
-                actions: [
-                    ListItemAction(icon: "doc.on.doc", tooltip: "Copy origin") { copyToPasteboard(repo.origin) },
-                    ListItemAction(icon: "pencil", tooltip: "Edit") { state.editing = repo },
-                    ListItemAction(icon: "trash", variant: .danger, tooltip: "Remove from list") { state.toDelete = repo },
-                ],
-                isSelected: isSelected,
-                onTap: { state.selectedID = repo.id }
             )
-        }
+        )
         .overlay(alignment: .top) {
             if state.manager.isScanning {
                 HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Scanning…").font(.caption) }
