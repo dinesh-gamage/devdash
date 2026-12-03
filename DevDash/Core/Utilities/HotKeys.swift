@@ -24,6 +24,7 @@ enum HotKeys {
         ("storage-manager", kVK_ANSI_F, "F"),
         ("docker-manager", kVK_ANSI_D, "D"),
         ("db-explorer", kVK_ANSI_B, "B"),
+        ("repositories", kVK_ANSI_G, "G"),
     ]
 
     private static var actions: [UInt32: () -> Void] = [:]
