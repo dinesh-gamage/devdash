@@ -878,8 +878,7 @@ struct FetchPanel: View {
                     if n > 0 { Divider() }
                     let on = picked.contains(rm.name)
                     HStack(spacing: 10) {
-                        Image(systemName: on ? "checkmark.square.fill" : "square")
-                            .font(.body).foregroundColor(on ? .accentColor : .secondary)
+                        CheckBox(on: on)
                         Text(rm.name).font(.callout.weight(.medium))
                         Spacer(minLength: 12)
                         Text(URL(string: rm.fetchURL)?.path ?? rm.fetchURL)
