@@ -473,38 +473,50 @@ struct CheckRow<Label: View>: View {
 }
 
 /// The latest commits of a branch.
+/// Recent commits of a branch, folded until clicked.
 struct RecentCommits: View {
     let path: String
     let ref: String
     @State private var commits: [GitCommit]?
+    @State private var open = false
 
     var body: some View {
-        PanelSection("Recent commits") {
-            if let commits {
-                InfoBox {
-                    ForEach(Array(commits.enumerated()), id: \.offset) { n, c in
-                        if n > 0 { Divider() }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(c.subject).font(.callout).lineLimit(1)
-                            Text("\(c.author) · \(c.date.formatted(.relative(presentation: .named))) · \(c.hash.prefix(8))")
-                                .font(.caption).foregroundColor(.secondary).lineLimit(1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            RepositoriesState.shared.graphCommit = c.hash
-                            RepositoriesState.shared.openTab = "Graph"
-                        }
-                        .contextMenu { Button("Copy Hash") { copyToPasteboard(c.hash) } }
-                    }
-                    if commits.isEmpty { Text("No commits").foregroundColor(.secondary).padding(14) }
+        InfoBox {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Text("Recent commits").font(.callout.weight(.medium))
+                Spacer()
+                if open && commits == nil { ProgressView().controlSize(.small) }
+            }
+            .padding(.horizontal, 14).frame(minHeight: 40)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.15)) { open.toggle() }
+                if open && commits == nil {
+                    Task { commits = await GitService.log(path, refs: [ref], localOnly: false, limit: 8) }
                 }
-            } else {
-                ProgressView().controlSize(.small)
+            }
+            if open, let commits {
+                ForEach(commits) { c in
+                    Divider()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(c.subject).font(.callout).lineLimit(1)
+                        Text("\(c.author) · \(c.date.formatted(.relative(presentation: .named))) · \(c.hash.prefix(8))")
+                            .font(.caption).foregroundColor(.secondary).lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        RepositoriesState.shared.graphCommit = c.hash
+                        RepositoriesState.shared.openTab = "Graph"
+                    }
+                    .contextMenu { Button("Copy Hash") { copyToPasteboard(c.hash) } }
+                }
+                if commits.isEmpty { Divider(); Text("No commits").foregroundColor(.secondary).padding(14) }
             }
         }
-        .task(id: ref) { commits = await GitService.log(path, refs: [ref], localOnly: false, limit: 8) }
     }
 }
 
@@ -566,7 +578,7 @@ private struct LocalBranchPanel: View {
                     if remotes.count == 1 {
                         ActionTile("Push", "arrow.up", disabled: task.isRunning) { push(remotes[0]) }
                     } else if remotes.count > 1 {
-                        ActionMenuTile("Push", "arrow.up") { ForEach(remotes, id: \.self) { r in Button("To \(r)") { push(r) } } }
+                        ActionMenuTile("Push", "arrow.up", options: remotes.map { "To \($0)" }) { i in push(remotes[i]) }
                     }
                     ActionTile("Copy", "doc.on.doc") { copyToPasteboard(item.name); task = .done("Copied \(item.name)") }
                     ActionTile(prot ? "Unprotect" : "Protect", prot ? "lock.open" : "lock") { manager.setProtected(item.name, !prot, in: repo); reload() }
@@ -1257,18 +1269,45 @@ struct ActionTile: View {
     }
 }
 
-struct ActionMenuTile<Items: View>: View {
+/// A tile that opens a small list of choices. Looks the same as ActionTile.
+struct ActionMenuTile: View {
     let title: String
     let icon: String
-    @ViewBuilder let items: () -> Items
+    let options: [String]
+    let pick: (Int) -> Void
+    @State private var open = false
 
-    init(_ title: String, _ icon: String, @ViewBuilder items: @escaping () -> Items) {
-        self.title = title; self.icon = icon; self.items = items
+    init(_ title: String, _ icon: String, options: [String], pick: @escaping (Int) -> Void) {
+        self.title = title; self.icon = icon; self.options = options; self.pick = pick
     }
 
     var body: some View {
-        Menu { items() } label: { ActionTileLabel(title: title, icon: icon, tint: nil) }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        Button { open = true } label: { ActionTileLabel(title: title, icon: icon, tint: nil) }
+            .buttonStyle(.plain)
+            .popover(isPresented: $open, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { i, o in
+                        MenuRow(title: o) { open = false; pick(i) }
+                    }
+                }
+                .padding(6)
+                .frame(minWidth: 160)
+            }
+    }
+}
+
+private struct MenuRow: View {
+    let title: String
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Text(title).font(.callout)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(hover ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
+            .onTapGesture(perform: action)
     }
 }
 
