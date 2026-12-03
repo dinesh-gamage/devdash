@@ -136,41 +136,76 @@ struct RepoGraphView: View {
             || c.hash.hasPrefix(search.lowercased()) || c.refs.contains { $0.localizedCaseInsensitiveContains(search) }
     }
 
+    /// Search on the left (it is what you use most), filters grouped on the right, reload last.
     private var toolbar: some View {
-        HStack(spacing: 14) {
-            Button { showPicker.toggle() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "line.3.horizontal.decrease.circle")
-                    Text(picked.isEmpty ? "All branches" : picked.count == 1 ? picked.first! : "\(picked.count) branches").lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption2)
-                }
-            }
-            .popover(isPresented: $showPicker, arrowEdge: .bottom) {
-                BranchPicker(branches: branches, picked: $picked) { reload() }
-            }
-            .fixedSize()
-            HStack(spacing: 8) {
-                CheckBox(on: localOnly, size: 18)
-                Text("Local only")
-            }
-            .contentShape(Rectangle())
-            .pointerStyle(.link).onTapGesture { if picked.isEmpty { localOnly.toggle() } }
-            .opacity(picked.isEmpty ? 1 : 0.4)
-            .onChange(of: localOnly) { _, _ in reload() }
-            Picker("", selection: $limit) {
-                ForEach([100, 500, 2000, 5000], id: \.self) { Text("\($0) commits").tag($0) }
-            }
-            .labelsHidden().fixedSize()
-            .onChange(of: limit) { _, _ in reload() }
+        HStack(spacing: 12) {
             SearchBox(text: $search, prompt: "Find commit, author, hash", shortcut: true,
                       onMove: move, onSubmit: { if selected == nil { move(1) } }, onEscape: closePanel)
-                .frame(minWidth: 180, maxWidth: 320)
-            Spacer(minLength: 8)
-            if loading { ProgressView().controlSize(.small) }
-            VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Reload") { reload() }
+                .frame(minWidth: 220, maxWidth: 380)
+            if !search.isEmpty {
+                Text("\(rows.filter { matches($0.commit) }.count) found").font(.callout).foregroundColor(.secondary).fixedSize()
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 0) {
+                Button { showPicker.toggle() } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "arrow.triangle.branch")
+                        Text(picked.isEmpty ? "All branches" : picked.count == 1 ? picked.first! : "\(picked.count) branches")
+                            .lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 12).frame(height: 34)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).pointerStyle(.link)
+                .tip("Pick which branches to show")
+                .popover(isPresented: $showPicker, arrowEdge: .bottom) {
+                    BranchPicker(branches: branches, picked: $picked) { reload() }
+                }
+                groupDivider
+                HStack(spacing: 8) {
+                    CheckBox(on: localOnly, size: 16)
+                    Text("Local only")
+                }
+                .padding(.horizontal, 12).frame(height: 34)
+                .contentShape(Rectangle())
+                .pointerStyle(.link).onTapGesture { if picked.isEmpty { localOnly.toggle() } }
+                .opacity(picked.isEmpty ? 1 : 0.4)
+                .tip(picked.isEmpty ? "Hide remote-only branches" : "Off while branches are picked")
+                .onChange(of: localOnly) { _, _ in reload() }
+                groupDivider
+                Menu {
+                    ForEach([100, 500, 2000, 5000], id: \.self) { n in
+                        Button { limit = n } label: { if n == limit { Label("\(n) commits", systemImage: "checkmark") } else { Text("\(n) commits") } }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "clock.arrow.circlepath")
+                        Text("\(limit) commits")
+                        Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+                    }
+                    .padding(.horizontal, 12).frame(height: 34)
+                    .contentShape(Rectangle())
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .pointerStyle(.link)
+                .tip("How many commits to load")
+                .onChange(of: limit) { _, _ in reload() }
+            }
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 9))
+            .fixedSize()
+            ZStack {
+                if loading { ProgressView().controlSize(.small) }
+                else { VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Reload") { reload() } }
+            }
+            .frame(width: 34)
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.vertical, 10)
+    }
+
+    private var groupDivider: some View {
+        Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 1, height: 18)
     }
 
     private func reload() { Task { await load() } }
