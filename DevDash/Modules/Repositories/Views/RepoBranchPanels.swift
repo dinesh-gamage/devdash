@@ -611,7 +611,6 @@ private struct NewBranchPanel: View {
     let done: (String) -> Void
     @State private var start: String
     @State private var name = ""
-    @State private var search = ""
     @State private var checkout = true
     @State private var task = TaskState.idle
 
@@ -622,9 +621,13 @@ private struct NewBranchPanel: View {
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
     private var exists: Bool { branches.contains { !$0.isRemote && $0.shortName == trimmed } }
-    private var shown: [GitBranch] {
-        let list = branches.sorted { ($0.isRemote ? 1 : 0, $0.name) < ($1.isRemote ? 1 : 0, $1.name) }
-        return search.isEmpty ? list : list.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    /// Checked-out branch and the usual base branches, when they exist.
+    private var quick: [String] {
+        var out: [String] = []
+        if let c = branches.first(where: \.isCurrent) { out.append(c.name) }
+        for n in ["main", "master", "develop", "origin/main", "origin/master", "origin/develop"]
+            where branches.contains(where: { $0.name == n }) && !out.contains(n) && out.count < 4 { out.append(n) }
+        return out
     }
 
     var body: some View {
@@ -635,28 +638,15 @@ private struct NewBranchPanel: View {
                 if exists { Text("A local branch with this name exists.").font(.caption).foregroundColor(.orange) }
             }
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Start from").font(.caption).foregroundColor(.secondary)
-                    Text(start).font(.system(.callout, design: .monospaced).weight(.medium)).lineLimit(1)
-                }
-                TextField("Search branches", text: $search).textFieldStyle(.roundedBorder)
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(shown) { b in
-                            HStack(spacing: 6) {
-                                Image(systemName: b.name == start ? "largecircle.fill.circle" : "circle")
-                                    .foregroundColor(b.name == start ? .accentColor : .secondary)
-                                Text(b.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                                Spacer()
-                            }
-                            .padding(.vertical, 4).padding(.horizontal, 6)
-                            .contentShape(Rectangle())
-                            .onTapGesture { start = b.name }
-                        }
+                Text("Start from").font(.caption).foregroundColor(.secondary)
+                BranchSelector(branches: branches, selection: $start)
+                HStack(spacing: 6) {
+                    ForEach(quick, id: \.self) { q in
+                        Button(q) { start = q }
+                            .buttonStyle(.bordered).controlSize(.small)
+                            .tint(q == start ? .accentColor : nil)
                     }
                 }
-                .frame(height: 200)
-                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
             }
             Toggle("Check it out after creating", isOn: $checkout).toggleStyle(.checkbox)
             TaskStatusView(state: task)
@@ -891,6 +881,77 @@ private struct ProtectedPanel: View {
                     }
                 }
             }
+        }
+    }
+}
+
+/// One button showing the picked branch. Click: a searchable list grouped by Local and each remote, newest first.
+struct BranchSelector: View {
+    let branches: [GitBranch]
+    @Binding var selection: String
+    @State private var open = false
+    @State private var search = ""
+
+    private var groups: [(String, [GitBranch])] {
+        let match = branches.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }
+        var out: [(String, [GitBranch])] = []
+        let local = match.filter { !$0.isRemote }.sorted { $0.date > $1.date }
+        if !local.isEmpty { out.append(("Local", local)) }
+        for r in Set(match.compactMap(\.remote)).sorted() {
+            out.append((r, match.filter { $0.remote == r }.sorted { $0.date > $1.date }))
+        }
+        return out
+    }
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch").foregroundColor(.secondary)
+                Text(selection).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 8) {
+                TextField("Search branches", text: $search).textFieldStyle(.roundedBorder)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(groups, id: \.0) { title, list in
+                            Section {
+                                ForEach(list) { b in
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "checkmark").font(.caption).opacity(b.name == selection ? 1 : 0)
+                                        Text(b.remote == nil ? b.name : b.shortName).font(.system(.callout, design: .monospaced))
+                                            .lineLimit(1).truncationMode(.middle)
+                                        if b.isCurrent { Text("checked out").font(.caption2).foregroundColor(.accentColor) }
+                                        Spacer()
+                                        Text(b.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
+                                            .font(.caption2).foregroundColor(.secondary)
+                                    }
+                                    .padding(.vertical, 4).padding(.horizontal, 6)
+                                    .background(b.name == selection ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { selection = b.name; open = false; search = "" }
+                                }
+                            } header: {
+                                Text("\(title) · \(list.count)").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.vertical, 4).padding(.horizontal, 6)
+                                    .background(Color(NSColor.windowBackgroundColor))
+                            }
+                        }
+                        if groups.isEmpty { Text("No branch matches").font(.caption).foregroundColor(.secondary).padding(6) }
+                    }
+                }
+                .frame(height: 340)
+            }
+            .padding(12)
+            .frame(width: 400)
         }
     }
 }
