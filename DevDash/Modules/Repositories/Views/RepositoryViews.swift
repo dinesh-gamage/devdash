@@ -133,28 +133,26 @@ struct RepositoryDetailView: View {
             : s.ahead > 0 ? ("\(s.ahead) to push", .accentColor)
             : s.behind > 0 ? ("\(s.behind) to pull", .orange)
             : ("In sync", .green)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.branch").font(.title3).foregroundColor(.cyan)
-                Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.title2, design: .monospaced).weight(.semibold))
-                    .textSelection(.enabled)
+                Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.title3, design: .monospaced).weight(.semibold))
+                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                ChipRow(chips: [
+                    sync,
+                    s.changed + s.untracked > 0 ? ("\(s.changed + s.untracked) changes", .orange) : ("Clean", .secondary),
+                    s.stashes > 0 ? ("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", .secondary) : nil,
+                ].compactMap { $0 })
             }
-            ChipRow(chips: [
-                sync,
-                s.changed > 0 ? ("\(s.changed) changed", .orange) : nil,
-                s.untracked > 0 ? ("\(s.untracked) new", .secondary) : nil,
-                s.changed + s.untracked == 0 ? ("Clean", .secondary) : nil,
-                s.stashes > 0 ? ("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", .secondary) : nil,
-            ].compactMap { $0 })
             if let last {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(last.subject).font(.callout).lineLimit(1)
-                    Text("\(last.author) · \(last.date.formatted(.relative(presentation: .named)))")
-                        .font(.caption).foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    Image(systemName: "clock").font(.caption)
+                    Text(last.subject).lineLimit(1).truncationMode(.tail)
+                    Text("· \(last.author) · \(last.date.formatted(.relative(presentation: .named)))").lineLimit(1).layoutPriority(1)
                 }
-                .padding(.top, 4)
+                .font(.callout).foregroundColor(.secondary)
             }
         }
+        .frame(minHeight: 64)
     }
 
     private var quickActions: some View {
