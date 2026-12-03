@@ -126,7 +126,7 @@ struct StatsPanelView: View {
     // MARK: Swap, battery, disks
 
     private func swapCard(_ m: SystemMetrics) -> some View {
-        let color: Color = m.swapUsedGB > 2 ? .red : .purple
+        let color: Color = m.swapUsedGB > 2 ? .red : .blue
         return card("Swap", value: "\(gb(m.swapUsedGB)) of \(gb(m.swapTotalGB))", valueColor: m.swapUsedGB > 2 ? .red : .primary) {
             HStack(spacing: 12) {
                 Ring(fraction: m.swapUsedGB / Swift.max(1, m.swapTotalGB), color: color, line: 5) {

@@ -122,7 +122,7 @@ struct StorageScanSettingsView: View {
                     ForEach(settingsManager.settings.customPaths, id: \.self) { path in
                         HStack {
                             Image(systemName: "folder.badge.plus")
-                                .foregroundColor(.purple)
+                                .foregroundColor(.blue)
 
                             Text(path)
                                 .font(.caption)
@@ -171,7 +171,7 @@ struct StorageScanSettingsView: View {
                         .toggleStyle(.checkbox)
 
                         Image(systemName: category.icon)
-                            .foregroundColor(.purple)
+                            .foregroundColor(.blue)
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(category.name)
@@ -265,7 +265,7 @@ struct StorageScanSettingsView: View {
                             settingsManager.setDeletionMode(mode)
                         }) {
                             Image(systemName: settingsManager.settings.deletionMode == mode ? "largecircle.fill.circle" : "circle")
-                                .foregroundColor(settingsManager.settings.deletionMode == mode ? .purple : .secondary)
+                                .foregroundColor(settingsManager.settings.deletionMode == mode ? .blue : .secondary)
                         }
                         .buttonStyle(.plain)
 

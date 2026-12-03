@@ -88,7 +88,7 @@ struct AppTheme {
     static let gradientPrimary = Color.blue
 
     /// Primary gradient end color
-    static let gradientSecondary = Color.purple
+    static let gradientSecondary = Color.teal
 
     // MARK: - Typography
 

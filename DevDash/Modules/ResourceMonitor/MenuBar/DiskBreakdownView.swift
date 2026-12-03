@@ -18,7 +18,7 @@ struct DiskBreakdownView: View {
 
     /// Sizes found this session, so going back is instant.
     private static var cache: [URL: Int64] = [:]
-    private static let palette: [Color] = [.blue, .purple, .pink, .orange, .yellow, .green, .teal, .indigo]
+    private static let palette: [Color] = [.blue, .teal, .green, .orange, .yellow, .mint, .cyan, .brown]
 
     struct Entry: Identifiable {
         let id: String

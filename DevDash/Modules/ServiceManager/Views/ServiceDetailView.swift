@@ -84,7 +84,7 @@ struct ServiceDetailView: View {
         case nil: c.append(service.isRunning ? ("Running", .green) : ("Stopped", .secondary))
         }
         if let p = service.config.port { c.append((":\(p)", .accentColor)) }
-        if service.config.script != nil { c.append(("Script", .purple)) }
+        if service.config.script != nil { c.append(("Script", .secondary)) }
         if pinned { c.append(("Pinned", .secondary)) }
         if service.isRunning && showsExternal { c.append(("Outside DevDash", .orange)) }
         if !service.isRunning && service.hasPortConflict { c.append(("Port in use", .red)) }

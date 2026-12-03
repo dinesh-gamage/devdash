@@ -656,6 +656,10 @@ Approved on the Repositories module (Dec 2026). Apply it to every screen. Shared
 - Destructive actions confirm with `.confirmAlert(... word:)`: the action stays disabled until a word is typed.
 - Nothing destructive on remotes. Network actions only on a button press.
 
+**Colours**
+- Chips and accents use soft (pastel) green, blue, orange, red, grey, white or black only. Never pink, purple or
+  indigo, anywhere in the app. Keep colour sparing: neutral grey for plain facts (Script, Merge, Pinned).
+
 **Spacing**
 - Not cluttered: rows ≥ 30 pt, 14 pt padding inside boxes, 18 to 24 pt between sections. Don't leave large empty areas either.
 

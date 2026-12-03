@@ -234,7 +234,7 @@ private struct CommitRowView: View {
     let dimmed: Bool
     var compact = false
 
-    static let palette: [Color] = [.blue, .orange, .green, .pink, .purple, .teal, .yellow, .red, .mint, .indigo, .cyan, .brown]
+    static let palette: [Color] = [.blue, .orange, .green, .teal, .yellow, .red, .mint, .cyan, .brown, .gray]
 
     var body: some View {
         HStack(spacing: 10) {
@@ -444,7 +444,7 @@ private struct CommitPanel: View {
             if let info {
                 ChipRow(chips: [
                     info.isPushed ? ("On a remote", .green) : ("Not pushed", .orange),
-                    info.parents.count > 1 ? ("Merge", .purple) : nil,
+                    info.parents.count > 1 ? ("Merge", .secondary) : nil,
                 ].compactMap { $0 })
                 ActionTiles {
                     ActionTile("Copy Hash", "number") { copyToPasteboard(info.hash); task = .done("Copied \(info.hash.prefix(8))") }
@@ -557,7 +557,7 @@ private struct CommitPanel: View {
     }
 
     private func color(_ code: String) -> Color {
-        switch code { case "A": .green; case "D": .red; case "R": .purple; default: .accentColor }
+        switch code { case "A": .green; case "D": .red; case "R": .secondary; default: .accentColor }
     }
 
     private func toggle(_ file: String) {

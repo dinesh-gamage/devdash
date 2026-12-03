@@ -295,7 +295,7 @@ struct StatusLetter: View {
             case "New": ("N", .green)
             case "Added": ("A", .green)
             case "Deleted": ("D", .red)
-            case "Renamed": ("R", .purple)
+            case "Renamed": ("R", .secondary)
             case "Conflict": ("U", .orange)
             default: ("M", .accentColor)
             }

@@ -24,7 +24,7 @@ struct AuthenticationGateView: View {
                 Image(systemName: errorMessage != nil ? "exclamationmark.shield.fill" : "lock.shield.fill")
                     .font(.system(size: 60))
                     .foregroundStyle(.linearGradient(
-                        colors: errorMessage != nil ? [.red, .orange] : [.blue, .purple],
+                        colors: errorMessage != nil ? [.red, .orange] : [.blue, .teal],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ))

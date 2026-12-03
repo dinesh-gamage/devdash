@@ -135,9 +135,9 @@ struct StorageReport {
         var color: Color {
             switch self {
             case .code: .blue
-            case .history: .purple
-            case .loose: .pink
-            case .lfs: .indigo
+            case .history: .cyan
+            case .loose: .brown
+            case .lfs: .mint
             case .gitOther: .gray
             case .dependencies: .orange
             case .build: .yellow

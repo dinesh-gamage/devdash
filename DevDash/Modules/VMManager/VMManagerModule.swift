@@ -11,7 +11,7 @@ struct VMManagerModule: DevDashModule {
     let name = "Virtual Machines"
     let icon = "desktopcomputer"
     let description = "Lima VMs and Apple container machines"
-    let accentColor = Color.indigo
+    let accentColor = Color.teal
 
     func makeSidebarView() -> AnyView {
         AnyView(VMManagerSidebarView())
@@ -109,7 +109,7 @@ struct VMManagerSidebarView: View {
             await state.manager.refresh()
         }
         .onAppear {
-            AppTheme.AccentColor.shared.set(.indigo)
+            AppTheme.AccentColor.shared.set(.teal)
         }
     }
 }
