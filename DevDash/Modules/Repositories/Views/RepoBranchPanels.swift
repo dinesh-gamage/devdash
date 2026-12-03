@@ -392,47 +392,47 @@ private struct LocalBranchPanel: View {
     private var manager: RepositoryManager { RepositoriesState.shared.manager }
     private var prot: Bool { manager.isProtected(item.name, in: repo) }
 
+    private func push(_ r: String) {
+        Task { await runTask($task, "Pushing to \(r)…") { let out = try await GitService.pushBranch(path, item.name, to: r); reload(); return out.isEmpty ? "Pushed to \(r)" : out } }
+    }
+
     var body: some View {
-        SidePanel(icon: "arrow.triangle.branch", title: item.name, subtitle: item.state.text, close: close) {
-            VStack(alignment: .leading, spacing: 6) {
-                if item.isCurrent { infoLine("Status", "Checked out") }
-                infoLine("Follows", item.local?.upstream ?? "Nothing (never pushed)", mono: item.local?.upstream != nil)
-                infoLine("On remotes", item.remotes.isEmpty ? "None" : item.remotes.compactMap(\.remote).joined(separator: ", "))
-                if let unpushed { infoLine("Not pushed", unpushed == 0 ? "Every commit is on a remote" : "\(unpushed) commit\(unpushed == 1 ? "" : "s") only on this Mac") }
-                infoLine("Merged", item.isMerged ? "Yes, into \(base ?? "the default branch")" : "No")
-                infoLine("Protected", prot ? "Yes, can't be deleted here" : "No")
-            }
-            TaskStatusView(state: task)
+        SidePanel(icon: "arrow.triangle.branch", title: item.name, subtitle: item.local?.upstream.map { "Follows \($0)" } ?? "Not on a remote yet", close: close) {
+            ChipRow(chips: [
+                item.isCurrent ? ("Checked out", .accentColor) : nil,
+                prot ? ("Protected", .orange) : nil,
+                (item.state.text, item.state.color),
+                unpushed.flatMap { $0 > 0 ? ("\($0) only on this Mac", Color.orange) : nil },
+                item.isMerged ? ("Merged", .green) : nil,
+            ].compactMap { $0 })
             if let remote = deleting {
                 DeleteBox(repo: repo, item: item, remote: remote, base: base,
                           cancel: { deleting = nil },
                           done: { msg in deleting = nil; task = .done(msg); reload() })
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    PanelButton("Check Out", "arrow.right.circle", disabled: item.isCurrent || task.isRunning,
-                                note: item.isCurrent ? "Already checked out" : nil) {
-                        Task { await runTask($task, "Checking out \(item.name)…") { try await GitService.checkout(path, item.local!); reload(); return "Checked out \(item.name)" } }
-                    }
-                    PanelButton("New Branch From This", "arrow.triangle.branch") { open(.newBranch(item.name)) }
-                    ForEach(remotes, id: \.self) { r in
-                        PanelButton("Push to \(r)", "arrow.up", disabled: task.isRunning,
-                                    note: item.local?.upstream == nil ? "Also sets \(r) as the branch's upstream" : nil) {
-                            Task { await runTask($task, "Pushing to \(r)…") { let out = try await GitService.pushBranch(path, item.name, to: r); reload(); return out.isEmpty ? "Pushed to \(r)" : out } }
+                ActionTiles {
+                    if !item.isCurrent {
+                        ActionTile("Check Out", "arrow.right.circle", disabled: task.isRunning) {
+                            Task { await runTask($task, "Checking out \(item.name)…") { try await GitService.checkout(path, item.local!); reload(); return "Checked out \(item.name)" } }
                         }
                     }
-                    PanelButton("Copy Name", "doc.on.doc") { copyToPasteboard(item.name); task = .done("Copied \(item.name)") }
-                    PanelButton(prot ? "Unprotect" : "Protect", prot ? "lock.open" : "lock",
-                                note: prot ? nil : "Protected branches can't be deleted here") {
-                        manager.setProtected(item.name, !prot, in: repo); reload()
+                    ActionTile("Branch", "arrow.triangle.branch") { open(.newBranch(item.name)) }
+                    if remotes.count == 1 {
+                        ActionTile("Push", "arrow.up", disabled: task.isRunning) { push(remotes[0]) }
+                    } else if remotes.count > 1 {
+                        ActionMenuTile("Push", "arrow.up") { ForEach(remotes, id: \.self) { r in Button("To \(r)") { push(r) } } }
                     }
-                    PanelButton("Delete on This Mac…", "trash", role: .destructive, disabled: prot || item.isCurrent,
-                                note: prot ? "Protected" : item.isCurrent ? "Check out another branch first" : nil) { deleting = false }
-                    if !item.remotes.isEmpty {
-                        PanelButton("Delete on \(item.remotes.compactMap(\.remote).joined(separator: ", "))…", "xmark.icloud",
-                                    role: .destructive, disabled: prot, note: "Deletes it on the server for everyone") { deleting = true }
+                    ActionTile("Copy", "doc.on.doc") { copyToPasteboard(item.name); task = .done("Copied \(item.name)") }
+                    ActionTile(prot ? "Unprotect" : "Protect", prot ? "lock.open" : "lock") { manager.setProtected(item.name, !prot, in: repo); reload() }
+                    if !prot && !item.isCurrent {
+                        ActionTile("Delete", "trash", tint: .red) { deleting = false }
+                    }
+                    if !prot && !item.remotes.isEmpty {
+                        ActionTile("Delete Remote", "xmark.icloud", tint: .red) { deleting = true }
                     }
                 }
             }
+            TaskStatusView(state: task)
             Divider()
             RecentCommits(path: path, ref: "refs/heads/" + item.name)
         }
@@ -567,35 +567,33 @@ private struct RemoteBranchPanel: View {
         SidePanel(icon: "network", title: branch.name,
                   subtitle: "On \(branch.remote ?? "") · \(branch.date.formatted(.relative(presentation: .named)))",
                   back: back, close: close) {
-            VStack(alignment: .leading, spacing: 6) {
-                infoLine("Local copy", hasLocal ? "Yes, \(branch.shortName)" : "None")
-                infoLine("Merged", branch.isMerged ? "Yes" : "No")
-                infoLine("Protected", prot ? "Yes" : "No")
-            }
-            TaskStatusView(state: task)
+            ChipRow(chips: [
+                hasLocal ? ("Has a local copy", .accentColor) : nil,
+                branch.isMerged ? ("Merged", .green) : nil,
+                prot ? ("Protected", .orange) : nil,
+            ].compactMap { $0 })
             if deleting {
                 DeleteBox(repo: repo, item: BranchItem(name: branch.shortName, local: nil, remotes: [branch]), remote: true, base: nil,
                           cancel: { deleting = false }, done: { _ in deleting = false; reload(); back() })
             } else {
-                VStack(alignment: .leading, spacing: 8) {
-                    PanelButton(hasLocal ? "Check Out Local \(branch.shortName)" : "Check Out as a Local Branch", "arrow.right.circle",
-                                disabled: task.isRunning, note: hasLocal ? nil : "Creates \(branch.shortName) following \(branch.name)") {
+                ActionTiles {
+                    ActionTile("Check Out", "arrow.right.circle", disabled: task.isRunning) {
                         Task { await runTask($task, "Checking out…") { try await GitService.checkout(path, branch); reload(); return "Checked out \(branch.shortName)" } }
                     }
-                    PanelButton("Create Local Branch Only", "plus.square", disabled: hasLocal || task.isRunning,
-                                note: hasLocal ? "A local branch already exists" : "Stays on the current branch") {
-                        Task { await runTask($task, "Creating…") { try await GitService.createLocal(path, from: branch); reload(); return "Created \(branch.shortName)" } }
+                    if !hasLocal {
+                        ActionTile("Make Local", "plus.square", disabled: task.isRunning) {
+                            Task { await runTask($task, "Creating…") { try await GitService.createLocal(path, from: branch); reload(); return "Created local \(branch.shortName)" } }
+                        }
                     }
-                    PanelButton("Look Around Without a Branch", "eye", disabled: task.isRunning,
-                                note: "Checks out its commit (detached). Good for testing; commits here need a new branch") {
-                        Task { await runTask($task, "Checking out…") { try await GitService.checkoutDetached(path, branch); reload(); return "Now on \(branch.name) (detached)" } }
+                    ActionTile("Look Around", "eye", disabled: task.isRunning) {
+                        Task { await runTask($task, "Checking out…") { try await GitService.checkoutDetached(path, branch); reload(); return "Now on \(branch.name) without a branch" } }
                     }
-                    PanelButton("New Branch From This", "arrow.triangle.branch") { open(.newBranch(branch.name)) }
-                    PanelButton("Copy Name", "doc.on.doc") { copyToPasteboard(branch.name); task = .done("Copied \(branch.name)") }
-                    PanelButton("Delete on \(branch.remote ?? "remote")…", "xmark.icloud", role: .destructive, disabled: prot,
-                                note: prot ? "Protected" : "Deletes it on the server for everyone") { deleting = true }
+                    ActionTile("Branch", "arrow.triangle.branch") { open(.newBranch(branch.name)) }
+                    ActionTile("Copy", "doc.on.doc") { copyToPasteboard(branch.name); task = .done("Copied \(branch.name)") }
+                    if !prot { ActionTile("Delete", "xmark.icloud", tint: .red) { deleting = true } }
                 }
             }
+            TaskStatusView(state: task)
             Divider()
             RecentCommits(path: path, ref: branch.ref)
         }
@@ -966,5 +964,81 @@ struct BranchSelector: View {
             .padding(12)
             .frame(width: 400)
         }
+    }
+}
+
+/// Small coloured status chips.
+struct ChipRow: View {
+    let chips: [(String, Color)]
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(chips.enumerated()), id: \.offset) { _, c in
+                Text(c.0).font(.caption.weight(.medium)).foregroundColor(c.1)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(c.1.opacity(0.13), in: Capsule())
+            }
+        }
+    }
+}
+
+/// A wrapping row of action tiles.
+struct ActionTiles<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76, maximum: 96), spacing: 8)], alignment: .leading, spacing: 8) { content() }
+    }
+}
+
+/// Icon with a short label under it.
+struct ActionTile: View {
+    let title: String
+    let icon: String
+    var tint: Color?
+    var disabled = false
+    let action: () -> Void
+
+    init(_ title: String, _ icon: String, tint: Color? = nil, disabled: Bool = false, action: @escaping () -> Void) {
+        self.title = title; self.icon = icon; self.tint = tint; self.disabled = disabled; self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) { ActionTileLabel(title: title, icon: icon, tint: tint) }
+            .buttonStyle(.plain)
+            .disabled(disabled)
+            .opacity(disabled ? 0.4 : 1)
+    }
+}
+
+struct ActionMenuTile<Items: View>: View {
+    let title: String
+    let icon: String
+    @ViewBuilder let items: () -> Items
+
+    init(_ title: String, _ icon: String, @ViewBuilder items: @escaping () -> Items) {
+        self.title = title; self.icon = icon; self.items = items
+    }
+
+    var body: some View {
+        Menu { items() } label: { ActionTileLabel(title: title, icon: icon, tint: nil) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden)
+    }
+}
+
+private struct ActionTileLabel: View {
+    let title: String
+    let icon: String
+    let tint: Color?
+    @State private var hover = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: icon).font(.system(size: 16)).frame(height: 20)
+            Text(title).font(.caption2).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .foregroundColor(tint ?? .primary)
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .background((tint ?? .primary).opacity(hover ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
     }
 }
