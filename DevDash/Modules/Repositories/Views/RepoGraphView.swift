@@ -368,7 +368,7 @@ private struct CommitPanel: View {
                     }
                 }
                 let branchCount = info.localBranches.count + info.remoteBranches.count + info.tags.count
-                FoldBox("Branches with this commit", count: branchCount) {
+                FoldBox("Branches with this commit", count: branchCount, startOpen: true) {
                     if branchCount == 0 { Divider(); Text("None").foregroundColor(.secondary).padding(14) }
                     if !info.localBranches.isEmpty { Divider(); names("This Mac", info.localBranches) }
                     if !info.remoteBranches.isEmpty { Divider(); names("Remotes", info.remoteBranches) }
