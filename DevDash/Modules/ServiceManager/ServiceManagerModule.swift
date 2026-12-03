@@ -127,24 +127,15 @@ struct ServiceManagerSidebarView: View {
             JSONEditorView(manager: state.manager)
         }
         .alertQueue(state.alertQueue)
-        .alert("Delete Service", isPresented: $state.showingDeleteConfirmation) {
-            Button("Cancel", role: .cancel) {
-                state.serviceToDelete = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let service = state.serviceToDelete {
-                    let serviceName = service.config.name
-                    if state.selectedService?.id == service.id {
-                        state.selectedService = nil
-                    }
-                    state.manager.deleteService(id: service.id)
-                    state.toastQueue.enqueue(message: "'\(serviceName)' deleted")
-                    state.serviceToDelete = nil
-                }
-            }
-        } message: {
+        .confirmAlert("Delete \(state.serviceToDelete?.config.name ?? "Service")?", isPresented: $state.showingDeleteConfirmation,
+                      message: "Removes it from DevDash. Its folder and files stay. Stop it first if it is running.",
+                      word: "delete", action: "Delete") {
             if let service = state.serviceToDelete {
-                Text("Are you sure you want to delete '\(service.config.name)'? This action cannot be undone.")
+                let serviceName = service.config.name
+                if state.selectedService?.id == service.id { state.selectedService = nil }
+                state.manager.deleteService(id: service.id)
+                state.toastQueue.enqueue(message: "'\(serviceName)' deleted")
+                state.serviceToDelete = nil
             }
         }
         .onAppear {

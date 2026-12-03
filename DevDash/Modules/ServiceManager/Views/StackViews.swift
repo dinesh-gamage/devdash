@@ -115,80 +115,117 @@ struct StackDetailView: View {
     var body: some View {
         if let stack = manager.stack(stackID), let info = manager.infos.first(where: { $0.id == stackID }) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "square.stack.3d.up.fill").font(.title2).foregroundColor(info.status.color)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(stack.name).font(AppTheme.h1)
-                            Text(info.status.label + (info.status.isWorking ? "" : " · \(info.running)/\(info.total)"))
-                                .font(.callout).foregroundColor(.secondary)
+                VStack(alignment: .leading, spacing: 22) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: 24) {
+                            summary(stack, info).fixedSize()
+                            Spacer(minLength: 16)
+                            HStack(spacing: 10) { tiles(stack, info) }
                         }
-                        Spacer()
-                        StackActionButtons(info: info)
-                        VariantButton(icon: info.isPinned ? "pin.slash" : "pin", variant: .primary,
-                                      tooltip: info.isPinned ? "Unpin from Controls" : "Pin to Controls (menu bar panel)") {
-                            manager.setPinned(stack.id, !info.isPinned)
-                        }
-                        VariantButton(icon: "pencil", variant: .primary, tooltip: "Edit") { state.stackToEdit = stack }
-                        VariantButton(icon: "trash", variant: .danger, tooltip: "Delete") { confirmDelete = true }
-                    }
-                    idleLine(stack, info)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Members, in start order").font(.caption.weight(.semibold)).foregroundColor(.secondary).padding(.bottom, 6)
-                        ForEach(Array(stack.members.enumerated()), id: \.offset) { i, m in
-                            memberRow(i, m)
-                            if i < stack.members.count - 1 { Divider() }
+                        VStack(alignment: .leading, spacing: 18) {
+                            summary(stack, info)
+                            FlowLayout(spacing: 10) { tiles(stack, info) }
                         }
                     }
-                    .padding(12)
-                    .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Members").font(.callout.weight(.semibold))
+                            Text("in start order").font(.callout).foregroundColor(.secondary)
+                        }
+                        InfoBox {
+                            ForEach(Array(stack.members.enumerated()), id: \.offset) { i, m in
+                                if i > 0 { Divider().padding(.leading, 44) }
+                                memberRow(i, m)
+                            }
+                        }
+                    }
                     Text("Stopping skips members that another running stack also uses. Colima stops once no container is left on it.")
                         .font(.caption).foregroundColor(.secondary)
                 }
-                .padding(24)
+                .padding(.horizontal, 24).padding(.vertical, 20)
             }
-            .alert("Delete Stack", isPresented: $confirmDelete) {
-                Button("Cancel", role: .cancel) {}
-                Button("Delete", role: .destructive) {
-                    state.selectedStackID = nil
-                    manager.delete(stack.id)
-                }
-            } message: {
-                Text("Delete '\(stack.name)'? Its services are kept.")
+            .confirmAlert("Delete \(stack.name)?", isPresented: $confirmDelete,
+                          message: "Deletes the stack only. Its services and containers are kept.",
+                          word: "delete", action: "Delete") {
+                state.selectedStackID = nil
+                manager.delete(stack.id)
             }
         } else {
             Text("Stack not found").foregroundColor(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func idleLine(_ stack: Stack, _ info: StackInfo) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: "moon.zzz").foregroundColor(.secondary)
-            if let min = stack.idleMinutes {
-                Text("Stops after \(min) min without use" + (stack.activityScript.map { ". In use while \($0) says so" } ?? "") + ".")
-                if let at = info.stopsAt, info.status != .down {
-                    Text("Next check after").foregroundColor(.secondary)
-                    Text(at, style: .time).foregroundColor(.secondary)
-                }
-            } else {
-                Text("Never stops on its own.")
+    private func summary(_ stack: Stack, _ info: StackInfo) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "square.stack.3d.up.fill").foregroundColor(info.status.color)
+                Text(stack.name).font(.title2.weight(.semibold)).lineLimit(1)
+            }
+            ChipRow(chips: [
+                (info.status.label, info.status.isWorking ? .orange : info.status == .up ? .green : info.status == .partial ? .orange : .secondary),
+                ("\(info.running)/\(info.total) running", .secondary),
+                info.isPinned ? ("Pinned", .secondary) : nil,
+            ].compactMap { $0 })
+            idleLine(stack, info)
+        }
+    }
+
+    @ViewBuilder
+    private func tiles(_ stack: Stack, _ info: StackInfo) -> some View {
+        if info.status.isWorking {
+            ProgressView().controlSize(.small).frame(width: 88, height: 52)
+        } else if info.status == .down {
+            tile("Start", "play.fill", tint: .accentColor) { Task { await manager.up(stack.id) } }
+        } else {
+            tile("Stop", "stop.fill", tint: .red) { Task { await manager.down(stack.id) } }
+            tile("Restart", "arrow.clockwise") { Task { await manager.restart(stack.id) } }
+            if info.status == .partial {
+                tile("Start Rest", "play.fill", tint: .accentColor) { Task { await manager.up(stack.id) } }
             }
         }
-        .font(.callout)
+        tile(info.isPinned ? "Unpin" : "Pin", info.isPinned ? "pin.slash" : "pin") { manager.setPinned(stack.id, !info.isPinned) }
+        tile("Edit", "pencil") { state.stackToEdit = stack }
+        tile("Delete", "trash", tint: .red) { confirmDelete = true }
+    }
+
+    private func tile(_ title: String, _ icon: String, tint: Color? = nil, _ action: @escaping () -> Void) -> some View {
+        ActionTile(title, icon, tint: tint, action: action).frame(width: 88)
+    }
+
+    private func idleLine(_ stack: Stack, _ info: StackInfo) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "moon.zzz")
+            if let min = stack.idleMinutes {
+                Text("Stops after \(min) min without use" + (stack.activityScript.map { ", in use while \($0) says so" } ?? ""))
+                if let at = info.stopsAt, info.status != .down {
+                    Text("· next check")
+                    Text(at, style: .time)
+                }
+            } else {
+                Text("Never stops on its own")
+            }
+        }
+        .font(.callout).foregroundColor(.secondary)
     }
 
     private func memberRow(_ i: Int, _ m: StackMember) -> some View {
         let running = manager.isRunning(m)
-        return HStack(spacing: 10) {
-            Text("\(i + 1)").font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 18)
-            Circle().fill(running ? AppTheme.statusRunning : AppTheme.statusStopped).frame(width: 8, height: 8)
-            Image(systemName: { if case .engine = m { "shippingbox" } else { "gearshape" } }()).foregroundColor(.secondary)
-            Text(manager.name(of: m))
+        let isService: Bool = { if case .service = m { true } else { false } }()
+        return HStack(spacing: 12) {
+            Text("\(i + 1)").font(.callout.monospacedDigit()).foregroundColor(.secondary).frame(width: 18)
+            Image(systemName: isService ? "gearshape" : "shippingbox").foregroundColor(.secondary).frame(width: 18)
+            Text(manager.name(of: m)).font(.callout)
             Spacer()
-            Text(running ? "Running" : "Stopped").font(.caption).foregroundColor(.secondary)
+            HStack(spacing: 6) {
+                Circle().fill(running ? AppTheme.statusRunning : AppTheme.statusStopped).frame(width: 8, height: 8)
+                Text(running ? "Running" : "Stopped").font(.callout).foregroundColor(.secondary)
+            }
+            Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary).opacity(isService ? 1 : 0)
         }
-        .padding(.vertical, 6)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
         .contentShape(Rectangle())
+        .pointerStyle(isService ? .link : nil)
         .onTapGesture {
             if case .service(let id) = m, let rt = ServiceManagerState.shared.manager.getRuntime(id: id) {
                 state.selectedService = rt
@@ -209,71 +246,109 @@ struct StackEditorView: View {
     private var isNew: Bool { StackManager.shared.stack(stack.id) == nil }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField("Name", text: $stack.name)
-                    Toggle("Show in the menu bar Controls tab", isOn: Binding(get: { stack.pinned == true }, set: { stack.pinned = $0 ? true : nil }))
+        SheetForm(isNew ? "New Stack" : "Edit Stack", subtitle: "Services and engines that start and stop together.", width: 700, scrolls: true) {
+            FormField(label: "Name") { TextField("iviva", text: $stack.name).textFieldStyle(.app) }
+            InfoBox {
+                CheckRow(on: stack.pinned == true, toggle: { stack.pinned = stack.pinned == true ? nil : true }) {
+                    Text("Show in the menu bar Controls tab"); Spacer(minLength: 0)
                 }
-                Section("Members, in start order") {
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Members").font(.callout.weight(.semibold))
+                    Text("in start order. Stop runs in reverse.").font(.callout).foregroundColor(.secondary)
+                }
+                InfoBox {
+                    if stack.members.isEmpty { Text("No members yet").foregroundColor(.secondary).padding(14) }
                     ForEach(Array(stack.members.enumerated()), id: \.offset) { i, m in
-                        HStack {
-                            Text("\(i + 1).").foregroundColor(.secondary).monospacedDigit()
+                        if i > 0 { Divider() }
+                        HStack(spacing: 10) {
+                            Text("\(i + 1)").font(.callout.monospacedDigit()).foregroundColor(.secondary).frame(width: 18)
+                            Image(systemName: { if case .engine = m { "shippingbox" } else { "gearshape" } }()).foregroundColor(.secondary)
                             Text(StackManager.shared.name(of: m))
                             Spacer()
-                            Button { move(i, -1) } label: { Image(systemName: "arrow.up") }.disabled(i == 0)
-                            Button { move(i, 1) } label: { Image(systemName: "arrow.down") }.disabled(i == stack.members.count - 1)
-                            Button { stack.members.remove(at: i) } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
+                            moveButton("arrow.up", "Move up", disabled: i == 0) { move(i, -1) }
+                            moveButton("arrow.down", "Move down", disabled: i == stack.members.count - 1) { move(i, 1) }
+                            RemoveRowButton { stack.members.remove(at: i) }
                         }
-                        .buttonStyle(.borderless)
+                        .padding(.horizontal, 14).padding(.vertical, 6)
                     }
-                    Menu("Add Member") {
-                        Section("Engines") {
-                            ForEach(ContainerEngine.allCases) { e in
-                                Button(e.hostName) { stack.members.append(.engine(e.rawValue)) }
-                                    .disabled(stack.members.contains(.engine(e.rawValue)))
-                            }
-                        }
-                        Section("Services") {
-                            ForEach(services.manager.servicesList) { s in
-                                Button(s.name) { stack.members.append(.service(s.id)) }
-                                    .disabled(stack.members.contains(.service(s.id)))
-                            }
-                        }
-                    }
-                    Toggle("Stop the engine when the stack stops and no container is left on it", isOn: $stack.stopEngineWhenEmpty)
                 }
-                Section("Auto-stop") {
-                    Picker("Stop when idle for", selection: $stack.idleMinutes) {
-                        Text("Never").tag(Int?.none)
-                        Text("15 min").tag(Optional(15))
-                        Text("30 min").tag(Optional(30))
-                        Text("60 min").tag(Optional(60))
+                Menu {
+                    Section("Engines") {
+                        ForEach(ContainerEngine.allCases) { e in
+                            Button(e.hostName) { stack.members.append(.engine(e.rawValue)) }
+                                .disabled(stack.members.contains(.engine(e.rawValue)))
+                        }
                     }
-                    Picker("In use while this script exits 0", selection: $stack.activityScript) {
-                        Text("None (idle once the time is up)").tag(String?.none)
-                        ForEach(library.all) { Text($0.name).tag(Optional($0.name)) }
+                    Section("Services") {
+                        ForEach(services.manager.servicesList) { s in
+                            Button(s.name) { stack.members.append(.service(s.id)) }
+                                .disabled(stack.members.contains(.service(s.id)))
+                        }
+                    }
+                } label: { Label("Add Member", systemImage: "plus") }
+                .fixedSize()
+                InfoBox {
+                    CheckRow(on: stack.stopEngineWhenEmpty, toggle: { stack.stopEngineWhenEmpty.toggle() }) {
+                        Text("Stop the engine when the stack stops and no container is left on it"); Spacer(minLength: 0)
+                    }
+                }
+            }
+            FoldBox("Auto-stop", startOpen: stack.idleMinutes != nil) {
+                Divider()
+                VStack(alignment: .leading, spacing: 16) {
+                    FormField(label: "Stop when idle for") {
+                        HStack {
+                            Picker(selection: $stack.idleMinutes) {
+                                Text("Never").tag(Int?.none)
+                                Text("15 min").tag(Optional(15))
+                                Text("30 min").tag(Optional(30))
+                                Text("60 min").tag(Optional(60))
+                            } label: { EmptyView() }
+                            .labelsHidden().fixedSize()
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    FormField(label: "In use while this script exits 0", hint: "Checked every 5 minutes while the stack is up. The script gets $DEVDASH_IDLE_MIN.") {
+                        HStack {
+                            Picker(selection: $stack.activityScript) {
+                                Text("None (idle once the time is up)").tag(String?.none)
+                                ForEach(library.all) { Text($0.name).tag(Optional($0.name)) }
+                            } label: { EmptyView() }
+                            .labelsHidden().fixedSize()
+                            Spacer(minLength: 0)
+                        }
                     }
                     .disabled(stack.idleMinutes == nil)
-                    Text("Checked every 5 minutes while the stack is up. The script gets $DEVDASH_IDLE_MIN.")
-                        .font(.caption).foregroundColor(.secondary)
+                    .opacity(stack.idleMinutes == nil ? 0.5 : 1)
                 }
+                .padding(14)
             }
-            .formStyle(.grouped)
-            .navigationTitle(isNew ? "New Stack" : "Edit Stack")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        stack.name = stack.name.trimmingCharacters(in: .whitespaces)
-                        StackManager.shared.upsert(stack)
-                        dismiss()
-                    }
-                    .disabled(stack.name.trimmingCharacters(in: .whitespaces).isEmpty || stack.members.isEmpty)
-                }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") {
+                stack.name = stack.name.trimmingCharacters(in: .whitespaces)
+                StackManager.shared.upsert(stack)
+                dismiss()
             }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(stack.name.trimmingCharacters(in: .whitespaces).isEmpty || stack.members.isEmpty)
         }
-        .frame(minWidth: 520, minHeight: 560)
+        .frame(minHeight: 520, idealHeight: 700)
+    }
+
+    private func moveButton(_ icon: String, _ tip: String, disabled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundColor(.secondary)
+                .frame(width: 34, height: 34)
+                .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).pointerStyle(.link).tip(tip)
+        .disabled(disabled).opacity(disabled ? 0.35 : 1)
     }
 
     private func move(_ i: Int, _ by: Int) {
