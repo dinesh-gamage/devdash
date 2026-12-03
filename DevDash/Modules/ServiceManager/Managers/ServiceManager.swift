@@ -79,14 +79,17 @@ class ServiceManager: ObservableObject {
                 command: runtime.config.command,
                 isPinned: runtime.config.pinned == true
             )
-        }.sorted { $0.name < $1.name }
+        }.sorted { $0.isPinned != $1.isPinned ? $0.isPinned : $0.name < $1.name }   // pinned first, then by name
         let pinned = servicesList.filter(\.isPinned)
         if pinned != pinnedList { pinnedList = pinned }
     }
 
     /// Subscribe to runtime changes to auto-refresh list
     private func subscribeToRuntime(_ runtime: ServiceRuntime) {
+        // objectWillChange fires before the new value is set. Refresh on the next main loop turn, after it is set,
+        // or the list (and the menu bar Controls tab) shows the old state until the next change.
         runtime.objectWillChange
+            .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.refreshServicesList()
             }
@@ -133,12 +136,8 @@ class ServiceManager: ObservableObject {
         toastQueue?.enqueue(message: "'\(runtime.config.name)' \(pinned ? "pinned to" : "removed from") Controls")
     }
 
-    func deleteService(at offsets: IndexSet) {
-        let sortedServices = runtimes.values.sorted { $0.config.name < $1.config.name }
-        for index in offsets {
-            let service = sortedServices[index]
-            runtimes.removeValue(forKey: service.id)
-        }
+    func deleteService(id: UUID) {
+        runtimes.removeValue(forKey: id)
         saveServices()
         refreshServicesList()
     }

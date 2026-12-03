@@ -125,7 +125,7 @@ struct ModuleSidebarListItem: View {
                 Text(title)
                     .font(AppTheme.h3)
                     .lineLimit(1)
-                    .truncationMode(.tail)   // with many hover buttons the name shortens instead of wrapping letter by letter
+                    .truncationMode(.tail)
 
                 if let subtitle = subtitle {
                     Text(subtitle)
@@ -137,12 +137,13 @@ struct ModuleSidebarListItem: View {
 
             Spacer()
 
-            // Badge (hidden while the action buttons show, to leave room for the name)
-            if let badge = badge, !(isHovering && !actions.isEmpty) {
+            // Badge
+            if let badge = badge {
                 badge
             }
-
-            // Action buttons (only render when hovering)
+        }
+        // Action buttons float over the end of the row on hover, so the row never changes size.
+        .overlay(alignment: .trailing) {
             if !actions.isEmpty && isHovering {
                 HStack(spacing: AppTheme.actionButtonSpacing) {
                     ForEach(actions.indices, id: \.self) { index in
@@ -155,6 +156,16 @@ struct ModuleSidebarListItem: View {
                     }
                 }
                 .fixedSize()
+                .padding(.leading, 24)
+                .background {
+                    // Same colour as the hovered row, faded in on the left so the label slides under it.
+                    ZStack {
+                        Color(NSColor.controlBackgroundColor)
+                        accentColor.current.opacity(AppTheme.itemSelectedBackground)
+                    }
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)],
+                                         startPoint: .leading, endPoint: .trailing))
+                }
             }
         }
         .help(title)
@@ -187,8 +198,13 @@ struct ModuleSidebarList<Item: Identifiable, HeaderContent: View>: View {
     let searchFilter: ((Item, String) -> Bool)?
     let headerContent: (() -> HeaderContent)?
     let itemContent: (Item, Bool) -> ModuleSidebarListItem
+    /// Set to let the user drag rows into their own order, saved under this key. Leave nil for nested lists.
+    var orderKey: String? = nil
+    /// Sorts before the saved order (lower first), e.g. pinned services on top.
+    var orderGroup: ((Item) -> Int)? = nil
 
     @State private var searchText = ""
+    @ObservedObject private var order = SidebarOrder.shared
 
     init(
         toolbarButtons: [ToolbarButtonConfig],
@@ -199,8 +215,12 @@ struct ModuleSidebarList<Item: Identifiable, HeaderContent: View>: View {
         searchPlaceholder: String = "Search...",
         searchFilter: ((Item, String) -> Bool)? = nil,
         @ViewBuilder headerContent: @escaping () -> HeaderContent,
+        orderKey: String? = nil,
+        orderGroup: ((Item) -> Int)? = nil,
         itemContent: @escaping (Item, Bool) -> ModuleSidebarListItem
     ) {
+        self.orderKey = orderKey
+        self.orderGroup = orderGroup
         self.toolbarButtons = toolbarButtons
         self.items = items
         self.emptyState = emptyState
@@ -213,11 +233,14 @@ struct ModuleSidebarList<Item: Identifiable, HeaderContent: View>: View {
     }
 
     var filteredItems: [Item] {
-        if searchEnabled, !searchText.isEmpty, let filter = searchFilter {
-            return items.filter { filter($0, searchText) }
+        let shown = orderKey.map { order.sorted(items, key: $0, group: orderGroup) } ?? items
+        if isSearching, let filter = searchFilter {
+            return shown.filter { filter($0, searchText) }
         }
-        return items
+        return shown
     }
+
+    private var isSearching: Bool { searchEnabled && !searchText.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -300,10 +323,15 @@ struct ModuleSidebarList<Item: Identifiable, HeaderContent: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 // List
+                let shown = filteredItems
                 List {
-                    ForEach(filteredItems) { item in
+                    ForEach(shown) { item in
                         itemContent(item, selectedItem.wrappedValue?.id as? Item.ID == item.id)
                     }
+                    // Drag to reorder. Off while searching: a filtered list can't place rows among hidden ones.
+                    .onMove(perform: orderKey == nil || isSearching ? nil : { from, to in
+                        if let key = orderKey { order.move(shown, key: key, from: from, to: to) }
+                    })
                 }
                 .listStyle(.plain)
                 .id(AppTheme.AccentColor.shared.current)
@@ -323,8 +351,12 @@ extension ModuleSidebarList where HeaderContent == EmptyView {
         searchEnabled: Bool = false,
         searchPlaceholder: String = "Search...",
         searchFilter: ((Item, String) -> Bool)? = nil,
+        orderKey: String? = nil,
+        orderGroup: ((Item) -> Int)? = nil,
         itemContent: @escaping (Item, Bool) -> ModuleSidebarListItem
     ) {
+        self.orderKey = orderKey
+        self.orderGroup = orderGroup
         self.toolbarButtons = toolbarButtons
         self.items = items
         self.emptyState = emptyState

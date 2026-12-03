@@ -75,7 +75,8 @@ struct VMManagerSidebarView: View {
                 title: state.manager.isLoading ? "Loading..." : "No VMs Found",
                 subtitle: "Create one with limactl or container machine create"
             ),
-            selectedItem: $state.selectedVM
+            selectedItem: $state.selectedVM,
+            orderKey: "vms"
         ) { vm, isSelected in
             let action = state.manager.busy[vm.id]
             return ModuleSidebarListItem(

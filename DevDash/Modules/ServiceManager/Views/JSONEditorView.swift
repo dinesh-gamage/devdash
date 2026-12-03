@@ -114,9 +114,7 @@ struct JSONEditorView: View {
         let idsToRemove = existingIds.subtracting(newIds)
 
         for idToRemove in idsToRemove {
-            if let index = manager.servicesList.firstIndex(where: { $0.id == idToRemove }) {
-                manager.deleteService(at: IndexSet(integer: index))
-            }
+            manager.deleteService(id: idToRemove)
         }
 
         dismiss()

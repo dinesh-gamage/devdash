@@ -123,7 +123,9 @@ struct ServiceManagerSidebarView: View {
                 serviceInfo.name.localizedCaseInsensitiveContains(searchText) ||
                 serviceInfo.command.localizedCaseInsensitiveContains(searchText) ||
                 serviceInfo.workingDirectory.localizedCaseInsensitiveContains(searchText)
-            }
+            },
+            orderKey: "services",
+            orderGroup: { $0.isPinned ? 0 : 1 }
         ) { serviceInfo, isSelected in
             // Build actions array based on service state
             var actions: [ListItemAction] = []
@@ -201,14 +203,13 @@ struct ServiceManagerSidebarView: View {
                 state.serviceToDelete = nil
             }
             Button("Delete", role: .destructive) {
-                if let service = state.serviceToDelete,
-                   let index = state.manager.servicesList.firstIndex(where: { $0.id == service.id }) {
+                if let service = state.serviceToDelete {
                     let serviceName = service.config.name
                     // Clear selection if deleting selected service
                     if state.selectedService?.id == service.id {
                         state.selectedService = nil
                     }
-                    state.manager.deleteService(at: IndexSet(integer: index))
+                    state.manager.deleteService(id: service.id)
                     state.toastQueue.enqueue(message: "'\(serviceName)' deleted")
                     state.serviceToDelete = nil
                 }

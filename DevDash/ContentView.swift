@@ -9,6 +9,7 @@ import SwiftUI
 
 struct ContentView: View {
     @ObservedObject var registry = ModuleRegistry.shared
+    @ObservedObject private var order = SidebarOrder.shared
     // Layout is remembered across launches (UserDefaults).
     @AppStorage("layout.selectedModuleId") private var selectedModuleId: String?
     @AppStorage("layout.showingModuleList") private var showingModuleList = true
@@ -87,20 +88,24 @@ struct ContentView: View {
                     // Show module list
                     VStack(spacing: 0) {
                         List {
+                            let modules = order.sorted(registry.modules.filter { $0.id != "settings" }.map(ModuleRow.init), key: "modules")
                             Section("Modules") {
-                                ForEach(registry.modules.filter { $0.id != "settings" }, id: \.id) { module in
-                                    Button(action: {
-                                        withAnimation {
-                                            selectedModuleId = module.id
-                                            showingModuleList = false
+                                ForEach(modules) { row in
+                                    let module = row.module
+                                    // A tap gesture, not a Button: a Button takes the mouse-down and blocks drag to reorder.
+                                    ModuleListItem(module: module)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            withAnimation {
+                                                selectedModuleId = module.id
+                                                showingModuleList = false
+                                            }
                                         }
-                                    }) {
-                                        ModuleListItem(module: module)
-                                    }
-                                    .buttonStyle(.plain)
                                     .help(HotKeys.label(for: module.id).map { "\(module.name)  \($0)" } ?? module.name)
                                     .listRowSeparator(.hidden)
                                 }
+                                // Drag modules into your own order. Saved by id (SidebarOrder).
+                                .onMove { order.move(modules, key: "modules", from: $0, to: $1) }
                             }
                         }
                         .listStyle(.plain)
@@ -362,4 +367,10 @@ struct ShortcutBadge: View {
                 .help("Opens from any app")
         }
     }
+}
+
+/// A module in the module list, so it can be ordered by id.
+private struct ModuleRow: Identifiable {
+    let module: any DevDashModule
+    var id: String { module.id }
 }

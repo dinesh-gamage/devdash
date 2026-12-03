@@ -97,7 +97,8 @@ struct Route53ManagerSidebarView: View {
                 buttonIcon: "plus",
                 buttonAction: { state.showingAddZone = true }
             ),
-            selectedItem: $state.selectedZone
+            selectedItem: $state.selectedZone,
+            orderKey: "route53Zones"
         ) { zone, isSelected in
             ModuleSidebarListItem(
                 icon: .none,

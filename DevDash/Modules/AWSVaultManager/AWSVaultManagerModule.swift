@@ -146,7 +146,8 @@ struct AWSVaultManagerSidebarView: View {
                 buttonIcon: "plus",
                 buttonAction: { state.showingAddProfile = true }
             ),
-            selectedItem: $state.selectedProfile
+            selectedItem: $state.selectedProfile,
+            orderKey: "awsVaultProfiles"
         ) { profile, isSelected in
             return ModuleSidebarListItem(
                 icon: .image(systemName: "key.horizontal.fill", color: .accentColor),

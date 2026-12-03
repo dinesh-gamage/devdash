@@ -101,7 +101,7 @@ Key components in `Modules/ServiceManager/`:
 - Input: output that ends without a newline and goes quiet shows a prompt sheet. The answer goes to stdin.
 - Passwords: every service process gets `Askpass.environment` (`Core/Utilities/Askpass.swift`). A `sudo` wrapper first on PATH adds `-A`, and `SUDO_ASKPASS`/`SSH_ASKPASS` show a macOS dialog. DevDash never sees the password.
 - Real-time log parsing for errors/warnings with stack trace detection
-- **Pinned services** (`ServiceConfig.pinned`): the pin button in the list adds a service to the **Controls** card at the top of the menu bar panel (`Views/ServiceControlsCard.swift`), one on/off switch each. The card reads `ServiceManager.pinnedList`, which only publishes when a pinned service changes. It stays locked until the Touch ID login. Example: "Keep Awake" = `caffeinate -dimsu -w $PPID` (stops when DevDash quits).
+- **Pinned services** (`ServiceConfig.pinned`): the pin button in the list adds a service to the **Controls** tab of the menu bar panel (`Views/ServiceControlsView.swift`), one card each with status and Start/Stop/Restart. It reads `ServiceManager.pinnedList`, which only publishes when a pinned service changes. It stays locked until the Touch ID login. Example: "Keep Awake" = `caffeinate -dimsu -w $PPID` (stops when DevDash quits).
 
 **Managers/ServiceManager.swift**:
 - **ServiceManager**: Data layer handling persistence (UserDefaults), import/export (JSON), CRUD operations
@@ -537,6 +537,7 @@ Before committing any state management changes:
 - **ErrorWarningListView**: Shared error/warning list display
 - **ModuleDetailHeader**: Standard header for module detail views
 - **ModuleSidebarList**: Reusable sidebar list with toolbar
+  - Pass `orderKey` to let the user drag rows into their own order (`Core/Utilities/SidebarOrder.swift`, UserDefaults `sidebarOrder.<key>`). Each order is read once and cached; it only changes on a drag. `orderGroup` sorts first (pinned services). Leave it off for nested lists (Docker). The module list uses key `modules`.
 - **CommandOutputView / OutputSlideOver**: Show a command's output log (`CommandOutputViewModel`)
 - **DashboardCard, StatCard**: Dashboard widget building blocks
 - **AuthenticationGateView**: Biometric lock screen

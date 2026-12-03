@@ -18,13 +18,34 @@ struct StatsPanelView: View {
     @State private var battery: BatteryInfo?
     @State private var volumes: [VolumeInfo] = []
     @State private var breakdown: VolumeInfo?
+    @AppStorage("menuBar.panelTab") private var tab: Tab = .readings
     private let tick = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
+
+    enum Tab: String, CaseIterable { case readings = "Readings", controls = "Controls" }
 
     var body: some View {
         if let v = breakdown {
             DiskBreakdownView(volume: v) { breakdown = nil }
         } else {
-            cards
+            VStack(spacing: 0) {
+                HStack {
+                    Picker("", selection: $tab) {
+                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .fixedSize()
+                    Spacer()
+                    Button(action: onClose) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .buttonStyle(.plain)
+                }
+                .padding([.horizontal, .top], 14)
+                .padding(.bottom, 4)
+                switch tab {
+                case .readings: cards
+                case .controls: ServiceControlsView()
+                }
+            }
         }
     }
 
@@ -32,13 +53,6 @@ struct StatsPanelView: View {
         let m = monitor.history.last
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text("System").font(.headline)
-                    Spacer()
-                    Button(action: onClose) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                        .buttonStyle(.plain)
-                }
-                ServiceControlsCard()
                 if let m {
                     card("CPU", value: percent(m.cpuUsagePercent)) {
                         spark(\.cpuUsagePercent, max: 100, color: .blue)
@@ -74,6 +88,7 @@ struct StatsPanelView: View {
 
     /// Process lists are the costly part, so they only refresh while the panel is open.
     private func refresh() {
+        guard tab == .readings else { return }
         battery = BatteryInfo.read()
         volumes = VolumeInfo.all()
         topCPU = monitor.getTopProcesses(sortBy: .cpu, limit: 5)

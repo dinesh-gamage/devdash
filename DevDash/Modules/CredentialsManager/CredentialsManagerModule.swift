@@ -157,7 +157,8 @@ struct CredentialsManagerSidebarView: View {
                     }
                     Divider()
                 }
-            }
+            },
+            orderKey: "credentials"
         ) { credential, isSelected in
             let subtitle = [credential.project, credential.username]
                 .compactMap { $0 }

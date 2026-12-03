@@ -123,7 +123,8 @@ struct EC2ManagerSidebarView: View {
                 buttonIcon: "plus",
                 buttonAction: { state.showingAddGroup = true }
             ),
-            selectedItem: $state.selectedGroup
+            selectedItem: $state.selectedGroup,
+            orderKey: "ec2Groups"
         ) { group, isSelected in
             let recentCount = group.instances.filter { $0.lastKnownIP != nil && $0.fetchError == nil }.count
 

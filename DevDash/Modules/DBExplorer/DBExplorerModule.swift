@@ -91,7 +91,8 @@ struct DBExplorerSidebarView: View {
                 buttonIcon: "plus",
                 buttonAction: { state.showingAdd = true }
             ),
-            selectedItem: $state.selected
+            selectedItem: $state.selected,
+            orderKey: "dbConnections"
         ) { connection, isSelected in
             ModuleSidebarListItem(
                 icon: .image(systemName: "cylinder.split.1x2.fill", color: .accentColor),
