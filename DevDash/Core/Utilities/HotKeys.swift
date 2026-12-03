@@ -14,6 +14,8 @@ enum HotKeys {
     /// ⌥D brings DevDash forward. ⇧⌥ + letter opens a module. ⌥Space toggles the stats panel (StatusItemController).
     static let devDash = (key: kVK_ANSI_D, mods: optionKey)
     static let moduleMods = shiftKey | optionKey
+    /// ⌥J opens or closes a Jarvis conversation from any app.
+    static let jarvis = (key: kVK_ANSI_J, mods: optionKey)
     static let modules: [(id: String, key: Int, label: String)] = [
         ("service-manager", kVK_ANSI_S, "S"),
         ("ec2-manager", kVK_ANSI_E, "E"),
@@ -25,6 +27,7 @@ enum HotKeys {
         ("docker-manager", kVK_ANSI_D, "D"),
         ("db-explorer", kVK_ANSI_B, "B"),
         ("repositories", kVK_ANSI_G, "G"),
+        ("jarvis", kVK_ANSI_J, "J"),
     ]
 
     private static var actions: [UInt32: () -> Void] = [:]
@@ -34,6 +37,7 @@ enum HotKeys {
     /// Registers DevDash's and every module's shortcut. Call once at launch.
     static func registerAppShortcuts() {
         register(id: 100, key: devDash.key, mods: devDash.mods) { showMainWindow() }
+        register(id: 101, key: jarvis.key, mods: jarvis.mods) { JarvisSession.shared.toggle() }
         for (i, m) in modules.enumerated() {
             register(id: 200 + UInt32(i), key: m.key, mods: moduleMods) { open(module: m.id) }
         }

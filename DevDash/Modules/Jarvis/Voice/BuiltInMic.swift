@@ -1,0 +1,81 @@
+//
+//  BuiltInMic.swift
+//  DevDash
+//
+//  Reads the Mac's own microphone even when another mic (earbuds, a headset) is the system default.
+//  Uses AVCaptureSession, which can pick a device directly, unlike AVAudioEngine's input.
+//  Delivers mono Float32 buffers at 48 kHz. Same Microphone permission as the rest of Jarvis.
+//  Why: Bluetooth earbud mics send little or no sound to Mac apps, and opening them drops the earbuds into
+//  low-quality call mode. With the built-in mic, the earbuds stay in high-quality playback.
+//
+
+import AVFoundation
+import CoreAudio
+
+nonisolated final class BuiltInMic: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    static let rate: Double = 48_000
+    let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: BuiltInMic.rate, channels: 1, interleaved: false)!
+
+    private let session = AVCaptureSession()
+    private let queue = DispatchQueue(label: "jarvis.builtin-mic")
+    private let onBuffer: @Sendable (AVAudioPCMBuffer) -> Void
+
+    init(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void) {
+        self.onBuffer = onBuffer
+    }
+
+    /// The Mac's own microphone, if it has one.
+    static var device: AVCaptureDevice? {
+        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
+            .first { $0.transportType == Int32(bitPattern: kAudioDeviceTransportTypeBuiltIn) }
+    }
+
+    /// True when the system's default input is something other than the built-in mic.
+    static var defaultIsOther: Bool {
+        guard let builtIn = device, let def = AVCaptureDevice.default(for: .audio) else { return false }
+        return def.uniqueID != builtIn.uniqueID
+    }
+
+    func start() throws {
+        guard let dev = Self.device else {
+            throw NSError(domain: "Jarvis", code: 10, userInfo: [NSLocalizedDescriptionKey: "This Mac has no built-in microphone."])
+        }
+        let input = try AVCaptureDeviceInput(device: dev)
+        let output = AVCaptureAudioDataOutput()
+        output.audioSettings = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: Self.rate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsNonInterleaved: true,
+        ]
+        output.setSampleBufferDelegate(self, queue: queue)
+        session.beginConfiguration()
+        guard session.canAddInput(input), session.canAddOutput(output) else {
+            session.commitConfiguration()
+            throw NSError(domain: "Jarvis", code: 11, userInfo: [NSLocalizedDescriptionKey: "Couldn't open the built-in microphone."])
+        }
+        session.addInput(input)
+        session.addOutput(output)
+        session.commitConfiguration()
+        session.startRunning()
+        JarvisLog.write("mic", "built-in mic capture started (\(dev.localizedName))")
+    }
+
+    func stop() {
+        if session.isRunning { session.stopRunning() }
+        for i in session.inputs { session.removeInput(i) }
+        for o in session.outputs { session.removeOutput(o) }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let frames = AVAudioFrameCount(CMSampleBufferGetNumSamples(sample))
+        guard frames > 0, let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
+        buf.frameLength = frames
+        let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: 0, frameCount: Int32(frames),
+                                                                  into: buf.mutableAudioBufferList)
+        guard status == noErr else { return }
+        onBuffer(buf)
+    }
+}

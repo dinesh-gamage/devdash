@@ -14,6 +14,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             HotKeys.registerAppShortcuts()
             StatusItemController.shared.apply()
+            WakeListener.shared.apply()   // "Hey Jarvis", only if turned on and already allowed
         }
         ControlServer.shared.start()
         // Once a day, 5 minutes after launch: measure what fills the disk, at low priority, for Disk Usage.
@@ -111,6 +112,7 @@ struct DevDashApp: App {
         registry.register(DBExplorerModule())
         registry.register(ScriptsModule())
         registry.register(RepositoriesModule())
+        registry.register(JarvisModule())
 
         // Register Settings module
         registry.register(SettingsModule())
