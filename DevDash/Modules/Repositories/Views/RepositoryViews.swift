@@ -45,6 +45,13 @@ struct RepositoryDetailView: View {
                         }
                     }
                         .pickerStyle(.segmented).labelsHidden().fixedSize()
+                        .background {
+                            // Cmd-1 … Cmd-5 switch tabs.
+                            ForEach(Array(RepoTab.allCases.enumerated()), id: \.offset) { i, t in
+                                Button("") { tab = t }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
+                                    .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+                            }
+                        }
                 }
             }
             .padding(.horizontal, 24)

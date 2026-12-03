@@ -111,11 +111,23 @@ struct RepoChangesView: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
                 Divider()
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(ChangeNode.flatten(changes, collapsed: collapsed)) { node($0) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(ChangeNode.flatten(changes, collapsed: collapsed)) { node($0).id($0.id) }
+                        }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 4)
+                    // Up/Down: next file. Space: include it in the commit or not.
+                    .listKeys(move: moveFile, space: {
+                        guard let c = selected else { return }
+                        if included.contains(c.path) { included.remove(c.path) } else { included.insert(c.path) }
+                    })
+                    .onChange(of: selected?.id) { _, _ in
+                        if let id = ChangeNode.flatten(changes, collapsed: collapsed).first(where: { $0.change?.id == selected?.id })?.id {
+                            proxy.scrollTo(id)
+                        }
+                    }
                 }
                 .overlay { if loading { ProgressView() } else if changes.isEmpty { Text("Working tree is clean").foregroundColor(.secondary) } }
                 Divider()
@@ -227,6 +239,12 @@ struct RepoChangesView: View {
         } catch { state.alertQueue.enqueue(title: "Commit Failed", message: error.localizedDescription) }
         busy = nil
         await load()
+    }
+
+    private func moveFile(_ by: Int) {
+        let files = ChangeNode.flatten(changes, collapsed: collapsed).compactMap(\.change)
+        let i = selected.flatMap { s in files.firstIndex { $0.id == s.id } }
+        if let j = stepIndex(i, by: by, count: files.count) { select(files[j]) }
     }
 
     private func select(_ c: GitChange?) {

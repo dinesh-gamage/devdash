@@ -36,6 +36,7 @@ struct RepoBranchesView: View {
     @State private var base: String?
     @State private var filter = ""
     @State private var panel: BranchPanel?
+    @State private var openGroups: Set<String> = ["Checked out"]
 
     private var manager: RepositoryManager { state.manager }
     private var path: String { repo.path ?? "" }
@@ -119,7 +120,7 @@ struct RepoBranchesView: View {
                 task("Pull", "arrow.down", .pull)
                 task("Push", "arrow.up", .push)
                 task("Fetch", "arrow.down.circle", .fetch)
-                task("Tidy Up", "sparkles", .tidy)
+                task("Tidy Up", "paintbrush", .tidy)
                 task("Remotes", "network", .remotes)
                 task("Protected", "lock", .protected)
     }
@@ -143,31 +144,53 @@ struct RepoBranchesView: View {
 
     // MARK: List
 
+    private var groups: [(Group, [BranchItem])] {
+        Group.allCases.map { g in (g, local.filter { group(of: $0) == g }) }.filter { !$0.1.isEmpty }
+    }
+
+    private func isOpen(_ g: Group) -> Bool { !filter.isEmpty || openGroups.contains(g.rawValue) }
+
+    /// Rows in open groups, top to bottom: what Up/Down walk through.
+    private var visibleRows: [BranchItem] { groups.filter { isOpen($0.0) }.flatMap(\.1) }
+
+    private var selectedName: String? { if case .local(let n) = panel { n } else { nil } }
+
+    private func move(_ by: Int) {
+        let rows = visibleRows
+        let i = selectedName.flatMap { n in rows.firstIndex { $0.name == n } }
+        if let j = stepIndex(i, by: by, count: rows.count) { open(.local(rows[j].name)) }
+    }
+
     private var list: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                VStack(alignment: .leading, spacing: 12) {
-                    SearchBox(text: $filter, prompt: "Find a branch")
-                    VStack(alignment: .leading, spacing: 0) {
-                        let groups = Group.allCases.map { g in (g, local.filter { group(of: $0) == g }) }.filter { !$0.1.isEmpty }
-                        ForEach(Array(groups.enumerated()), id: \.offset) { n, pair in
-                            if n > 0 { Divider() }
-                            FoldSection(title: pair.0.rawValue, count: pair.1.count, startOpen: pair.0 == .current || !filter.isEmpty) {
-                                ForEach(pair.1) { row($0) }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    header
+                    VStack(alignment: .leading, spacing: 12) {
+                        SearchBox(text: $filter, prompt: "Find a branch", shortcut: true,
+                                  onMove: move, onSubmit: { if panel == nil { move(1) } }, onEscape: { open(nil) })
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(groups.enumerated()), id: \.offset) { n, pair in
+                                if n > 0 { Divider() }
+                                FoldSection(title: pair.0.rawValue, count: pair.1.count,
+                                            isOpen: Binding(get: { isOpen(pair.0) },
+                                                            set: { if $0 { openGroups.insert(pair.0.rawValue) } else { openGroups.remove(pair.0.rawValue) } })) {
+                                    ForEach(pair.1) { row($0).id($0.name) }
+                                }
+                                .padding(.horizontal, 10).padding(.vertical, 12)
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 10)
-                            .id(pair.0.rawValue + filter.isEmpty.description)
+                            if local.isEmpty {
+                                Text(items.isEmpty ? "Loading…" : "No local branch matches").foregroundColor(.secondary).padding(14)
+                            }
                         }
-                        if local.isEmpty {
-                            Text(items.isEmpty ? "Loading…" : "No local branch matches").foregroundColor(.secondary).padding(14)
-                        }
+                        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 12))
                 }
+                .padding(28)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(28)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .listKeys(move: move, enter: { if panel == nil { move(1) } }, escape: { open(nil) })
+            .onChange(of: selectedName) { _, n in if let n { withAnimation { proxy.scrollTo(n, anchor: .center) } } }
         }
     }
 
@@ -183,7 +206,7 @@ struct RepoBranchesView: View {
                 .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 70, alignment: .trailing)
             Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary.opacity(selected ? 1 : 0.4))
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, 10)
         .padding(.horizontal, 10)
         .background(selected ? Color.accentColor.opacity(0.18) : .clear,
                     in: RoundedRectangle(cornerRadius: 6))
@@ -253,27 +276,39 @@ struct FoldSection<Content: View>: View {
     let title: String
     let count: Int
     @ViewBuilder let content: () -> Content
-    @State private var open: Bool
+    @State private var localOpen: Bool
+    private var binding: Binding<Bool>?
 
     init(title: String, count: Int, startOpen: Bool, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title
-        self.count = count
-        self.content = content
-        _open = State(initialValue: startOpen)
+        self.title = title; self.count = count; self.content = content
+        _localOpen = State(initialValue: startOpen)
     }
+
+    init(title: String, count: Int, isOpen: Binding<Bool>, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.count = count; self.content = content
+        _localOpen = State(initialValue: isOpen.wrappedValue)
+        binding = isOpen
+    }
+
+    private var open: Bool { binding?.wrappedValue ?? localOpen }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } } label: {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    if let binding { binding.wrappedValue.toggle() } else { localOpen.toggle() }
+                }
+            } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 90 : 0))
                     Text(title).font(.callout.weight(.semibold))
                     Text("\(count)").font(.caption).foregroundColor(.secondary)
+                    Spacer()
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if open { VStack(alignment: .leading, spacing: 0) { content() } }
+            if open { VStack(alignment: .leading, spacing: 2) { content() } .padding(.top, 4) }
         }
     }
 }
@@ -437,22 +472,111 @@ struct Notice: View {
     }
 }
 
-/// Search field in a soft rounded box, with a clear button.
+/// Search field in a soft rounded box. Esc clears it (then calls onEscape).
+/// Up/Down and Return go to onMove/onSubmit, so a list can be driven while typing.
+/// shortcut: Cmd-F focuses it. Give it to one box per screen.
 struct SearchBox: View {
     @Binding var text: String
     let prompt: String
+    var shortcut = false
+    var autoFocus = false
+    var onMove: ((Int) -> Void)?
+    var onSubmit: (() -> Void)?
+    var onEscape: (() -> Void)?
+    @FocusState private var focused: Bool
+
+    init(text: Binding<String>, prompt: String, shortcut: Bool = false, autoFocus: Bool = false,
+         onMove: ((Int) -> Void)? = nil, onSubmit: (() -> Void)? = nil, onEscape: (() -> Void)? = nil) {
+        _text = text; self.prompt = prompt; self.shortcut = shortcut; self.autoFocus = autoFocus
+        self.onMove = onMove; self.onSubmit = onSubmit; self.onEscape = onEscape
+    }
+
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundColor(.secondary)
-            TextField(prompt, text: $text).textFieldStyle(.plain)
+            TextField(prompt, text: $text).textFieldStyle(.plain).font(.body)
+                .focused($focused)
+                .onSubmit { onSubmit?() }
+                .onKeyPress(.downArrow) { guard let onMove else { return .ignored }; onMove(1); return .handled }
+                .onKeyPress(.upArrow) { guard let onMove else { return .ignored }; onMove(-1); return .handled }
+                .onKeyPress(.escape) {
+                    if !text.isEmpty { text = ""; return .handled }
+                    if let onEscape { onEscape(); return .handled }
+                    focused = false
+                    return .handled
+                }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
                     .buttonStyle(.plain)
+            } else if shortcut && !focused {
+                KeyHint("⌘F")
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(focused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5))
+        .background {
+            if shortcut {
+                Button("") { focused = true }.keyboardShortcut("f", modifiers: .command)
+                    .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
+        .onAppear { if autoFocus { DispatchQueue.main.async { focused = true } } }
     }
+}
+
+/// A text input that looks like one: field background, border, accent border when focused.
+struct InputField: View {
+    let prompt: String
+    @Binding var text: String
+    var mono = false
+    @FocusState private var focused: Bool
+
+    init(_ prompt: String, text: Binding<String>, mono: Bool = false) {
+        self.prompt = prompt; _text = text; self.mono = mono
+    }
+
+    var body: some View {
+        TextField(prompt, text: $text)
+            .textFieldStyle(.plain)
+            .font(mono ? .system(.body, design: .monospaced) : .body)
+            .focused($focused)
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7)
+                .stroke(focused ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: focused ? 1.5 : 1))
+    }
+}
+
+/// A small key-cap label, e.g. "⌘F".
+struct KeyHint: View {
+    let keys: String
+    init(_ keys: String) { self.keys = keys }
+    var body: some View {
+        Text(keys).font(.caption.monospaced()).foregroundColor(.secondary)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 4))
+    }
+}
+
+extension View {
+    /// Keyboard on a list: Up/Down move, Return opens, Esc closes. The list takes focus when clicked.
+    func listKeys(move: @escaping (Int) -> Void, enter: (() -> Void)? = nil, escape: (() -> Void)? = nil,
+                  space: (() -> Void)? = nil) -> some View {
+        self.focusable().focusEffectDisabled()
+            .onKeyPress(.upArrow) { move(-1); return .handled }
+            .onKeyPress(.downArrow) { move(1); return .handled }
+            .onKeyPress(.return) { guard let enter else { return .ignored }; enter(); return .handled }
+            .onKeyPress(.escape) { guard let escape else { return .ignored }; escape(); return .handled }
+            .onKeyPress(.space) { guard let space else { return .ignored }; space(); return .handled }
+    }
+}
+
+/// Next index after moving `by` in a list of `count`, starting from `from` (nil = before the start).
+func stepIndex(_ from: Int?, by: Int, count: Int) -> Int? {
+    guard count > 0 else { return nil }
+    guard let from else { return by > 0 ? 0 : count - 1 }
+    return min(max(from + by, 0), count - 1)
 }
 
 /// A clickable row with a CheckBox.
@@ -659,6 +783,7 @@ private struct RemoteListPanel: View {
     let select: (GitBranch) -> Void
     @AppStorage("repositories.remotePanel.remote") private var remote = ""
     @State private var search = ""
+    @State private var cursor: Int?
 
     private var current: String { remotes.contains { $0.name == remote } ? remote : remotes.first?.name ?? "" }
     private var shown: [GitBranch] {
@@ -670,14 +795,20 @@ private struct RemoteListPanel: View {
         SidePanel(icon: "network", title: "Remote branches",
                   subtitle: "As of the last fetch. Click one for its actions.", close: close) {
             if remotes.count > 1 {
-                Picker("", selection: Binding(get: { current }, set: { remote = $0 })) { ForEach(remotes) { Text($0.name).tag($0.name) } }
-                    .pickerStyle(.segmented).labelsHidden()
+                Picker("", selection: Binding(get: { current }, set: { remote = $0; cursor = nil })) {
+                    ForEach(remotes) { r in Text("\(r.name)  \(branches.filter { $0.remote == r.name }.count)").tag(r.name) }
+                }
+                .pickerStyle(.segmented).labelsHidden()
             }
-            SearchBox(text: $search, prompt: "Search \(current)")
-            PanelSection("\(shown.count) branch\(shown.count == 1 ? "" : "es") on \(current)") {
+            SearchBox(text: $search, prompt: "Search \(current)", autoFocus: true,
+                      onMove: { cursor = stepIndex(cursor, by: $0, count: shown.count) },
+                      onSubmit: { if let c = cursor, shown.indices.contains(c) { select(shown[c]) } else if let f = shown.first { select(f) } },
+                      onEscape: close)
+                .onChange(of: search) { _, _ in cursor = nil }
+            PanelSection(search.isEmpty ? "Newest first" : "\(shown.count) match\(shown.count == 1 ? "" : "es")") {
                 InfoBox {
-                    ForEach(shown) { b in
-                        if b.name != shown.first?.name { Divider() }
+                    ForEach(Array(shown.enumerated()), id: \.element.name) { i, b in
+                        if i > 0 { Divider() }
                         HStack(spacing: 8) {
                             Text(b.shortName).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                             if localNames.contains(b.shortName) { ChipRow(chips: [("local", .accentColor)]) }
@@ -686,7 +817,8 @@ private struct RemoteListPanel: View {
                                 .font(.caption.monospacedDigit()).foregroundColor(.secondary)
                             Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary.opacity(0.5))
                         }
-                        .padding(.horizontal, 14).frame(minHeight: 36)
+                        .padding(.horizontal, 14).frame(minHeight: 42)
+                        .background(cursor == i ? Color.accentColor.opacity(0.18) : .clear)
                         .contentShape(Rectangle())
                         .onTapGesture { select(b) }
                     }
@@ -778,8 +910,7 @@ private struct NewBranchPanel: View {
             InfoBox {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Name").font(.callout).foregroundColor(.secondary)
-                    TextField("feature/LPVR-1234-short-name", text: $name)
-                        .textFieldStyle(.plain).font(.system(.body, design: .monospaced))
+                    InputField("feature/LPVR-1234-short-name", text: $name, mono: true)
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 Divider()
@@ -1011,7 +1142,7 @@ private struct TidyUpPanel: View {
     private var risky: [String] { picked.filter { (unpushed[$0] ?? 0) > 0 }.sorted() }
 
     var body: some View {
-        SidePanel(icon: "sparkles", color: .orange, title: "Tidy up branches",
+        SidePanel(icon: "paintbrush", color: .orange, title: "Tidy up branches",
                   subtitle: "Merged into \(base ?? "the default branch") or deleted on the remote. Protected and checked-out branches are skipped.",
                   close: close) {
             if !loaded { ProgressView().frame(maxWidth: .infinity) }
@@ -1120,6 +1251,7 @@ private struct ProtectedPanel: View {
 }
 
 /// One button showing the picked branch. Click: a searchable list grouped by Local and each remote, newest first.
+/// Keys: type to search, Up/Down to move, Return to pick, Esc to close.
 struct BranchSelector: View {
     let branches: [GitBranch]
     @Binding var selection: String
@@ -1127,22 +1259,29 @@ struct BranchSelector: View {
     @State private var search = ""
     /// "All", "Local" or a remote name.
     @State private var scope = "All"
+    @State private var cursor = 0
 
-    private var scopes: [String] { ["All", "Local"] + Set(branches.compactMap(\.remote)).sorted() }
+    private var remoteNames: [String] { Set(branches.compactMap(\.remote)).sorted() }
+    private var scopes: [String] { ["All", "Local"] + remoteNames }
+
+    private func inScope(_ b: GitBranch, _ sc: String) -> Bool {
+        sc == "All" || (sc == "Local" ? !b.isRemote : b.remote == sc)
+    }
+    private var matching: [GitBranch] { branches.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) } }
+    private func count(_ sc: String) -> Int { matching.filter { inScope($0, sc) }.count }
 
     private var groups: [(String, [GitBranch])] {
-        let match = branches.filter {
-            (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
-                && (scope == "All" || (scope == "Local" ? !$0.isRemote : $0.remote == scope))
-        }
+        let match = matching.filter { inScope($0, scope) }
         var out: [(String, [GitBranch])] = []
         let local = match.filter { !$0.isRemote }.sorted { $0.date > $1.date }
         if !local.isEmpty { out.append(("Local", local)) }
-        for r in Set(match.compactMap(\.remote)).sorted() {
-            out.append((r, match.filter { $0.remote == r }.sorted { $0.date > $1.date }))
+        for r in remoteNames {
+            let list = match.filter { $0.remote == r }.sorted { $0.date > $1.date }
+            if !list.isEmpty { out.append((r, list)) }
         }
         return out
     }
+    private var flat: [GitBranch] { groups.flatMap(\.1) }
 
     var body: some View {
         Button { open.toggle() } label: {
@@ -1152,54 +1291,83 @@ struct BranchSelector: View {
                 Spacer()
                 Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundColor(.secondary)
             }
-            .padding(.horizontal, 10).padding(.vertical, 7)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 7))
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(open ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: open ? 1.5 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onChange(of: open) { _, isOpen in
-            // Start in the scope of the current pick.
-            if isOpen, let b = branches.first(where: { $0.name == selection }) { scope = b.remote ?? "Local" }
+            // Start in the scope of the current pick, on the current pick.
+            guard isOpen else { return }
+            search = ""
+            if let b = branches.first(where: { $0.name == selection }) { scope = b.remote ?? "Local" }
+            cursor = flat.firstIndex { $0.name == selection } ?? 0
         }
-        .popover(isPresented: $open, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 8) {
-                Picker("", selection: $scope) { ForEach(scopes, id: \.self) { Text($0).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden()
-                TextField(scope == "All" ? "Search all branches" : "Search \(scope)", text: $search).textFieldStyle(.roundedBorder)
+        .popover(isPresented: $open, arrowEdge: .bottom) { popover }
+    }
+
+    private var popover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("", selection: $scope) {
+                ForEach(scopes, id: \.self) { sc in Text("\(sc)  \(count(sc))").tag(sc) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            SearchBox(text: $search, prompt: scope == "All" ? "Search all branches" : "Search \(scope)", autoFocus: true,
+                      onMove: { cursor = stepIndex(cursor, by: $0, count: flat.count) ?? 0 },
+                      onSubmit: pickCursor,
+                      onEscape: { open = false })
+            ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
                         ForEach(groups, id: \.0) { title, list in
                             Section {
-                                ForEach(list) { b in
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "checkmark").font(.caption).opacity(b.name == selection ? 1 : 0)
-                                        Text(b.remote == nil ? b.name : b.shortName).font(.system(.callout, design: .monospaced))
-                                            .lineLimit(1).truncationMode(.middle)
-                                        if b.isCurrent { Text("checked out").font(.caption2).foregroundColor(.accentColor) }
-                                        Spacer()
-                                        Text(b.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
-                                            .font(.caption2).foregroundColor(.secondary)
-                                    }
-                                    .padding(.vertical, 4).padding(.horizontal, 6)
-                                    .background(b.name == selection ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { selection = b.name; open = false; search = "" }
-                                }
+                                ForEach(list) { b in itemRow(b).id(b.name) }
                             } header: {
-                                Text("\(title) · \(list.count)").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.vertical, 4).padding(.horizontal, 6)
-                                    .background(Color(NSColor.windowBackgroundColor))
+                                if scope == "All" && groups.count > 1 {
+                                    Text(title).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.top, 10).padding(.bottom, 4).padding(.horizontal, 8)
+                                        .background(Color(NSColor.windowBackgroundColor))
+                                }
                             }
                         }
-                        if groups.isEmpty { Text("No branch matches").font(.caption).foregroundColor(.secondary).padding(6) }
+                        if groups.isEmpty { Text("No branch matches").foregroundColor(.secondary).padding(10) }
                     }
                 }
-                .frame(height: 340)
+                .onChange(of: cursor) { _, c in if flat.indices.contains(c) { proxy.scrollTo(flat[c].name) } }
             }
-            .padding(12)
-            .frame(width: 400)
+            .frame(height: 380)
         }
+        .padding(14)
+        .frame(width: 460)
+        .onChange(of: search) { _, _ in cursor = 0 }
+        .onChange(of: scope) { _, _ in cursor = 0 }
+    }
+
+    private func itemRow(_ b: GitBranch) -> some View {
+        let isCursor = flat.indices.contains(cursor) && flat[cursor].name == b.name
+        return HStack(spacing: 8) {
+            Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundColor(.accentColor)
+                .opacity(b.name == selection ? 1 : 0).frame(width: 14)
+            Text(b.remote == nil ? b.name : b.shortName).font(.system(.callout, design: .monospaced))
+                .lineLimit(1).truncationMode(.middle)
+            if b.isCurrent { ChipRow(chips: [("checked out", .accentColor)]) }
+            Spacer(minLength: 8)
+            Text(b.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
+                .font(.caption).foregroundColor(.secondary)
+        }
+        .padding(.vertical, 8).padding(.horizontal, 8)
+        .background(isCursor ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onHover { if $0, let i = flat.firstIndex(where: { $0.name == b.name }) { cursor = i } }
+        .onTapGesture { selection = b.name; open = false }
+    }
+
+    private func pickCursor() {
+        guard flat.indices.contains(cursor) else { return }
+        selection = flat[cursor].name
+        open = false
     }
 }
 

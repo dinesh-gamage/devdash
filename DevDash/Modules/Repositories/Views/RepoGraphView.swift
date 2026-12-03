@@ -81,14 +81,19 @@ struct RepoGraphView: View {
             toolbar
             Divider()
             HStack(spacing: 0) {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(rows) { r in
-                            CommitRowView(row: r, lanes: min(lanes, Self.maxDrawnLanes), remotes: remoteNames, selected: r.commit.hash == selected,
-                                          dimmed: !matches(r.commit), compact: selected != nil)
-                                .onTapGesture { select(r.commit.hash) }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(rows) { r in
+                                CommitRowView(row: r, lanes: min(lanes, Self.maxDrawnLanes), remotes: remoteNames, selected: r.commit.hash == selected,
+                                              dimmed: !matches(r.commit), compact: selected != nil)
+                                    .id(r.commit.hash)
+                                    .onTapGesture { select(r.commit.hash) }
+                            }
                         }
                     }
+                    .listKeys(move: move, enter: { if selected == nil { move(1) } }, escape: closePanel)
+                    .onChange(of: selected) { _, h in if let h { withAnimation { proxy.scrollTo(h, anchor: .center) } } }
                 }
                 .overlay { if loading && rows.isEmpty { ProgressView() } }
                 if let selected {
@@ -108,6 +113,15 @@ struct RepoGraphView: View {
     }
 
     private var remoteNames: Set<String> { Set(branches.compactMap(\.remote)) }
+
+    /// Up/Down: next commit (only matches while searching).
+    private func move(_ by: Int) {
+        let list = rows.map(\.commit).filter(matches).map(\.hash)
+        let i = selected.flatMap { list.firstIndex(of: $0) }
+        if let j = stepIndex(i, by: by, count: list.count) { selected = list[j] }
+    }
+
+    private func closePanel() { withAnimation(.easeInOut(duration: 0.18)) { selected = nil } }
 
     private func matches(_ c: GitCommit) -> Bool {
         search.isEmpty || c.subject.localizedCaseInsensitiveContains(search) || c.author.localizedCaseInsensitiveContains(search)
@@ -134,7 +148,9 @@ struct RepoGraphView: View {
             }
             .labelsHidden().fixedSize()
             .onChange(of: limit) { _, _ in reload() }
-            TextField("Find commit, author, hash", text: $search).textFieldStyle(.roundedBorder).frame(minWidth: 120, maxWidth: 240)
+            SearchBox(text: $search, prompt: "Find commit, author, hash", shortcut: true,
+                      onMove: move, onSubmit: { if selected == nil { move(1) } }, onEscape: closePanel)
+                .frame(minWidth: 180, maxWidth: 320)
             Spacer(minLength: 8)
             if loading { ProgressView().controlSize(.small) }
             VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Reload") { reload() }
@@ -257,7 +273,7 @@ private struct BranchPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Search branches", text: $search).textFieldStyle(.roundedBorder)
+            SearchBox(text: $search, prompt: "Search branches", autoFocus: true)
             HStack {
                 Button("All branches") { picked = []; onChange() }.disabled(picked.isEmpty)
                 Spacer()
@@ -414,7 +430,7 @@ private struct CommitBranchSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("New branch at \(hash.prefix(8))").font(.headline)
-            TextField("feature/LPVR-1234-short-name", text: $name).textFieldStyle(.roundedBorder)
+            InputField("feature/LPVR-1234-short-name", text: $name, mono: true)
             Toggle("Check it out after creating", isOn: $checkout).toggleStyle(.checkbox)
             if let error { Text(error).font(.caption).foregroundColor(.red) }
             HStack(spacing: 12) {
