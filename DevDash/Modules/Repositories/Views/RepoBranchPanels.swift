@@ -873,15 +873,23 @@ struct FetchPanel: View {
 
     var body: some View {
         SidePanel(icon: "arrow.down.circle", title: "Fetch", subtitle: "Get the latest branches and tags. Nothing is pushed and your files don't change.", close: close) {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(remotes, id: \.self) { r in
-                    Toggle(isOn: Binding(get: { picked.contains(r) }, set: { if $0 { picked.insert(r) } else { picked.remove(r) } })) {
-                        HStack(spacing: 6) {
-                            Text(r)
-                            if let u = remoteList.first(where: { $0.name == r })?.fetchURL, VPN.needsVPN(u) { Badge("VPN", icon: "lock.shield", variant: .secondary) }
+            InfoBox {
+                ForEach(Array(remoteList.enumerated()), id: \.offset) { n, rm in
+                    if n > 0 { Divider() }
+                    HStack(spacing: 10) {
+                        Toggle(isOn: Binding(get: { picked.contains(rm.name) },
+                                             set: { if $0 { picked.insert(rm.name) } else { picked.remove(rm.name) } })) {
+                            Text(rm.name).font(.callout.weight(.medium))
                         }
+                        .toggleStyle(.checkbox)
+                        Spacer(minLength: 12)
+                        if VPN.needsVPN(rm.fetchURL) { ChipRow(chips: [("VPN", .secondary)]) }
+                        Text(URL(string: rm.fetchURL)?.path ?? rm.fetchURL)
+                            .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
+                            .lineLimit(1).truncationMode(.head)
                     }
-                    .toggleStyle(.checkbox)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
                 }
             }
             Text("Branches deleted on a remote are removed here too.").font(.caption).foregroundColor(.secondary)
