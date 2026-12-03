@@ -194,7 +194,7 @@ struct RepoStorageView: View {
                         if item.removed { Badge("not in the code now", variant: .warning) }
                         Spacer()
                         if !history {
-                            IconAction("folder", "Show in Finder") {
+                            SmallAction("Show in Finder", "folder") {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (path as NSString).appendingPathComponent(item.path))])
                             }
                         }

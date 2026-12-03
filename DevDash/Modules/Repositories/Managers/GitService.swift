@@ -307,6 +307,14 @@ enum GitService {
         guard r.exitCode == 0 else { throw err(r.stderr) }
     }
 
+    /// Pushes one local branch to a remote and sets it as the branch's upstream.
+    static func pushBranch(_ path: String, _ name: String, to remote: String) async throws -> String {
+        if let e = await VPN.ensure(path: path, remotes: [remote]) { throw err(e) }
+        let r = await git(path, ["push", "-u", remote, name])
+        guard r.exitCode == 0 else { throw err(r.stderr) }
+        return r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Commits the given files only (new and deleted files included).
     /// `oldPaths` are the old names of renamed files: committed (as removed), but not added.
     static func commit(_ path: String, message: String, files: [String], oldPaths: [String] = []) async throws {

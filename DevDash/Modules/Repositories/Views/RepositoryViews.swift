@@ -156,7 +156,7 @@ struct RepositoryDetailView: View {
         card("Status", "arrow.triangle.branch") {
             HStack(spacing: 6) {
                 Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.body, design: .monospaced).weight(.medium)).lineLimit(1)
-                IconAction("doc.on.doc", "Copy branch name") { copyToPasteboard(s.branch) }
+                SmallAction("Copy", "doc.on.doc") { copyToPasteboard(s.branch) }
             }
             if !s.detached && !remotes.isEmpty {
                 HStack(spacing: 8) {
@@ -202,7 +202,7 @@ struct RepositoryDetailView: View {
     private var remotesCard: some View {
         card("Remotes", "network", trailing: {
             if let fetching { ProgressView().controlSize(.small); Text(fetching).font(.caption).foregroundColor(.secondary) }
-            IconAction("plus", "Add a remote") { showAddRemote = true }
+            SmallAction("Add Remote", "plus") { showAddRemote = true }
         }) {
             if remotes.isEmpty { Text("None. This repository is local only.").font(.callout).foregroundColor(.secondary) }
             ForEach(remotes) { r in
@@ -214,16 +214,19 @@ struct RepositoryDetailView: View {
                                 .help("Behind the VPN. DevDash starts \(VPN.service?.name ?? "the VPN service") before fetch, pull and push.")
                         }
                         Spacer()
-                        IconAction("arrow.down.circle", "Fetch \(r.name)", disabled: fetching != nil) { Task { await fetch(r.name) } }
-                        IconAction("doc.on.doc", "Copy URL") { copyToPasteboard(r.fetchURL) }
-                        if let web = r.webURL { IconAction("safari", "Open \(web.absoluteString)") { NSWorkspace.shared.open(web) } }
-                        IconAction("trash", "Remove remote", tint: .red) { removeRemote = r }
                     }
                     Text(r.fetchURL).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     if r.pushURL != r.fetchURL {
                         Text("push: \(r.pushURL)").font(.system(.caption, design: .monospaced)).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
                     }
+                    HStack(spacing: 6) {
+                        SmallAction("Fetch", "arrow.down.circle", disabled: fetching != nil) { Task { await fetch(r.name) } }
+                        SmallAction("Copy URL", "doc.on.doc") { copyToPasteboard(r.fetchURL) }
+                        if let web = r.webURL { SmallAction("Open in Browser", "safari") { NSWorkspace.shared.open(web) } }
+                        SmallAction("Remove", "trash", role: .destructive) { removeRemote = r }
+                    }
+                    .padding(.top, 4)
                 }
             }
         }
@@ -244,7 +247,7 @@ struct RepositoryDetailView: View {
             Text(label).font(.caption).foregroundColor(.secondary).frame(width: 48, alignment: .leading)
             Text(text).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
             Spacer(minLength: 0)
-            if let copy { IconAction("doc.on.doc", "Copy \(label.lowercased())") { copyToPasteboard(copy) } }
+            if let copy { SmallAction("Copy", "doc.on.doc") { copyToPasteboard(copy) } }
         }
     }
 
@@ -295,9 +298,11 @@ struct RepositoryDetailView: View {
                     Text(w).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                     if !FileManager.default.fileExists(atPath: w) { Badge("missing", variant: .danger) }
                     Spacer(minLength: 0)
-                    IconAction("arrow.up.forward.app", "Open workspace") { openInVSCode([w]) }
-                    IconAction("link.badge.plus", "Choose another") { chooseWorkspace() }
-                    IconAction("xmark.circle", "Unlink") { setWorkspace(nil) }
+                }
+                HStack(spacing: 6) {
+                    SmallAction("Open", "arrow.up.forward.app") { openInVSCode([w]) }
+                    SmallAction("Change…", "link.badge.plus") { chooseWorkspace() }
+                    SmallAction("Unlink", "xmark.circle") { setWorkspace(nil) }
                 }
             } else {
                 Text("None linked. VS Code opens the folder.").font(.callout).foregroundColor(.secondary)

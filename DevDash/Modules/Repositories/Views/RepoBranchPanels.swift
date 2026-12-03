@@ -1,0 +1,896 @@
+//
+//  RepoBranchPanels.swift
+//  DevDash
+//
+//  Branches tab: a clean list of local branches (folded groups), and a side panel on the right for
+//  everything else. Clicking a branch, a remote branch, or a toolbar task (new branch, pull, push,
+//  fetch, tidy up, protected) opens it in the panel with its details, labelled buttons, progress and result.
+//
+
+import SwiftUI
+import AppKit
+
+enum BranchPanel: Equatable {
+    case local(String)
+    case remotes
+    case remote(String)        // origin/x
+    case newBranch(String)     // start point
+    case pull, push, fetch, tidy, protected
+}
+
+/// What a task in the panel is doing.
+enum TaskState: Equatable {
+    case idle
+    case running(String)
+    case done(String)
+    case failed(String)
+    var isRunning: Bool { if case .running = self { true } else { false } }
+}
+
+struct RepoBranchesView: View {
+    let repo: Repository
+    @ObservedObject private var state = RepositoriesState.shared
+    @State private var all: [GitBranch] = []
+    @State private var items: [BranchItem] = []
+    @State private var remotes: [GitRemote] = []
+    @State private var base: String?
+    @State private var filter = ""
+    @State private var panel: BranchPanel?
+
+    private var manager: RepositoryManager { state.manager }
+    private var path: String { repo.path ?? "" }
+
+    private enum Group: String, CaseIterable {
+        case current = "Checked out", other = "Other branches", merged = "Merged, safe to delete",
+             gone = "Deleted on the remote", protected = "Protected"
+    }
+
+    private func group(of i: BranchItem) -> Group {
+        if i.isCurrent { return .current }
+        if manager.isProtected(i.name, in: repo) { return .protected }
+        if i.isMerged { return .merged }
+        if i.gone { return .gone }
+        return .other
+    }
+
+    private var local: [BranchItem] {
+        let l = items.filter { $0.local != nil }
+        return filter.isEmpty ? l : l.filter { $0.name.localizedCaseInsensitiveContains(filter) }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            HStack(spacing: 0) {
+                list
+                if let panel {
+                    Divider()
+                    panelView(panel)
+                        .frame(width: 460)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+        }
+        .task { await reload() }
+    }
+
+    // MARK: Toolbar
+
+    private var toolbar: some View {
+        HStack(spacing: 8) {
+            TextField("Find a branch", text: $filter).textFieldStyle(.roundedBorder).frame(minWidth: 120, maxWidth: 220)
+            Spacer(minLength: 8)
+            task("New Branch", "plus", .newBranch(all.first(where: \.isCurrent)?.name ?? base ?? "HEAD"))
+            task("Pull", "arrow.down", .pull)
+            task("Push", "arrow.up", .push)
+            task("Fetch", "arrow.down.circle", .fetch)
+            task("Tidy Up", "trash", .tidy)
+            task("Protected", "lock", .protected)
+            task("Remote Branches", "network", .remotes)
+            Button { Task { await reload() } } label: { Image(systemName: "arrow.clockwise") }
+                .help("Reload")
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func task(_ title: String, _ icon: String, _ p: BranchPanel) -> some View {
+        let on: Bool = {
+            switch (panel, p) {
+            case (.newBranch, .newBranch): return true
+            case (.remote, .remotes), (.remotes, .remotes): return true
+            default: return panel == p
+            }
+        }()
+        return Button { open(on ? nil : p) } label: { Label(title, systemImage: icon) }
+            .buttonStyle(.bordered)
+            .tint(on ? .accentColor : nil)
+    }
+
+    private func open(_ p: BranchPanel?) {
+        withAnimation(.easeInOut(duration: 0.18)) { panel = p }
+    }
+
+    // MARK: List
+
+    private var list: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(Group.allCases, id: \.self) { g in
+                    let rows = local.filter { group(of: $0) == g }
+                    if !rows.isEmpty {
+                        FoldSection(title: g.rawValue, count: rows.count, startOpen: g == .current || !filter.isEmpty) {
+                            ForEach(rows) { row($0) }
+                        }
+                        .id(g.rawValue + filter.isEmpty.description)
+                    }
+                }
+                if local.isEmpty { Text(items.isEmpty ? "Loading…" : "No local branch matches").foregroundColor(.secondary) }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func row(_ i: BranchItem) -> some View {
+        let selected = panel == .local(i.name)
+        let st = i.state
+        return HStack(spacing: 8) {
+            Text(i.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+            if manager.isProtected(i.name, in: repo) { Image(systemName: "lock.fill").font(.caption2).foregroundColor(.orange) }
+            Spacer(minLength: 8)
+            Text(st.text).font(.caption).foregroundColor(st.color)
+            Text(i.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
+                .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 70, alignment: .trailing)
+            Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary.opacity(selected ? 1 : 0.4))
+        }
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background(selected ? Color.accentColor.opacity(0.18) : i.isCurrent ? Color.accentColor.opacity(0.06) : .clear,
+                    in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onTapGesture { open(selected ? nil : .local(i.name)) }
+    }
+
+    // MARK: Panel
+
+    @ViewBuilder
+    private func panelView(_ p: BranchPanel) -> some View {
+        let close = { open(nil) }
+        let reload: () -> Void = { Task { await self.reload() } }
+        switch p {
+        case .local(let name):
+            if let item = items.first(where: { $0.name == name && $0.local != nil }) {
+                LocalBranchPanel(repo: repo, item: item, base: base, remotes: remotes.map(\.name),
+                                 close: close, reload: reload, open: { open($0) }).id(name)
+            }
+        case .remotes:
+            RemoteListPanel(repo: repo, remotes: remotes, branches: all.filter(\.isRemote),
+                            localNames: Set(all.filter { !$0.isRemote }.map(\.shortName)),
+                            close: close, select: { open(.remote($0.name)) })
+        case .remote(let name):
+            if let b = all.first(where: { $0.isRemote && $0.name == name }) {
+                RemoteBranchPanel(repo: repo, branch: b, hasLocal: all.contains { !$0.isRemote && $0.shortName == b.shortName },
+                                  close: close, back: { open(.remotes) }, reload: reload, open: { open($0) }).id(name)
+            } else {
+                RemoteListPanel(repo: repo, remotes: remotes, branches: all.filter(\.isRemote),
+                                localNames: Set(all.filter { !$0.isRemote }.map(\.shortName)),
+                                close: close, select: { open(.remote($0.name)) })
+            }
+        case .newBranch(let start):
+            NewBranchPanel(repo: repo, branches: all, start: start, close: close,
+                           done: { name in reload(); open(.local(name)) }).id(start)
+        case .pull:
+            PullPanel(repo: repo, current: items.first(where: \.isCurrent), close: close, reload: reload)
+        case .push:
+            PushPanel(repo: repo, current: items.first(where: \.isCurrent), remotes: remotes.map(\.name), close: close, reload: reload)
+        case .fetch:
+            FetchPanel(repo: repo, remotes: remotes, close: close, reload: reload)
+        case .tidy:
+            TidyUpPanel(repo: repo, items: items.filter { $0.local != nil }, base: base, close: close, reload: reload)
+        case .protected:
+            ProtectedPanel(repo: repo, close: close, reload: reload)
+        }
+    }
+
+    private func reload() async {
+        guard repo.isCloned else { return }
+        let r = await GitService.branches(path)
+        all = r.branches
+        items = BranchItem.group(r.branches)
+        base = r.base
+        remotes = await GitService.remotes(path)
+        if case .local(let n) = panel, !items.contains(where: { $0.name == n && $0.local != nil }) { panel = nil }
+    }
+}
+
+// MARK: - Building blocks
+
+/// A titled group that can be folded.
+struct FoldSection<Content: View>: View {
+    let title: String
+    let count: Int
+    @ViewBuilder let content: () -> Content
+    @State private var open: Bool
+
+    init(title: String, count: Int, startOpen: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.count = count
+        self.content = content
+        _open = State(initialValue: startOpen)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 90 : 0))
+                    Text(title).font(.callout.weight(.semibold))
+                    Text("\(count)").font(.caption).foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open { VStack(alignment: .leading, spacing: 0) { content() } }
+        }
+    }
+}
+
+/// Panel frame: icon badge, title, subtitle, back/close, scrolling body.
+struct SidePanel<Content: View>: View {
+    let icon: String
+    var color: Color = .accentColor
+    let title: String
+    var subtitle: String?
+    var back: (() -> Void)?
+    let close: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                if let back {
+                    Button(action: back) { Image(systemName: "chevron.left") }.buttonStyle(.borderless).help("Back").padding(.top, 10)
+                }
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundColor(color)
+                    .frame(width: 38, height: 38)
+                    .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 9))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline).lineLimit(2).textSelection(.enabled)
+                    if let subtitle { Text(subtitle).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+                }
+                Spacer(minLength: 4)
+                Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Close")
+            }
+            .padding(16)
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { content() }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .background(Color(NSColor.windowBackgroundColor).opacity(0.4))
+    }
+}
+
+/// Progress or result of a panel task.
+struct TaskStatusView: View {
+    let state: TaskState
+
+    var body: some View {
+        switch state {
+        case .idle: EmptyView()
+        case .running(let text):
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(text).font(.callout) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        case .done(let text):
+            Label { Text(text).textSelection(.enabled) } icon: { Image(systemName: "checkmark.circle.fill").foregroundColor(.green) }
+                .font(.callout)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.green.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        case .failed(let text):
+            Label { Text(text).font(.system(.caption, design: .monospaced)).textSelection(.enabled) }
+                icon: { Image(systemName: "xmark.octagon.fill").foregroundColor(.red) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10)
+                .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// Runs async work, keeping a TaskState up to date.
+@MainActor
+func runTask(_ state: Binding<TaskState>, _ label: String, _ work: () async throws -> String) async {
+    state.wrappedValue = .running(label)
+    do { state.wrappedValue = .done(try await work()) } catch { state.wrappedValue = .failed(error.localizedDescription) }
+}
+
+/// Full-width labelled action button.
+struct PanelButton: View {
+    let title: String
+    let icon: String
+    var role: ButtonRole?
+    var disabled = false
+    var note: String?
+    let action: () -> Void
+
+    init(_ title: String, _ icon: String, role: ButtonRole? = nil, disabled: Bool = false, note: String? = nil, action: @escaping () -> Void) {
+        self.title = title; self.icon = icon; self.role = role; self.disabled = disabled; self.note = note; self.action = action
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button(role: role, action: action) {
+                Label(title, systemImage: icon).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.large)
+            .tint(role == .destructive ? .red : nil)
+            .disabled(disabled)
+            if let note { Text(note).font(.caption2).foregroundColor(.secondary).padding(.leading, 4) }
+        }
+    }
+}
+
+private func infoLine(_ label: String, _ value: String, mono: Bool = false) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Text(label).font(.caption).foregroundColor(.secondary).frame(width: 84, alignment: .leading)
+        Text(value).font(mono ? .system(.callout, design: .monospaced) : .callout).textSelection(.enabled).lineLimit(2)
+    }
+}
+
+/// The latest commits of a branch.
+struct RecentCommits: View {
+    let path: String
+    let ref: String
+    @State private var commits: [GitCommit]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Recent commits").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+            if let commits {
+                ForEach(commits) { c in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(c.subject).font(.callout).lineLimit(2)
+                        Text("\(c.author) · \(c.date.formatted(.relative(presentation: .named))) · \(c.hash.prefix(8))")
+                            .font(.caption2).foregroundColor(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                    .contextMenu { Button("Copy Hash") { copyToPasteboard(c.hash) } }
+                }
+            } else {
+                ProgressView().controlSize(.small)
+            }
+        }
+        .task(id: ref) { commits = await GitService.log(path, refs: [ref], localOnly: false, limit: 8) }
+    }
+}
+
+// MARK: - Local branch
+
+private struct LocalBranchPanel: View {
+    let repo: Repository
+    let item: BranchItem
+    let base: String?
+    let remotes: [String]
+    let close: () -> Void
+    let reload: () -> Void
+    let open: (BranchPanel) -> Void
+    @State private var task = TaskState.idle
+    @State private var deleting: Bool?      // nil = not deleting, false = here, true = on remote
+    @State private var unpushed: Int?
+
+    private var path: String { repo.path ?? "" }
+    private var manager: RepositoryManager { RepositoriesState.shared.manager }
+    private var prot: Bool { manager.isProtected(item.name, in: repo) }
+
+    var body: some View {
+        SidePanel(icon: "arrow.triangle.branch", title: item.name, subtitle: item.state.text, close: close) {
+            VStack(alignment: .leading, spacing: 6) {
+                if item.isCurrent { infoLine("Status", "Checked out") }
+                infoLine("Follows", item.local?.upstream ?? "Nothing (never pushed)", mono: item.local?.upstream != nil)
+                infoLine("On remotes", item.remotes.isEmpty ? "None" : item.remotes.compactMap(\.remote).joined(separator: ", "))
+                if let unpushed { infoLine("Not pushed", unpushed == 0 ? "Every commit is on a remote" : "\(unpushed) commit\(unpushed == 1 ? "" : "s") only on this Mac") }
+                infoLine("Merged", item.isMerged ? "Yes, into \(base ?? "the default branch")" : "No")
+                infoLine("Protected", prot ? "Yes, can't be deleted here" : "No")
+            }
+            TaskStatusView(state: task)
+            if let remote = deleting {
+                DeleteBox(repo: repo, item: item, remote: remote, base: base,
+                          cancel: { deleting = nil },
+                          done: { msg in deleting = nil; task = .done(msg); reload() })
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    PanelButton("Check Out", "arrow.right.circle", disabled: item.isCurrent || task.isRunning,
+                                note: item.isCurrent ? "Already checked out" : nil) {
+                        Task { await runTask($task, "Checking out \(item.name)…") { try await GitService.checkout(path, item.local!); reload(); return "Checked out \(item.name)" } }
+                    }
+                    PanelButton("New Branch From This", "arrow.triangle.branch") { open(.newBranch(item.name)) }
+                    ForEach(remotes, id: \.self) { r in
+                        PanelButton("Push to \(r)", "arrow.up", disabled: task.isRunning,
+                                    note: item.local?.upstream == nil ? "Also sets \(r) as the branch's upstream" : nil) {
+                            Task { await runTask($task, "Pushing to \(r)…") { let out = try await GitService.pushBranch(path, item.name, to: r); reload(); return out.isEmpty ? "Pushed to \(r)" : out } }
+                        }
+                    }
+                    PanelButton("Copy Name", "doc.on.doc") { copyToPasteboard(item.name); task = .done("Copied \(item.name)") }
+                    PanelButton(prot ? "Unprotect" : "Protect", prot ? "lock.open" : "lock",
+                                note: prot ? nil : "Protected branches can't be deleted here") {
+                        manager.setProtected(item.name, !prot, in: repo); reload()
+                    }
+                    PanelButton("Delete on This Mac…", "trash", role: .destructive, disabled: prot || item.isCurrent,
+                                note: prot ? "Protected" : item.isCurrent ? "Check out another branch first" : nil) { deleting = false }
+                    if !item.remotes.isEmpty {
+                        PanelButton("Delete on \(item.remotes.compactMap(\.remote).joined(separator: ", "))…", "xmark.icloud",
+                                    role: .destructive, disabled: prot, note: "Deletes it on the server for everyone") { deleting = true }
+                    }
+                }
+            }
+            Divider()
+            RecentCommits(path: path, ref: "refs/heads/" + item.name)
+        }
+        .task { unpushed = await GitService.unpushedCount(path, branch: item.name) }
+    }
+}
+
+/// Inline delete with the lost-work check. Typing the name is needed when commits would be lost.
+struct DeleteBox: View {
+    let repo: Repository
+    let item: BranchItem
+    let remote: Bool
+    let base: String?
+    let cancel: () -> Void
+    let done: (String) -> Void
+    @State private var lost: Int?
+    @State private var typed = ""
+    @State private var task = TaskState.idle
+
+    private var path: String { repo.path ?? "" }
+    private var remotes: String { item.remotes.compactMap(\.remote).joined(separator: ", ") }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(remote ? "Delete on \(remotes)?" : "Delete on this Mac?").font(.callout.weight(.semibold))
+            Text(remote ? "Deletes \(item.name) on the server for everyone." : "The copy on the remote, if any, stays.")
+                .font(.caption).foregroundColor(.secondary)
+            if let lost {
+                if lost == 0 {
+                    Label(remote ? "Its commits are also in other branches. Nothing is lost." : "All its commits are on a remote. Nothing is lost.",
+                          systemImage: "checkmark.circle.fill").font(.callout).foregroundColor(.green)
+                } else {
+                    Label(remote ? "\(lost) commit\(lost == 1 ? " is" : "s are") only on this remote branch. They will be lost."
+                                 : "\(lost) commit\(lost == 1 ? " is" : "s are") on no remote. They will be lost.",
+                          systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.medium)).foregroundColor(.orange)
+                    TypeToConfirm(word: item.name, text: $typed)
+                }
+            } else {
+                HStack { ProgressView().controlSize(.small); Text("Checking where its commits are…").font(.caption) }
+            }
+            TaskStatusView(state: task)
+            HStack {
+                Spacer()
+                Button("Cancel", action: cancel).disabled(task.isRunning)
+                Button(remote ? "Delete on Remote" : "Delete", role: .destructive) { Task { await run() } }
+                    .buttonStyle(.borderedProminent).tint(.red)
+                    .disabled(lost == nil || task.isRunning || ((lost ?? 0) > 0 && typed != item.name))
+            }
+        }
+        .padding(12)
+        .background(Color.red.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        .task {
+            if remote {
+                var n = 0
+                for b in item.remotes { n += await GitService.onlyHereCount(path, ref: b.ref) }
+                lost = n
+            } else {
+                lost = await GitService.unpushedCount(path, branch: item.name)
+            }
+        }
+    }
+
+    private func run() async {
+        guard !RepositoriesState.shared.manager.isProtected(item.name, in: repo) else { return }
+        task = .running(remote ? "Deleting on \(remotes)…" : "Deleting…")
+        let errs = remote ? await GitService.deleteRemote(path, item.remotes) : await GitService.deleteLocal(path, [item.name])
+        if errs.isEmpty { done("Deleted \(item.name)" + (remote ? " on \(remotes)" : "")) } else { task = .failed(errs.joined(separator: "\n")) }
+    }
+}
+
+// MARK: - Remote branches
+
+private struct RemoteListPanel: View {
+    let repo: Repository
+    let remotes: [GitRemote]
+    let branches: [GitBranch]
+    let localNames: Set<String>
+    let close: () -> Void
+    let select: (GitBranch) -> Void
+    @AppStorage("repositories.remotePanel.remote") private var remote = ""
+    @State private var search = ""
+
+    private var current: String { remotes.contains { $0.name == remote } ? remote : remotes.first?.name ?? "" }
+    private var shown: [GitBranch] {
+        branches.filter { $0.remote == current && (search.isEmpty || $0.shortName.localizedCaseInsensitiveContains(search)) }
+            .sorted { $0.date > $1.date }
+    }
+
+    var body: some View {
+        SidePanel(icon: "network", title: "Remote branches",
+                  subtitle: "Branches on the server, as of the last fetch. Click one for its actions.", close: close) {
+            if remotes.count > 1 {
+                Picker("", selection: Binding(get: { current }, set: { remote = $0 })) { ForEach(remotes) { Text($0.name).tag($0.name) } }
+                    .pickerStyle(.segmented).labelsHidden()
+            }
+            TextField("Search \(current)", text: $search).textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shown) { b in
+                    HStack(spacing: 8) {
+                        Text(b.shortName).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        if localNames.contains(b.shortName) { Text("also local").font(.caption2).foregroundColor(.secondary) }
+                        Spacer()
+                        Text(b.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated))).font(.caption).foregroundColor(.secondary)
+                        Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary.opacity(0.5))
+                    }
+                    .padding(.vertical, 6).padding(.horizontal, 6)
+                    .contentShape(Rectangle())
+                    .onTapGesture { select(b) }
+                    Divider()
+                }
+                if shown.isEmpty { Text("No branches").font(.caption).foregroundColor(.secondary) }
+            }
+        }
+    }
+}
+
+private struct RemoteBranchPanel: View {
+    let repo: Repository
+    let branch: GitBranch
+    let hasLocal: Bool
+    let close: () -> Void
+    let back: () -> Void
+    let reload: () -> Void
+    let open: (BranchPanel) -> Void
+    @State private var task = TaskState.idle
+    @State private var deleting = false
+
+    private var path: String { repo.path ?? "" }
+    private var prot: Bool { RepositoriesState.shared.manager.isProtected(branch.shortName, in: repo) }
+
+    var body: some View {
+        SidePanel(icon: "network", title: branch.name,
+                  subtitle: "On \(branch.remote ?? "") · \(branch.date.formatted(.relative(presentation: .named)))",
+                  back: back, close: close) {
+            VStack(alignment: .leading, spacing: 6) {
+                infoLine("Local copy", hasLocal ? "Yes, \(branch.shortName)" : "None")
+                infoLine("Merged", branch.isMerged ? "Yes" : "No")
+                infoLine("Protected", prot ? "Yes" : "No")
+            }
+            TaskStatusView(state: task)
+            if deleting {
+                DeleteBox(repo: repo, item: BranchItem(name: branch.shortName, local: nil, remotes: [branch]), remote: true, base: nil,
+                          cancel: { deleting = false }, done: { _ in deleting = false; reload(); back() })
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    PanelButton(hasLocal ? "Check Out Local \(branch.shortName)" : "Check Out as a Local Branch", "arrow.right.circle",
+                                disabled: task.isRunning, note: hasLocal ? nil : "Creates \(branch.shortName) following \(branch.name)") {
+                        Task { await runTask($task, "Checking out…") { try await GitService.checkout(path, branch); reload(); return "Checked out \(branch.shortName)" } }
+                    }
+                    PanelButton("Create Local Branch Only", "plus.square", disabled: hasLocal || task.isRunning,
+                                note: hasLocal ? "A local branch already exists" : "Stays on the current branch") {
+                        Task { await runTask($task, "Creating…") { try await GitService.createLocal(path, from: branch); reload(); return "Created \(branch.shortName)" } }
+                    }
+                    PanelButton("Look Around Without a Branch", "eye", disabled: task.isRunning,
+                                note: "Checks out its commit (detached). Good for testing; commits here need a new branch") {
+                        Task { await runTask($task, "Checking out…") { try await GitService.checkoutDetached(path, branch); reload(); return "Now on \(branch.name) (detached)" } }
+                    }
+                    PanelButton("New Branch From This", "arrow.triangle.branch") { open(.newBranch(branch.name)) }
+                    PanelButton("Copy Name", "doc.on.doc") { copyToPasteboard(branch.name); task = .done("Copied \(branch.name)") }
+                    PanelButton("Delete on \(branch.remote ?? "remote")…", "xmark.icloud", role: .destructive, disabled: prot,
+                                note: prot ? "Protected" : "Deletes it on the server for everyone") { deleting = true }
+                }
+            }
+            Divider()
+            RecentCommits(path: path, ref: branch.ref)
+        }
+    }
+}
+
+// MARK: - Tasks
+
+private struct NewBranchPanel: View {
+    let repo: Repository
+    let branches: [GitBranch]
+    let close: () -> Void
+    let done: (String) -> Void
+    @State private var start: String
+    @State private var name = ""
+    @State private var search = ""
+    @State private var checkout = true
+    @State private var task = TaskState.idle
+
+    init(repo: Repository, branches: [GitBranch], start: String, close: @escaping () -> Void, done: @escaping (String) -> Void) {
+        self.repo = repo; self.branches = branches; self.close = close; self.done = done
+        _start = State(initialValue: start)
+    }
+
+    private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
+    private var exists: Bool { branches.contains { !$0.isRemote && $0.shortName == trimmed } }
+    private var shown: [GitBranch] {
+        let list = branches.sorted { ($0.isRemote ? 1 : 0, $0.name) < ($1.isRemote ? 1 : 0, $1.name) }
+        return search.isEmpty ? list : list.filter { $0.name.localizedCaseInsensitiveContains(search) }
+    }
+
+    var body: some View {
+        SidePanel(icon: "plus", color: .green, title: "New branch", subtitle: "From any local or remote branch.", close: close) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Name").font(.caption).foregroundColor(.secondary)
+                TextField("feature/LPVR-1234-short-name", text: $name).textFieldStyle(.roundedBorder)
+                if exists { Text("A local branch with this name exists.").font(.caption).foregroundColor(.orange) }
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Start from").font(.caption).foregroundColor(.secondary)
+                    Text(start).font(.system(.callout, design: .monospaced).weight(.medium)).lineLimit(1)
+                }
+                TextField("Search branches", text: $search).textFieldStyle(.roundedBorder)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(shown) { b in
+                            HStack(spacing: 6) {
+                                Image(systemName: b.name == start ? "largecircle.fill.circle" : "circle")
+                                    .foregroundColor(b.name == start ? .accentColor : .secondary)
+                                Text(b.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                            }
+                            .padding(.vertical, 4).padding(.horizontal, 6)
+                            .contentShape(Rectangle())
+                            .onTapGesture { start = b.name }
+                        }
+                    }
+                }
+                .frame(height: 200)
+                .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
+            }
+            Toggle("Check it out after creating", isOn: $checkout).toggleStyle(.checkbox)
+            TaskStatusView(state: task)
+            Button {
+                Task {
+                    await runTask($task, "Creating \(trimmed)…") {
+                        try await GitService.createBranch(repo.path ?? "", name: trimmed, from: start, checkout: checkout)
+                        return "Created \(trimmed) from \(start)"
+                    }
+                    if case .done = task { done(trimmed) }
+                }
+            } label: { Label("Create Branch", systemImage: "plus").frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(trimmed.isEmpty || exists || task.isRunning)
+        }
+    }
+}
+
+private struct PullPanel: View {
+    let repo: Repository
+    let current: BranchItem?
+    let close: () -> Void
+    let reload: () -> Void
+    @State private var task = TaskState.idle
+
+    var body: some View {
+        SidePanel(icon: "arrow.down", title: "Pull", subtitle: current.map { "Into \($0.name)" } ?? "No branch checked out", close: close) {
+            if let c = current {
+                infoLine("From", c.local?.upstream ?? "No upstream", mono: true)
+                infoLine("State", c.state.text)
+            }
+            Text("Gets new commits from the upstream branch. Fast-forward only: if both sides have new commits, it stops and changes nothing, so no merge commit is made.")
+                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            TaskStatusView(state: task)
+            Button {
+                Task { await runTask($task, "Pulling…") { let out = try await GitService.pull(repo.path ?? ""); reload(); return out.isEmpty ? "Up to date" : out.trimmingCharacters(in: .whitespacesAndNewlines) } }
+            } label: { Label("Pull", systemImage: "arrow.down").frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(current?.local?.upstream == nil || task.isRunning)
+        }
+    }
+}
+
+private struct PushPanel: View {
+    let repo: Repository
+    let current: BranchItem?
+    let remotes: [String]
+    let close: () -> Void
+    let reload: () -> Void
+    @State private var remote = ""
+    @State private var task = TaskState.idle
+
+    var body: some View {
+        SidePanel(icon: "arrow.up", title: "Push", subtitle: current.map { "Send \($0.name) to a remote" } ?? "No branch checked out", close: close) {
+            if let c = current {
+                infoLine("Follows", c.local?.upstream ?? "Nothing yet", mono: true)
+                infoLine("State", c.state.text)
+                Picker("To", selection: $remote) { ForEach(remotes, id: \.self) { Text($0).tag($0) } }
+                Text(c.local?.upstream == nil ? "The first push also makes this remote the branch's upstream."
+                                              : "Pushes new commits. Rejected if the remote has commits you don't have: pull first.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            TaskStatusView(state: task)
+            Button {
+                Task {
+                    await runTask($task, "Pushing to \(remote)…") {
+                        let out = try await GitService.pushBranch(repo.path ?? "", current!.name, to: remote)
+                        reload()
+                        return out.isEmpty ? "Pushed to \(remote)" : out
+                    }
+                }
+            } label: { Label("Push", systemImage: "arrow.up").frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(current == nil || remote.isEmpty || task.isRunning)
+        }
+        .onAppear {
+            let up = current?.local?.upstream?.components(separatedBy: "/").first
+            remote = up.flatMap { u in remotes.first { $0 == u } } ?? remotes.first(where: { $0 == "origin" }) ?? remotes.first ?? ""
+        }
+    }
+}
+
+private struct FetchPanel: View {
+    let repo: Repository
+    let remoteList: [GitRemote]
+    private var remotes: [String] { remoteList.map(\.name) }
+
+    init(repo: Repository, remotes: [GitRemote], close: @escaping () -> Void, reload: @escaping () -> Void) {
+        self.repo = repo; self.remoteList = remotes; self.close = close; self.reload = reload
+    }
+    let close: () -> Void
+    let reload: () -> Void
+    @State private var picked: Set<String> = []
+    @State private var task = TaskState.idle
+
+    var body: some View {
+        SidePanel(icon: "arrow.down.circle", title: "Fetch", subtitle: "Get the latest branches and tags. Nothing is pushed and your files don't change.", close: close) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(remotes, id: \.self) { r in
+                    Toggle(isOn: Binding(get: { picked.contains(r) }, set: { if $0 { picked.insert(r) } else { picked.remove(r) } })) {
+                        HStack(spacing: 6) {
+                            Text(r)
+                            if let u = remoteList.first(where: { $0.name == r })?.fetchURL, VPN.needsVPN(u) { Badge("VPN", icon: "lock.shield", variant: .secondary) }
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                }
+            }
+            Text("Branches deleted on a remote are removed here too.").font(.caption).foregroundColor(.secondary)
+            TaskStatusView(state: task)
+            Button {
+                let list = remotes.filter(picked.contains)
+                Task {
+                    await runTask($task, "Fetching \(list.joined(separator: ", "))…") {
+                        let errs = await GitService.fetch(repo.path ?? "", remotes: list)
+                        reload()
+                        if !errs.isEmpty { throw GitService.err(errs.joined(separator: "\n")) }
+                        return "Fetched \(list.joined(separator: ", "))"
+                    }
+                }
+            } label: { Label("Fetch \(picked.count == remotes.count ? "All" : "\(picked.count)")", systemImage: "arrow.down.circle").frame(maxWidth: .infinity) }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(picked.isEmpty || task.isRunning)
+        }
+        .onAppear { picked = Set(remotes) }
+    }
+}
+
+private struct TidyUpPanel: View {
+    let repo: Repository
+    let items: [BranchItem]
+    let base: String?
+    let close: () -> Void
+    let reload: () -> Void
+    @State private var picked: Set<String> = []
+    @State private var unpushed: [String: Int] = [:]
+    @State private var loaded = false
+    @State private var typed = ""
+    @State private var task = TaskState.idle
+
+    private var manager: RepositoryManager { RepositoriesState.shared.manager }
+    private var candidates: [BranchItem] {
+        items.filter { !$0.isCurrent && !manager.isProtected($0.name, in: repo) && ($0.isMerged || $0.gone) }
+    }
+    private var risky: [String] { picked.filter { (unpushed[$0] ?? 0) > 0 }.sorted() }
+
+    var body: some View {
+        SidePanel(icon: "trash", color: .orange, title: "Tidy up branches",
+                  subtitle: "Branches merged into \(base ?? "the default branch") or deleted on the remote. Protected and checked-out branches are never listed.",
+                  close: close) {
+            if !loaded { ProgressView() }
+            else if candidates.isEmpty { Text("Nothing to tidy up.").foregroundColor(.secondary) }
+            else {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(candidates) { i in
+                        Toggle(isOn: Binding(get: { picked.contains(i.name) }, set: { if $0 { picked.insert(i.name) } else { picked.remove(i.name) } })) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(i.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                                HStack(spacing: 6) {
+                                    Text(i.isMerged ? "merged" : "deleted on the remote").font(.caption2).foregroundColor(.secondary)
+                                    if let u = unpushed[i.name], u > 0 { Text("\(u) not pushed").font(.caption2.weight(.semibold)).foregroundColor(.orange) }
+                                }
+                            }
+                        }
+                        .toggleStyle(.checkbox)
+                    }
+                }
+                if !risky.isEmpty {
+                    Label("\(risky.count) picked branch\(risky.count == 1 ? " has" : "es have") commits on no remote. Those commits will be lost.",
+                          systemImage: "exclamationmark.triangle.fill").font(.caption.weight(.medium)).foregroundColor(.orange)
+                    TypeToConfirm(word: "delete", text: $typed)
+                }
+                TaskStatusView(state: task)
+                Button(role: .destructive) {
+                    let list = picked.sorted()
+                    Task {
+                        await runTask($task, "Deleting \(list.count) branches…") {
+                            let errs = await GitService.deleteLocal(repo.path ?? "", list)
+                            reload()
+                            if !errs.isEmpty { throw GitService.err(errs.joined(separator: "\n")) }
+                            return "Deleted \(list.count) branches. Compact in Storage to get the space back."
+                        }
+                        picked = []
+                    }
+                } label: { Label("Delete \(picked.count) Branch\(picked.count == 1 ? "" : "es")", systemImage: "trash").frame(maxWidth: .infinity) }
+                .buttonStyle(.borderedProminent).tint(.red).controlSize(.large)
+                .disabled(picked.isEmpty || task.isRunning || (!risky.isEmpty && typed != "delete"))
+            }
+        }
+        .task {
+            for i in candidates { unpushed[i.name] = await GitService.unpushedCount(repo.path ?? "", branch: i.name) }
+            picked = Set(candidates.filter { (unpushed[$0.name] ?? 0) == 0 }.map(\.name))
+            loaded = true
+        }
+    }
+}
+
+private struct ProtectedPanel: View {
+    let repo: Repository
+    let close: () -> Void
+    let reload: () -> Void
+    @State private var global = RepositoriesState.shared.manager.protectedPatterns.joined(separator: "\n")
+    @State private var task = TaskState.idle
+
+    private var manager: RepositoryManager { RepositoriesState.shared.manager }
+
+    var body: some View {
+        SidePanel(icon: "lock", color: .orange, title: "Protected branches",
+                  subtitle: "Never deleted from DevDash: not one by one, not by Tidy Up or Free Up Space.", close: close) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("In every repository, one per line. release/* covers every branch under release/.").font(.caption).foregroundColor(.secondary)
+                CodeEditor(text: $global, highlighter: { _ in })
+                    .frame(height: 140)
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
+                Button("Save") {
+                    manager.protectedPatterns = global.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    task = .done("Saved")
+                    reload()
+                }
+            }
+            TaskStatusView(state: task)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Only in \(repo.name)").font(.caption.weight(.semibold)).foregroundColor(.secondary)
+                let own = manager.repo(repo.id)?.protectedBranches ?? []
+                if own.isEmpty { Text("None. Use Protect on a branch to add one.").font(.caption).foregroundColor(.secondary) }
+                ForEach(own, id: \.self) { b in
+                    HStack {
+                        Image(systemName: "lock.fill").font(.caption).foregroundColor(.orange)
+                        Text(b).font(.system(.callout, design: .monospaced))
+                        Spacer()
+                        Button("Unprotect") { manager.setProtected(b, false, in: repo); reload() }.buttonStyle(.link)
+                    }
+                }
+            }
+        }
+    }
+}
