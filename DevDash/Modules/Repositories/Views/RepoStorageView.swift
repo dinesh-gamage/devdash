@@ -283,7 +283,7 @@ struct DeleteBranchesSheet: View {
     @State private var picked: Set<String> = []
     @State private var unpushed: [String: Int] = [:]
     @State private var loaded = false
-    @State private var typed = ""
+    @State private var confirm = false
     @State private var working = false
 
     private var path: String { repo.path ?? "" }
@@ -318,19 +318,22 @@ struct DeleteBranchesSheet: View {
                 Label("\(risky.count) picked branch\(risky.count == 1 ? " has" : "es have") commits on no remote. Those commits will be lost.",
                       systemImage: "exclamationmark.triangle.fill")
                     .font(.caption.weight(.medium)).foregroundColor(.orange)
-                TypeToConfirm(word: "delete", text: $typed)
             }
             HStack {
                 if working { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Delete \(picked.count)") { Task { await run() } }
+                Button("Delete \(picked.count)") { confirm = true }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(picked.isEmpty || working || (!risky.isEmpty && typed != "delete"))
+                    .disabled(picked.isEmpty || working)
             }
         }
         .padding(20)
         .frame(width: 520)
+        .confirmAlert("Delete \(picked.count) branch\(picked.count == 1 ? "" : "es")?", isPresented: $confirm,
+                      message: risky.isEmpty ? "Every commit is on a remote. Copies on the remote stay."
+                                             : "\(risky.joined(separator: ", ")) \(risky.count == 1 ? "has" : "have") commits on no remote. Those commits will be lost.",
+                      word: risky.isEmpty ? nil : "delete", action: "Delete") { Task { await run() } }
         .task {
             for n in names { unpushed[n] = await GitService.unpushedCount(path, branch: n) }
             picked = Set(names.filter { (unpushed[$0] ?? 0) == 0 })
@@ -365,18 +368,32 @@ enum FileTrash {
     }
 }
 
-/// "Type <word> to confirm" field for deletes that lose work.
-struct TypeToConfirm: View {
-    let word: String
-    @Binding var text: String
+/// Confirmation alert, the same pattern as EC2's restart: when `word` is set, the action stays disabled
+/// until that word is typed in the alert.
+private struct ConfirmAlert: ViewModifier {
+    @Binding var isPresented: Bool
+    let title: String
+    let message: String
+    let word: String?
+    let action: String
+    let perform: () -> Void
+    @State private var text = ""
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            (Text("Type ") + Text(word).font(.system(.callout, design: .monospaced).weight(.semibold)) + Text(" to confirm."))
-                .font(.callout)
-            TextField(word, text: $text).textFieldStyle(.roundedBorder).font(.system(.body, design: .monospaced))
+    func body(content: Content) -> some View {
+        content.alert(title, isPresented: $isPresented) {
+            if let word { TextField("Type '\(word)' to confirm", text: $text) }
+            Button("Cancel", role: .cancel) { text = "" }
+            Button(action, role: .destructive) { text = ""; perform() }
+                .disabled(word != nil && text != word)
+        } message: {
+            Text(word.map { message + "\n\nType '\($0)' to proceed." } ?? message)
         }
-        .padding(10)
-        .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+extension View {
+    func confirmAlert(_ title: String, isPresented: Binding<Bool>, message: String, word: String? = nil,
+                      action: String, perform: @escaping () -> Void) -> some View {
+        modifier(ConfirmAlert(isPresented: isPresented, title: title, message: message, word: word, action: action, perform: perform))
     }
 }

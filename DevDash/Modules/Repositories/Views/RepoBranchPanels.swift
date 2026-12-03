@@ -449,7 +449,7 @@ struct DeleteBox: View {
     let cancel: () -> Void
     let done: (String) -> Void
     @State private var lost: Int?
-    @State private var typed = ""
+    @State private var confirm = false
     @State private var task = TaskState.idle
 
     private var path: String { repo.path ?? "" }
@@ -468,7 +468,6 @@ struct DeleteBox: View {
                     Label(remote ? "\(lost) commit\(lost == 1 ? " is" : "s are") only on this remote branch. They will be lost."
                                  : "\(lost) commit\(lost == 1 ? " is" : "s are") on no remote. They will be lost.",
                           systemImage: "exclamationmark.triangle.fill").font(.callout.weight(.medium)).foregroundColor(.orange)
-                    TypeToConfirm(word: item.name, text: $typed)
                 }
             } else {
                 HStack { ProgressView().controlSize(.small); Text("Checking where its commits are…").font(.caption) }
@@ -476,15 +475,20 @@ struct DeleteBox: View {
             TaskStatusView(state: task)
             HStack(spacing: 12) {
                 Button("Cancel", action: cancel).disabled(task.isRunning)
-                Button(remote ? "Delete on Remote" : "Delete", role: .destructive) { Task { await run() } }
-                    .buttonStyle(.borderedProminent).tint(.red)
-                    .disabled(lost == nil || task.isRunning || ((lost ?? 0) > 0 && typed != item.name))
+                Button(remote ? "Delete on Remote" : "Delete", role: .destructive) {
+                    if (lost ?? 0) > 0 { confirm = true } else { Task { await run() } }
+                }
+                .buttonStyle(.borderedProminent).tint(.red)
+                .disabled(lost == nil || task.isRunning)
             }
             .frame(maxWidth: .infinity)
             .padding(.top, 4)
         }
         .padding(16)
         .background(Color.red.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+        .confirmAlert("Delete \(item.name)\(remote ? " on \(remotes)" : "")?", isPresented: $confirm,
+                      message: "\(lost ?? 0) commit\((lost ?? 0) == 1 ? "" : "s") will be lost.",
+                      word: item.name, action: "Delete") { Task { await run() } }
         .task {
             if remote {
                 var n = 0
@@ -776,7 +780,7 @@ private struct TidyUpPanel: View {
     @State private var picked: Set<String> = []
     @State private var unpushed: [String: Int] = [:]
     @State private var loaded = false
-    @State private var typed = ""
+    @State private var confirm = false
     @State private var task = TaskState.idle
 
     private var manager: RepositoryManager { RepositoriesState.shared.manager }
@@ -809,27 +813,30 @@ private struct TidyUpPanel: View {
                 if !risky.isEmpty {
                     Label("\(risky.count) picked branch\(risky.count == 1 ? " has" : "es have") commits on no remote. Those commits will be lost.",
                           systemImage: "exclamationmark.triangle.fill").font(.caption.weight(.medium)).foregroundColor(.orange)
-                    TypeToConfirm(word: "delete", text: $typed)
                 }
                 TaskStatusView(state: task)
-                Button(role: .destructive) {
-                    let list = picked.sorted()
-                    Task {
-                        await runTask($task, "Deleting \(list.count) branches…") {
-                            let errs = await GitService.deleteLocal(repo.path ?? "", list)
-                            reload()
-                            if !errs.isEmpty { throw GitService.err(errs.joined(separator: "\n")) }
-                            return "Deleted \(list.count) branches. Compact in Storage to get the space back."
-                        }
-                        picked = []
-                    }
-                } label: { Label("Delete \(picked.count) Branch\(picked.count == 1 ? "" : "es")", systemImage: "trash") }
+                Button(role: .destructive) { confirm = true } label: { Label("Delete \(picked.count) Branch\(picked.count == 1 ? "" : "es")", systemImage: "trash") }
                 .buttonStyle(.borderedProminent).tint(.red).frame(maxWidth: .infinity)
-                .disabled(picked.isEmpty || task.isRunning || (!risky.isEmpty && typed != "delete"))
+                .disabled(picked.isEmpty || task.isRunning)
                 if case .done = task {
                     Button("Compact in Storage to Get the Space Back") { RepositoriesState.shared.openTab = "Storage" }
                         .buttonStyle(.link).frame(maxWidth: .infinity)
                 }
+            }
+        }
+        .confirmAlert("Delete \(picked.count) branch\(picked.count == 1 ? "" : "es")?", isPresented: $confirm,
+                      message: risky.isEmpty ? "Every commit is on a remote. Copies on the remote stay."
+                                             : "\(risky.joined(separator: ", ")) \(risky.count == 1 ? "has" : "have") commits on no remote. Those commits will be lost.",
+                      word: risky.isEmpty ? nil : "delete", action: "Delete") {
+            let list = picked.sorted()
+            Task {
+                await runTask($task, "Deleting \(list.count) branches…") {
+                    let errs = await GitService.deleteLocal(repo.path ?? "", list)
+                    reload()
+                    if !errs.isEmpty { throw GitService.err(errs.joined(separator: "\n")) }
+                    return "Deleted \(list.count) branches."
+                }
+                picked = []
             }
         }
         .task {
