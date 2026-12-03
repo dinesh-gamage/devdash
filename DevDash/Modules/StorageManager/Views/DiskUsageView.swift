@@ -78,9 +78,15 @@ struct DiskUsageView: View {
                 ("\(bytesText(volume.freeBytes)) free", .green),
                 ("\(bytesText(volume.totalBytes)) total", .secondary),
             ])
-            Text("What takes space on this disk. Click a folder to look inside. Sizes are space used on disk.")
+            Text(measuredLine)
                 .font(.callout).foregroundColor(.secondary)
         }
+    }
+
+    private var measuredLine: String {
+        if model.scanning { return "Measuring folders. Sizes are kept for today." }
+        guard let at = DiskSizeCache.shared.measuredAt else { return "Click a folder to look inside. Sizes are kept for today." }
+        return "Measured \(at.formatted(.relative(presentation: .named))). Kept for today. Measure Again to refresh."
     }
 
     @ViewBuilder

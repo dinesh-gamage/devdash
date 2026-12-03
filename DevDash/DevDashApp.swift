@@ -16,6 +16,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             StatusItemController.shared.apply()
         }
         ControlServer.shared.start()
+        // Once a day, 5 minutes after launch: measure what fills the disk, at low priority, for Disk Usage.
+        Task(priority: .background) {
+            try? await Task.sleep(for: .seconds(300))
+            await DiskBreakdownModel.warmUp()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

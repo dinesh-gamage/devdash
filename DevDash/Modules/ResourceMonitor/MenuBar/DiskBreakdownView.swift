@@ -12,6 +12,54 @@ import AppKit
 
 /// What fills a volume: its biggest folders, sized on disk, with a trail of opened folders.
 /// Shared by the menu bar breakdown and Storage › Disk Usage.
+typealias DiskSizes = [String: Int64]
+
+/// Folder sizes measured today, kept in Application Support so they survive a restart.
+/// Thrown away the next day. Measure Again clears the folder being looked at.
+@MainActor
+final class DiskSizeCache {
+    static let shared = DiskSizeCache()
+    private struct Stored: Codable { var day: String; var measuredAt: Date; var sizes: DiskSizes }
+
+    private var sizes: DiskSizes = [:]
+    private(set) var measuredAt: Date?
+    private let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("DevDash/disk-usage.json")
+
+    private static func today() -> String { Date().formatted(.iso8601.year().month().day()) }
+
+    private init() {
+        if let data = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Stored.self, from: data), s.day == Self.today() {
+            sizes = s.sizes
+            measuredAt = s.measuredAt
+        }
+    }
+
+    /// Today's size for a folder, if measured.
+    func size(_ url: URL) -> Int64? {
+        if let at = measuredAt, !Calendar.current.isDateInToday(at) { removeAll() }
+        return sizes[url.path]
+    }
+
+    func store(_ new: DiskSizes) {
+        sizes.merge(new) { _, n in n }
+        measuredAt = Date()
+    }
+
+    func remove(under url: URL) {
+        let base = url.path
+        sizes = sizes.filter { $0.key != base && !$0.key.hasPrefix(base + "/") }
+    }
+
+    func removeAll() { sizes = [:]; measuredAt = nil; try? FileManager.default.removeItem(at: file) }
+
+    func save() {
+        guard let at = measuredAt else { return }
+        let s = Stored(day: Self.today(), measuredAt: at, sizes: sizes)
+        if let data = try? JSONEncoder().encode(s) { try? data.write(to: file, options: .atomic) }
+    }
+}
+
 @MainActor
 final class DiskBreakdownModel: ObservableObject {
     @Published var volume: VolumeInfo
@@ -19,8 +67,8 @@ final class DiskBreakdownModel: ObservableObject {
     @Published private(set) var entries: [Entry] = []
     @Published private(set) var scanning = false
 
-    /// Sizes found this session, so going back is instant.
-    private static var cache: [URL: Int64] = [:]
+    /// Folder sizes, kept on disk for the day (DiskSizeCache). Reading them costs nothing.
+    private static var cache: DiskSizeCache { .shared }
     static let palette: [Color] = [.blue, .green, .orange, .red, .blue.opacity(0.55), .green.opacity(0.55), .orange.opacity(0.55), .red.opacity(0.55)]
 
     struct Entry: Identifiable {
@@ -41,8 +89,7 @@ final class DiskBreakdownModel: ObservableObject {
     /// Forget sizes under the current folder and measure again.
     func rescan() async {
         let base = trail.last ?? volume.url
-        Self.cache = Self.cache.filter { !$0.key.path.hasPrefix(base.path) }
-        if trail.isEmpty, volume.isBoot { Self.cache.removeAll() }
+        if trail.isEmpty, volume.isBoot { Self.cache.removeAll() } else { Self.cache.remove(under: base) }
         if let v = VolumeInfo.all().first(where: { $0.url == volume.url }) { volume = v }
         await load()
     }
@@ -69,7 +116,7 @@ final class DiskBreakdownModel: ObservableObject {
             if v?.isSymbolicLink == true { continue }
             let isFolder = v?.isDirectory == true
             let denied = isFolder && (try? fm.contentsOfDirectory(atPath: url.path)) == nil
-            let size: Int64? = isFolder ? Self.cache[url] : Int64(v?.totalFileAllocatedSize ?? 0)
+            let size: Int64? = isFolder ? Self.cache.size(url) : Int64(v?.totalFileAllocatedSize ?? 0)
             if isFolder, !denied, size == nil { toScan.append(url) }
             let name = url.path == NSHomeDirectory() ? "Home" : trail.isEmpty && volume.isBoot ? url.path : url.lastPathComponent
             list.append(Entry(id: url.path, url: url, name: name, size: denied ? nil : size, isFolder: isFolder, denied: denied))
@@ -78,15 +125,16 @@ final class DiskBreakdownModel: ObservableObject {
         addSystemRemainder()
 
         scanning = !toScan.isEmpty
-        await withTaskGroup(of: (URL, Int64).self) { group in
+        await withTaskGroup(of: (URL, DiskSizes?).self) { group in
             for url in toScan { group.addTask { (url, await Self.allocatedSize(url)) } }
-            for await (url, size) in group {
-                guard !Task.isCancelled else { break }
-                Self.cache[url] = size
-                if let i = entries.firstIndex(where: { $0.url == url }) { entries[i].size = size }
+            for await (url, sizes) in group {
+                guard !Task.isCancelled, let sizes else { break }
+                Self.cache.store(sizes)
+                if let i = entries.firstIndex(where: { $0.url == url }) { entries[i].size = sizes[url.path] }
             }
         }
         guard !Task.isCancelled else { return }
+        if !toScan.isEmpty { Self.cache.save() }
         scanning = false
         addSystemRemainder()
     }
@@ -99,17 +147,42 @@ final class DiskBreakdownModel: ObservableObject {
         if rest > 0 { entries.append(Entry(id: "system", url: nil, name: "System & other", size: rest, isFolder: false, denied: false)) }
     }
 
-    /// Space the folder really takes on disk. Stops early when the scan is cancelled.
-    @concurrent nonisolated private static func allocatedSize(_ url: URL) async -> Int64 {
+    /// How deep below a measured folder the sizes of its subfolders are kept, so opening them needs no new walk.
+    nonisolated private static let keepDepth = 4
+
+    /// Space the folder and its subfolders (to `keepDepth`) take on disk, by path. One walk of the folder.
+    /// nil when cancelled, so a half-measured size is never kept.
+    @concurrent nonisolated private static func allocatedSize(_ url: URL) async -> DiskSizes? {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .totalFileAllocatedSizeKey]
+        let root = url.standardizedFileURL.path
+        var sizes: DiskSizes = [url.path: 0]
         guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: Array(keys), options: [],
-                                                      errorHandler: { _, _ in true }) else { return 0 }
+                                                      errorHandler: { _, _ in true }) else { return sizes }
         var total: Int64 = 0
         while let f = e.nextObject() as? URL {
-            if Task.isCancelled { return total }
-            if let v = try? f.resourceValues(forKeys: keys), v.isRegularFile == true { total += Int64(v.totalFileAllocatedSize ?? 0) }
+            if Task.isCancelled { return nil }
+            guard let v = try? f.resourceValues(forKeys: keys), v.isRegularFile == true else { continue }
+            let n = Int64(v.totalFileAllocatedSize ?? 0)
+            total += n
+            // Add the file to each folder between the root and the file, up to keepDepth levels down.
+            let path = f.path
+            guard path.hasPrefix(root) else { continue }
+            var dir = root
+            let rest = path.dropFirst(root.count).split(separator: "/").dropLast()
+            for part in rest.prefix(keepDepth) {
+                dir += "/" + part
+                sizes[dir, default: 0] += n
+            }
         }
-        return total
+        sizes[url.path] = total
+        return sizes
+    }
+
+    /// Fills the day's cache for the boot disk at low priority. Skipped when today's sizes are already there.
+    static func warmUp() async {
+        guard let boot = VolumeInfo.all().first(where: \.isBoot) else { return }
+        let model = DiskBreakdownModel(volume: boot)
+        await model.load()
     }
 }
 
