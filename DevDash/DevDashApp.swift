@@ -17,6 +17,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Asks which running services to stop (QuitPrompt).
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated { QuitPrompt.shouldTerminate() }
+    }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // Keep app running when window is closed
         return false
@@ -94,6 +99,7 @@ struct DevDashApp: App {
 
         // Register DB Explorer module
         registry.register(DBExplorerModule())
+        registry.register(ScriptsModule())
 
         // Register Settings module
         registry.register(SettingsModule())

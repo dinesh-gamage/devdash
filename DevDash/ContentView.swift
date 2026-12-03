@@ -26,6 +26,7 @@ struct ContentView: View {
     @ObservedObject var awsVaultToastQueue = AWSVaultManagerState.shared.toastQueue
     @ObservedObject var settingsToastQueue = SettingsState.shared.toastQueue
     @ObservedObject var dbToastQueue = DBExplorerState.shared.toastQueue
+    @ObservedObject var scriptsToastQueue = ScriptsState.shared.toastQueue
 
     var selectedModule: (any DevDashModule)? {
         guard let id = selectedModuleId else { return nil }
@@ -210,6 +211,7 @@ struct ContentView: View {
         .toastQueue(awsVaultToastQueue)
         .toastQueue(settingsToastQueue)
         .toastQueue(dbToastQueue)
+        .toastQueue(scriptsToastQueue)
         .background(WindowFrameAutosave(name: "DevDashMain"))
     }
 }

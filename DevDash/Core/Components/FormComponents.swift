@@ -42,6 +42,13 @@ struct ServiceFormContent: View {
                             HStack(spacing: 8) {
                                 TextField("/path/to/service.sh", text: $draft.script.path)
                                     .textFieldStyle(.roundedBorder)
+                                Menu("Library") {
+                                    ForEach(ScriptLibrary.shared.all) { script in
+                                        Button(script.name) { useScript(path: script.url.path) }
+                                    }
+                                }
+                                .fixedSize()
+                                .help("A script from DevDash's Scripts library")
                                 Button("Choose Script...") { chooseScript() }
                                     .buttonStyle(.bordered)
                             }
@@ -153,6 +160,11 @@ struct ServiceFormContent: View {
                     .foregroundColor(.accentColor)
                 }
 
+                // Secret variables (from Credentials)
+                FormSection(title: "Secret Variables") {
+                    SecretVarsEditor(vars: $draft.secretVars)
+                }
+
                 // Prerequisites
                 FormSection(title: "Prerequisites") {
                     ForEach($draft.prerequisites) { $prereq in
@@ -217,15 +229,19 @@ struct ServiceFormContent: View {
 
     /// Pick a script and fill name, folder and (for svc-lib scripts) the log file
     private func chooseScript() {
-        pick(directory: false, title: "Select Script", start: draft.script.path) { path in
-            let found = ScriptConfig.detect(path: path)
-            draft.script = found.script
-            draft.workingDirectory = (path as NSString).deletingLastPathComponent
-            if draft.name.isEmpty {
-                draft.name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-            }
-            if let log = found.logFile { draft.logFile = log }
+        pick(directory: false, title: "Select Script", start: draft.script.path) { useScript(path: $0) }
+    }
+
+    private func useScript(path: String) {
+        let found = ScriptConfig.detect(path: path)
+        draft.script = found.script
+        // Library scripts run from the folder they were imported from.
+        draft.workingDirectory = ScriptLibrary.shared.script(at: path).map { ScriptLibrary.shared.workingDirectory(for: $0) }
+            ?? (path as NSString).deletingLastPathComponent
+        if draft.name.isEmpty {
+            draft.name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
         }
+        if let log = found.logFile { draft.logFile = log }
     }
 
     private func pick(directory: Bool, title: String, start: String, onPick: @escaping (String) -> Void) {

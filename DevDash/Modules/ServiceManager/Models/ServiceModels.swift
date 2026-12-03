@@ -39,9 +39,10 @@ struct ServiceConfig: Codable, Identifiable {
     var maxLogLines: Int?
     var script: ScriptConfig?   // Set for script services. command/stop/check are built from it.
     var logFile: String?        // Tailed into the logs while the service runs
-    var pinned: Bool?           // Shown as an on/off switch in the menu bar panel's Controls card
+    var pinned: Bool?           // Shown in the menu bar panel's Controls tab
+    var secretEnv: SecretEnv?   // Env vars filled from Credentials at run time. Values are never stored here.
 
-    init(id: UUID = UUID(), name: String, command: String, workingDirectory: String, port: Int? = nil, environment: [String: String] = [:], prerequisites: [PrerequisiteCommand]? = nil, checkCommand: String? = nil, stopCommand: String? = nil, restartCommand: String? = nil, maxLogLines: Int? = 1000, script: ScriptConfig? = nil, logFile: String? = nil, pinned: Bool? = nil) {
+    init(id: UUID = UUID(), name: String, command: String, workingDirectory: String, port: Int? = nil, environment: [String: String] = [:], prerequisites: [PrerequisiteCommand]? = nil, checkCommand: String? = nil, stopCommand: String? = nil, restartCommand: String? = nil, maxLogLines: Int? = 1000, script: ScriptConfig? = nil, logFile: String? = nil, pinned: Bool? = nil, secretEnv: SecretEnv? = nil) {
         self.id = id
         self.name = name
         self.command = command
@@ -56,6 +57,7 @@ struct ServiceConfig: Codable, Identifiable {
         self.script = script
         self.logFile = logFile
         self.pinned = pinned
+        self.secretEnv = secretEnv
     }
 }
 
@@ -80,12 +82,14 @@ struct ScriptConfig: Codable, Equatable {
 
     /// Fill fields from a script. Scripts built on svc-lib.sh also give their log file.
     // ponytail: only svc-lib.sh scripts are recognised. Others get the defaults.
-    static func detect(path: String) -> (script: ScriptConfig, logFile: String?) {
+    @MainActor static func detect(path: String) -> (script: ScriptConfig, logFile: String?) {
         let script = ScriptConfig(path: path)
         guard let text = try? String(contentsOfFile: path, encoding: .utf8), text.contains("svc-lib.sh"),
               let match = text.firstMatch(of: /svc\s+"\$\{1:-start\}"\s+(\S+)/) else { return (script, nil) }
-        // svc scripts live in <env>/services and log to <env>/logs/<name>.out
-        let env = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent()
+        // svc scripts live in <env>/services and log to <env>/logs/<name>.out.
+        // A library copy keeps its original location in scripts.json.
+        let original = ScriptLibrary.shared.script(at: path).flatMap { ScriptLibrary.shared.meta(for: $0).importedFrom } ?? path
+        let env = URL(fileURLWithPath: original).deletingLastPathComponent().deletingLastPathComponent()
         return (script, env.appendingPathComponent("logs/\(match.1).out").path)
     }
 }
@@ -115,6 +119,7 @@ struct ServiceDraft {
     var prerequisites: [PrerequisiteCommand] = []
     var maxLogLines = "1000"
     var pinned = false          // not in the form. Kept so an edit doesn't unpin.
+    var secretVars: [SecretVar] = []
 
     init() {}
 
@@ -134,6 +139,7 @@ struct ServiceDraft {
         prerequisites = c.prerequisites ?? []
         maxLogLines = c.maxLogLines.map { "\($0)" } ?? ""
         pinned = c.pinned ?? false
+        secretVars = (c.secretEnv ?? [:]).map { SecretVar(name: $0.key, ref: $0.value) }.sorted { $0.name < $1.name }
     }
 
     var isValid: Bool {
@@ -157,9 +163,18 @@ struct ServiceDraft {
             maxLogLines: Int(maxLogLines),
             script: isScript ? script : nil,
             logFile: opt(logFile),
-            pinned: pinned ? true : nil
+            pinned: pinned ? true : nil,
+            secretEnv: secretVars.isEmpty ? nil : Dictionary(secretVars.filter { !$0.name.isEmpty && !$0.ref.title.isEmpty }
+                .map { ($0.name, $0.ref) }) { _, last in last }
         )
     }
+}
+
+/// One row of the form's "Secret variables" section.
+struct SecretVar: Identifiable {
+    let id = UUID()
+    var name: String
+    var ref: SecretRef
 }
 
 // MARK: - Service Action

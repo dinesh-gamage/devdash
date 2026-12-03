@@ -76,9 +76,26 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
         tailProcess?.terminate()
     }
 
+    /// The config to run with: secret variables from Credentials merged into the environment.
+    /// Built on the main actor at each action, never saved.
+    private var runConfig: ServiceConfig {
+        // A service that runs a library script also gets that script's secret variables.
+        var secretEnv = config.script.flatMap { ScriptLibrary.shared.script(at: $0.path) }
+            .map { ScriptLibrary.shared.meta(for: $0).secretEnv } ?? [:]
+        secretEnv.merge(config.secretEnv ?? [:]) { _, own in own }
+        guard !secretEnv.isEmpty else { return config }
+        let (values, missing) = SecretResolver.environment(secretEnv)
+        if !missing.isEmpty { logs += "[Secrets] Not found: \(missing.joined(separator: ", "))\n" }
+        var c = config
+        c.environment.merge(values) { _, secret in secret }
+        return c
+    }
+
     /// Service environment plus the password popup helpers
     nonisolated static func environment(_ config: ServiceConfig) -> [String: String] {
-        Askpass.environment(ProcessEnvironment.shared.getEnvironment(additionalVars: config.environment), service: config.name)
+        var env = Askpass.environment(ProcessEnvironment.shared.getEnvironment(additionalVars: config.environment), service: config.name)
+        env["DEVDASH_SCRIPTS"] = ScriptLibrary.folderURL.path
+        return env
     }
 
     // Hashable conformance
@@ -258,7 +275,7 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
         collectingStackTrace = false
         currentStackTrace = []
 
-        let config = self.config
+        let config = runConfig
 
         prerequisiteTask = Task {
             // Execute prerequisites off main
@@ -509,7 +526,7 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
     // Check if service is running (via checkCommand or port fallback)
     // Async function that runs blocking work off main thread
     func checkStatus() async {
-        let config = self.config
+        let config = runConfig
         let ownedProcess = self.process
 
         if let checkCmd = config.checkCommand, !checkCmd.isEmpty {
@@ -653,7 +670,7 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
 
     // Restart the service
     func restart() {
-        let config = self.config
+        let config = runConfig
         if let restartCmd = config.restartCommand, !restartCmd.isEmpty {
             processingAction = .restarting
             Task {
@@ -690,7 +707,7 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
             self.pipe?.fileHandleForReading.readabilityHandler = nil
         }
 
-        let config = self.config
+        let config = runConfig
 
         // Case 1: custom stop command
         if let stopCmd = config.stopCommand, !stopCmd.isEmpty {
@@ -784,7 +801,7 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
 
     /// Run a shell command and return its output
     private func runShellCommand(_ command: String) async -> String {
-        let config = self.config
+        let config = runConfig
         return await Task.detached(priority: .userInitiated) { () -> String in
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/bin/zsh")
