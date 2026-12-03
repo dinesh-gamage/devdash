@@ -194,7 +194,7 @@ final class StatsPanel: NSPanel {
         isReleasedWhenClosed = false
         host.sizingOptions = []      // the panel sets its own size; long process names must not widen it
         let blur = NSVisualEffectView()
-        blur.material = .hudWindow
+        blur.material = .popover
         blur.state = .active
         blur.wantsLayer = true
         blur.layer?.cornerRadius = 14

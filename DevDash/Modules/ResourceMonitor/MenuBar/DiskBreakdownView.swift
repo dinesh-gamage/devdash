@@ -226,23 +226,31 @@ struct DiskBreakdownView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Button { if model.trail.isEmpty { onBack() } else { model.trail.removeLast() } } label: { Image(systemName: "chevron.left") }
+                Button { if model.trail.isEmpty { onBack() } else { model.trail.removeLast() } } label: {
+                    Image(systemName: "chevron.left").font(.callout.weight(.semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
+                }
                     .buttonStyle(.plain)
                     .pointerStyle(.link)
                     .tip(trail.isEmpty ? "Back to readings" : "Up one folder")
-                Text(trail.last?.lastPathComponent ?? volume.name).font(.headline).lineLimit(1).truncationMode(.middle)
+                Image(systemName: trail.isEmpty ? (volume.isInternal ? "internaldrive" : "externaldrive") : "folder")
+                    .font(.callout).foregroundStyle(.secondary)
+                Text(trail.last?.lastPathComponent ?? volume.name).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if scanning { ProgressView().controlSize(.small) }
             }
             if !trail.isEmpty {
-                Text(trail.last!.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                Text(trail.last!.path).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
             }
             donut
+                .padding(.vertical, 6)
             ScrollView {
-                VStack(spacing: 6) { ForEach(Array(sorted.enumerated()), id: \.element.id) { i, e in row(e, color: color(i)) } }
+                VStack(spacing: 9) { ForEach(Array(sorted.enumerated()), id: \.element.id) { i, e in row(e, color: color(i)) } }
+                    .padding(12)
+                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
             }
         }
         .padding(14)
+        .controlSize(.regular)
         .task(id: model.trail) { await model.load() }
     }
 
@@ -291,14 +299,10 @@ struct DiskBreakdownView: View {
                     } else {
                         ProgressView().controlSize(.mini)
                     }
-                    if e.isFolder && !e.denied { Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
+                    if e.isFolder && !e.denied { Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary) }
                 }
-                .font(.caption)
-                GeometryReader { g in
-                    Capsule().fill(color.opacity(0.8))
-                        .frame(width: g.size.width * CGFloat(Double(e.size ?? 0) / Double(largest)))
-                }
-                .frame(height: 3)
+                .font(.subheadline)
+                PanelBar(fraction: Double(e.size ?? 0) / Double(largest), color: color.opacity(0.8))
             }
             .contentShape(Rectangle())
         }

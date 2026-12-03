@@ -3,6 +3,7 @@
 //  DevDash
 //
 //  The Controls tab of the menu bar panel: one card per pinned service with its status and Start/Stop/Restart.
+//  Running cards are tinted green, starting/stopping orange, stopped grey.
 //  Pin a service from the Service Manager list. Example: "Keep Awake" running `caffeinate -dimsu -w $PPID`.
 //
 
@@ -21,7 +22,9 @@ struct ServiceControlsView: View {
                     note("lock.fill", "Unlock DevDash to use controls.")
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
         }
     }
 }
@@ -56,31 +59,99 @@ private struct PinnedServiceCards: View {
     }
 }
 
-private struct StackControlCard: View {
-    let stack: StackInfo
+/// The state a control card shows. Running cards are tinted green, busy ones orange, stopped ones stay grey.
+private enum ControlState {
+    case running, busy, stopped
 
-    private var running: Bool { stack.status == .up || stack.status == .partial }
+    var tint: Color? {
+        switch self {
+        case .running: .green
+        case .busy: .orange
+        case .stopped: nil
+        }
+    }
+}
+
+/// One pinned stack or service: name and status left, small labelled buttons right.
+private struct ControlCard<Buttons: View>: View {
+    let icon: String
+    let name: String
+    let status: String
+    let detail: String?
+    let state: ControlState
+    @ViewBuilder let buttons: () -> Buttons
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up.fill").foregroundColor(stack.status.color).frame(width: 14)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(stack.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(stack.status.isWorking ? stack.status.label : "\(stack.status.label) · \(stack.running)/\(stack.total)")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: icon).font(.callout).foregroundStyle(state.tint ?? .secondary).frame(width: 18)
+                    Text(name).font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
+                }
+                HStack(spacing: 5) {
+                    Circle().fill(state.tint ?? Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
+                    Text(status).foregroundStyle(state.tint ?? .secondary).lineLimit(1)
+                    if let detail {
+                        Text(verbatim: "·").foregroundStyle(.tertiary)
+                        Text(detail).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                .font(.subheadline)
+                .padding(.leading, 24)
             }
+            .layoutPriority(1)
             Spacer(minLength: 4)
-            StackActionButtons(info: stack)
+            HStack(spacing: 6) { buttons() }
+                .controlSize(.small)
+                .fixedSize()
         }
-        .padding(10)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            if running || stack.status.isWorking {
-                RoundedRectangle(cornerRadius: 10).fill(.regularMaterial)
+            RoundedRectangle(cornerRadius: 10).fill(state.tint.map { $0.opacity(0.18) } ?? Color.secondary.opacity(0.1))
+        }
+        .overlay {
+            if let tint = state.tint { RoundedRectangle(cornerRadius: 10).strokeBorder(tint.opacity(0.7), lineWidth: 1) }
+        }
+        .animation(.easeOut(duration: 0.15), value: status)
+    }
+}
+
+/// Small labelled button. Stop gets a red tint.
+private func controlButton(_ title: String, icon: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Label(title, systemImage: icon).labelStyle(.titleAndIcon) }
+        .buttonStyle(.bordered)
+        .tint(destructive ? .red : nil)
+        .pointerStyle(.link)
+}
+
+private struct StackControlCard: View {
+    let stack: StackInfo
+    private var manager: StackManager { StackManager.shared }
+
+    private var state: ControlState {
+        if stack.status.isWorking { return .busy }
+        return stack.status == .down ? .stopped : .running
+    }
+
+    var body: some View {
+        ControlCard(icon: "square.stack.3d.up.fill", name: stack.name, status: stack.status.label,
+                    detail: stack.status.isWorking ? nil : "\(String(stack.running)) of \(String(stack.total)) running",
+                    state: state) {
+            // Same actions as the Service Manager stack row (StackActionButtons).
+            if stack.status.isWorking {
+                ProgressView().controlSize(.small)
+            } else if stack.status == .down {
+                controlButton("Start", icon: "play.fill") { Task { await manager.up(stack.id) } }
             } else {
-                RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.3))
+                if stack.status == .partial {
+                    controlButton("Start", icon: "play.fill") { Task { await manager.up(stack.id) } }
+                        .tip("Start the members that are stopped")
+                }
+                controlButton("Restart", icon: "arrow.clockwise") { Task { await manager.restart(stack.id) } }
+                controlButton("Stop", icon: "stop.fill", destructive: true) { Task { await manager.down(stack.id) } }
             }
         }
-        .opacity(running || stack.status.isWorking ? 1 : 0.6)
     }
 }
 
@@ -90,53 +161,36 @@ private struct ServiceControlCard: View {
 
     private var busy: Bool { service.processingAction != nil }
 
-    /// Same words and dot colours as the Service Manager detail view.
+    private var state: ControlState { busy ? .busy : service.isRunning ? .running : .stopped }
+
+    /// Same words as the Service Manager detail view.
     private var statusText: String {
         switch service.processingAction {
-        case .starting: return "Starting…"
-        case .stopping: return "Stopping…"
-        case .restarting, .killingAndRestarting: return "Restarting…"
+        case .starting: return "Starting"
+        case .stopping: return "Stopping"
+        case .restarting, .killingAndRestarting: return "Restarting"
         case nil:
             if service.isRunning { return service.isExternallyManaged ? "Running outside DevDash" : "Running" }
-            if service.hasPortConflict { return "Port \(service.port ?? 0) in use" }
+            if service.hasPortConflict { return "Port in use" }
             return "Stopped"
         }
     }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(service.isRunning ? AppTheme.statusRunning : AppTheme.statusStopped)
-                .frame(width: 10, height: 10)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(service.name).font(.subheadline.weight(.semibold)).lineLimit(1).truncationMode(.middle)
-                Text(statusText).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
-            // Same buttons as the Service Manager list row.
-            if service.isRunning {
-                VariantButton(icon: "stop.fill", variant: .danger, tooltip: "Stop",
-                              isLoading: service.processingAction == .stopping) { run { $0.stop() } }
-                VariantButton(icon: "arrow.clockwise", variant: .primary, tooltip: "Restart",
-                              isLoading: service.processingAction == .restarting) { run { $0.restart() } }
+        ControlCard(icon: "terminal.fill", name: service.name, status: statusText,
+                    detail: service.port.map { "Port \(String($0))" }, state: state) {
+            // Same actions as the Service Manager list row.
+            if busy {
+                ProgressView().controlSize(.small)
+            } else if service.isRunning {
+                controlButton("Restart", icon: "arrow.clockwise") { run { $0.restart() } }
+                controlButton("Stop", icon: "stop.fill", destructive: true) { run { $0.stop() } }
             } else {
-                VariantButton(icon: "play.fill", variant: .primary, tooltip: "Start",
-                              isLoading: service.processingAction == .starting) { run { $0.start() } }
+                controlButton("Start", icon: "play.fill") { run { $0.start() } }
             }
         }
         .disabled(busy)
-        .padding(10)
-        .background {
-            // Running: frosted card that stands out. Stopped: flat and greyed out.
-            if service.isRunning {
-                RoundedRectangle(cornerRadius: 10).fill(.regularMaterial)
-            } else {
-                RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.3))
-            }
-        }
-        .opacity(service.isRunning || busy ? 1 : 0.6)
-        .animation(.easeOut(duration: 0.15), value: service.isRunning)
-        .help(service.command)
+        .tip(service.command)
     }
 
     private func run(_ action: (ServiceRuntime) -> Void) {
@@ -147,9 +201,9 @@ private struct ServiceControlCard: View {
 private func note(_ icon: String, _ text: String) -> some View {
     HStack(spacing: 8) {
         Image(systemName: icon).foregroundStyle(.secondary)
-        Text(text).font(.caption).foregroundStyle(.secondary)
+        Text(text).font(.subheadline).foregroundStyle(.secondary)
         Spacer(minLength: 0)
     }
-    .padding(10)
-    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    .padding(12)
+    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
 }

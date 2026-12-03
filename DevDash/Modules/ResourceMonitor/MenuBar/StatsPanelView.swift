@@ -24,31 +24,37 @@ struct StatsPanelView: View {
     enum Tab: String, CaseIterable { case readings = "Readings", controls = "Controls" }
 
     var body: some View {
-        if let v = breakdown {
-            DiskBreakdownView(volume: v) { breakdown = nil }
-        } else {
-            VStack(spacing: 0) {
-                HStack {
-                    Picker(selection: $tab) {
-                        ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    } label: { EmptyView() }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .fixedSize()
-                    Spacer()
-                    Button(action: onClose) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+        Group {
+            if let v = breakdown {
+                DiskBreakdownView(volume: v) { breakdown = nil }
+            } else {
+                VStack(spacing: 0) {
+                    HStack(spacing: 8) {
+                        Picker(selection: $tab) {
+                            ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        } label: { EmptyView() }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                        Spacer()
+                        Button(action: onClose) {
+                            Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+                        }
                         .buttonStyle(.plain)
                         .pointerStyle(.link)
                         .tip("Close")
-                }
-                .padding([.horizontal, .top], 14)
-                .padding(.bottom, 4)
-                switch tab {
-                case .readings: cards
-                case .controls: ServiceControlsView()
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 14)
+                    .padding(.bottom, 6)
+                    switch tab {
+                    case .readings: cards
+                    case .controls: ServiceControlsView()
+                    }
                 }
             }
         }
+        .controlSize(.regular)
     }
 
     private var cards: some View {
@@ -56,33 +62,41 @@ struct StatsPanelView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 if let m {
-                    card("CPU", value: percent(m.cpuUsagePercent)) {
+                    card("CPU", icon: "cpu", value: percent(m.cpuUsagePercent), valueColor: loadColor(m.cpuUsagePercent)) {
                         spark(\.cpuUsagePercent, max: 100, color: .blue)
                         thermal
                     }
-                    card("Memory", value: "\(gb(m.memoryUsedGB)) of \(gb(m.memoryTotalGB))", valueColor: pressureColor(m.memoryPressure)) {
-                        spark(\.memoryUsagePercent, max: 100, color: pressureColor(m.memoryPressure))
-                        row("Pressure", m.memoryPressure >= 4 ? "Critical" : m.memoryPressure >= 2 ? "Warning" : "Normal")
-                        row("Wired", gb(m.memoryWiredGB))
-                        row("Compressed", gb(m.memoryCompressedGB))
+                    card("Memory", icon: "memorychip", value: "\(gb(m.memoryUsedGB)) of \(gb(m.memoryTotalGB))") {
+                        spark(\.memoryUsagePercent, max: 100, color: m.memoryPressure >= 2 ? pressureColor(m.memoryPressure) : .blue)
+                        line("Pressure", m.memoryPressure >= 4 ? "Critical" : m.memoryPressure >= 2 ? "Warning" : "Normal",
+                             dot: pressureColor(m.memoryPressure))
+                        line("Wired", gb(m.memoryWiredGB))
+                        line("Compressed", gb(m.memoryCompressedGB))
                     }
                     if m.swapUsedGB >= 0.05 { swapCard(m) }
-                    card("Network", value: "↓ \(rate(m.networkDownloadMBps))  ↑ \(rate(m.networkUploadMBps))") {
-                        spark(\.networkDownloadMBps, max: nil, color: .green)
+                    card("Network", icon: "network", value: "↓ \(rate(m.networkDownloadMBps))  ↑ \(rate(m.networkUploadMBps))") {
+                        spark(\.networkDownloadMBps, max: nil, color: .blue)
                     }
                     if let battery { batteryCard(battery) }
                     disksCard(m)
                 }
-                card("Top CPU", value: "") { ForEach(topCPU) { row($0.name, percent($0.cpuPercent)) } }
-                card("Top Memory", value: "") { ForEach(topMemory) { row($0.name, mb($0.memoryMB)) } }
-                card("Containers", value: "") {
+                card("Top CPU", icon: "gauge.with.dots.needle.67percent", value: "") {
+                    processRows(topCPU, amount: \.cpuPercent) { percent($0.cpuPercent) }
+                }
+                card("Top Memory", icon: "square.stack.3d.down.right", value: "") {
+                    processRows(topMemory, amount: \.memoryMB) { mb($0.memoryMB) }
+                }
+                card("Containers", icon: "shippingbox", value: "") {
                     ForEach(ContainerEngine.allCases) { e in
+                        let on = docker.engineInfo[e]?.isRunning == true
                         let running = docker.manager.containersList.filter { $0.engine == e && $0.status == .running }.count
-                        row(e.hostName, docker.engineInfo[e]?.isRunning == true ? "On · \(running) running" : "Off")
+                        line(e.hostName, on ? "On · \(running) running" : "Off", dot: on ? .green : Color.secondary.opacity(0.4))
                     }
                 }
             }
-            .padding(14)
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 14)
         }
         .onAppear(perform: refresh)
         .onReceive(tick) { _ in refresh() }
@@ -97,42 +111,66 @@ struct StatsPanelView: View {
         topMemory = monitor.getTopProcesses(sortBy: .memory, limit: 5)
     }
 
-    private func card<C: View>(_ title: String, value: String, valueColor: Color = .primary, @ViewBuilder _ content: () -> C) -> some View {
-        PanelCard(title, value: value, valueColor: valueColor, content: content)
+    private func card<C: View>(_ title: String, icon: String, value: String, valueColor: Color = .primary,
+                               @ViewBuilder _ content: () -> C) -> some View {
+        PanelCard(title, icon: icon, value: value, valueColor: valueColor, content: content)
     }
 
-    private func row(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).lineLimit(1).truncationMode(.middle)
-            Spacer()
-            Text(value).monospacedDigit()
+    /// Label left in grey, value right. An optional dot carries the colour so the text stays plain.
+    private func line(_ label: String, _ value: String, dot: Color? = nil) -> some View {
+        HStack(spacing: 6) {
+            Text(label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            Spacer(minLength: 8)
+            if let dot { Circle().fill(dot).frame(width: 7, height: 7) }
+            Text(value).monospacedDigit().lineLimit(1)
         }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        .font(.subheadline)
+    }
+
+    /// Top processes: name left (cut in the middle), value right, a thin bar against the largest.
+    private func processRows(_ list: [SystemProcess], amount: KeyPath<SystemProcess, Double>,
+                             value: @escaping (SystemProcess) -> String) -> some View {
+        let largest = Swift.max(0.001, list.map { $0[keyPath: amount] }.max() ?? 1)
+        return VStack(alignment: .leading, spacing: 7) {
+            ForEach(list) { p in
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(p.name).lineLimit(1).truncationMode(.middle)
+                        Spacer(minLength: 8)
+                        Text(value(p)).monospacedDigit().foregroundStyle(.secondary)
+                    }
+                    .font(.subheadline)
+                    PanelBar(fraction: p[keyPath: amount] / largest, color: .blue.opacity(0.6))
+                }
+                .tip("PID \(String(p.id))")
+            }
+        }
     }
 
     private func spark(_ key: KeyPath<SystemMetrics, Double>, max: Double?, color: Color) -> some View {
         Chart(Array(monitor.history.enumerated()), id: \.offset) { i, s in
             AreaMark(x: .value("t", i), y: .value("v", s[keyPath: key]))
-                .foregroundStyle(color.opacity(0.25).gradient)
+                .foregroundStyle(color.opacity(0.2).gradient)
             LineMark(x: .value("t", i), y: .value("v", s[keyPath: key]))
                 .foregroundStyle(color)
+                .lineStyle(StrokeStyle(lineWidth: 1.5))
         }
         .chartXScale(domain: 0...(SystemMetricsMonitor.historyLength - 1))
         .chartYScale(domain: 0...(max ?? Swift.max(1, monitor.history.map { $0[keyPath: key] }.max() ?? 1)))
         .chartXAxis(.hidden)
         .chartYAxis(.hidden)
-        .frame(height: 40)
+        .frame(height: 36)
     }
 
     // MARK: Swap, battery, disks
 
     private func swapCard(_ m: SystemMetrics) -> some View {
         let color: Color = m.swapUsedGB > 2 ? .red : .blue
-        return card("Swap", value: "\(gb(m.swapUsedGB)) of \(gb(m.swapTotalGB))", valueColor: m.swapUsedGB > 2 ? .red : .primary) {
+        return card("Swap", icon: "arrow.left.arrow.right", value: "\(gb(m.swapUsedGB)) of \(gb(m.swapTotalGB))",
+                    valueColor: m.swapUsedGB > 2 ? .red : .primary) {
             HStack(spacing: 12) {
                 Ring(fraction: m.swapUsedGB / Swift.max(1, m.swapTotalGB), color: color, line: 5) {
-                    Text(percent(m.swapUsagePercent)).font(.caption2.monospacedDigit())
+                    Text(percent(m.swapUsagePercent)).font(.caption2.weight(.semibold).monospacedDigit())
                 }
                 .frame(width: 44, height: 44)
                 spark(\.swapUsedGB, max: nil, color: color)
@@ -141,31 +179,23 @@ struct StatsPanelView: View {
     }
 
     private func batteryCard(_ b: BatteryInfo) -> some View {
-        let color: Color = b.charging ? .green : b.percent <= 10 ? .red : b.percent <= 20 ? .orange : .green
-        let health = b.healthPercent ?? 0
-        return card("Battery", value: b.charging ? "Charging" : b.onAC ? "On power" : "On battery") {
-            HStack(spacing: 14) {
-                Ring(fraction: Double(b.percent) / 100, color: color, line: 7) {
-                    VStack(spacing: 0) {
-                        if b.charging { Image(systemName: "bolt.fill").font(.caption2).foregroundStyle(.green) }
-                        Text(verbatim: "\(b.percent)%").font(.callout.weight(.semibold).monospacedDigit())
-                    }
+        let color: Color = b.percent <= 10 ? .red : b.percent <= 20 ? .orange : .green
+        let time = b.minutesLeft.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "—"
+        return card("Battery", icon: b.charging ? "battery.100percent.bolt" : "battery.75percent",
+                    value: "\(b.percent)%", valueColor: b.percent <= 20 ? color : .primary) {
+            HStack(spacing: 12) {
+                Ring(fraction: Double(b.percent) / 100, color: color, line: 5) {
+                    Image(systemName: b.charging ? "bolt.fill" : b.onAC ? "powerplug.fill" : "battery.50percent")
+                        .font(.caption)
+                        .foregroundStyle(b.charging ? .green : .secondary)
                 }
-                .frame(width: 64, height: 64)
-                VStack(alignment: .leading, spacing: 5) {
-                    stat("clock", b.minutesLeft.map { String(format: "%d:%02d", $0 / 60, $0 % 60) } ?? "—", b.charging ? "to full" : "left")
-                    stat("arrow.triangle.2.circlepath", b.cycles.map(String.init) ?? "—", "cycles")
-                    stat("bolt", b.watts.map { String(format: "%.1f W", abs($0)) } ?? "—", b.watts ?? 0 < 0 ? "draw" : "in")
-                }
-                Spacer(minLength: 0)
-                if b.healthPercent != nil {
-                    Ring(fraction: Double(health) / 100, color: health >= 80 ? .green : health >= 60 ? .orange : .red, line: 4) {
-                        VStack(spacing: 0) {
-                            Text(verbatim: "\(health)%").font(.caption.monospacedDigit())
-                            Text("health").font(.system(size: 8)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 50, height: 50)
+                .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 4) {
+                    line(b.charging ? "To full" : b.onAC ? "On power" : "Time left", b.onAC && !b.charging ? "Not charging" : time)
+                    line(b.watts ?? 0 < 0 ? "Draw" : "Power in", b.watts.map { String(format: "%.1f W", abs($0)) } ?? "—")
+                    line("Health", [b.healthPercent.map { "\($0)%" }, b.cycles.map { "\(String($0)) cycles" }]
+                        .compactMap { $0 }.joined(separator: " · ").ifEmpty("—"),
+                         dot: b.healthPercent.map { $0 >= 80 ? .green : $0 >= 60 ? .orange : .red })
                 }
             }
         }
@@ -180,49 +210,36 @@ struct StatsPanelView: View {
         case .serious: ("Serious", .orange)
         default: ("Critical", .red)
         }
-        return HStack(spacing: 4) {
-            Image(systemName: "thermometer.medium").foregroundStyle(color)
-            Text("Thermal").foregroundStyle(.secondary)
-            Spacer()
-            Text(text).foregroundStyle(color)
-        }
-        .font(.caption)
-    }
-
-    private func stat(_ icon: String, _ value: String, _ unit: String) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: icon).frame(width: 14).foregroundStyle(.secondary)
-            Text(value).monospacedDigit()
-            Text(unit).foregroundStyle(.secondary)
-        }
-        .font(.caption)
+        return line("Thermal", text, dot: color)
     }
 
     private func disksCard(_ m: SystemMetrics) -> some View {
-        card("Disks", value: "R \(rate(m.diskReadMBps))  W \(rate(m.diskWriteMBps))") {
-            ForEach(volumes) { v in
-                Button { breakdown = v } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Image(systemName: v.isInternal ? "internaldrive" : "externaldrive").foregroundStyle(.secondary)
-                            Text(v.name).lineLimit(1)
-                            Spacer()
-                            Text("\(bytesText(v.freeBytes)) free").monospacedDigit().foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+        card("Disks", icon: "internaldrive", value: "R \(rate(m.diskReadMBps))  W \(rate(m.diskWriteMBps))") {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(volumes) { v in
+                    Button { breakdown = v } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Image(systemName: v.isInternal ? "internaldrive" : "externaldrive").foregroundStyle(.secondary)
+                                Text(v.name).lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 8)
+                                Text("\(bytesText(v.freeBytes)) free").monospacedDigit().foregroundStyle(.secondary)
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                            }
+                            .font(.subheadline)
+                            PanelBar(fraction: v.fraction, color: v.fraction > 0.9 ? .red : v.fraction > 0.8 ? .orange : .blue, height: 5)
                         }
-                        .font(.caption)
-                        ProgressView(value: v.fraction)
-                            .tint(v.fraction > 0.9 ? .red : v.fraction > 0.8 ? .orange : .blue)
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .tip("\(bytesText(v.usedBytes)) used of \(bytesText(v.totalBytes)). Click for a breakdown.")
                 }
-                .buttonStyle(.plain)
-                .pointerStyle(.link)
-                .tip("\(bytesText(v.usedBytes)) used of \(bytesText(v.totalBytes)). Click for a breakdown.")
             }
         }
     }
 
+    private func loadColor(_ v: Double) -> Color { v >= 85 ? .red : v >= 60 ? .orange : .primary }
     private func pressureColor(_ level: Int) -> Color { level >= 4 ? .red : level >= 2 ? .orange : .green }
     private func percent(_ v: Double) -> String { String(format: "%.0f%%", v) }
     private func gb(_ v: Double) -> String { String(format: "%.1f GB", v) }
@@ -230,30 +247,55 @@ struct StatsPanelView: View {
     private func rate(_ v: Double) -> String { v >= 1 ? String(format: "%.1f MB/s", v) : String(format: "%.0f KB/s", v * 1000) }
 }
 
-/// A rounded card in the menu bar panel: title and value on top, content below.
+/// A card in the menu bar panel (InfoBox look): icon and title left, the key number right, content below.
 struct PanelCard<Content: View>: View {
     let title: String
+    let icon: String
     let value: String
     var valueColor: Color = .primary
     let content: Content
 
-    init(_ title: String, value: String, valueColor: Color = .primary, @ViewBuilder content: () -> Content) {
+    init(_ title: String, icon: String, value: String, valueColor: Color = .primary, @ViewBuilder content: () -> Content) {
         self.title = title
+        self.icon = icon
         self.value = value
         self.valueColor = valueColor
         self.content = content()
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title).font(.subheadline.weight(.semibold))
-                Spacer()
-                Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(valueColor)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.callout).foregroundStyle(.secondary).frame(width: 18)
+                Text(title).font(.callout.weight(.semibold))
+                Spacer(minLength: 8)
+                Text(value).font(.callout.weight(.semibold).monospacedDigit()).foregroundStyle(valueColor).lineLimit(1)
             }
             content
         }
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
     }
+}
+
+/// A thin rounded bar filled from the left.
+struct PanelBar: View {
+    let fraction: Double
+    let color: Color
+    var height: CGFloat = 3
+
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(.quaternary)
+                Capsule().fill(color).frame(width: g.size.width * CGFloat(min(1, max(0, fraction))))
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+private extension String {
+    func ifEmpty(_ other: String) -> String { isEmpty ? other : self }
 }
