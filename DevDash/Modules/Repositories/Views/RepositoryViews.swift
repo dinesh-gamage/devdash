@@ -224,7 +224,7 @@ struct RepositoryDetailView: View {
         .padding(.vertical, 13)
         .background(selected ? Color.accentColor.opacity(0.15) : .clear)
         .contentShape(Rectangle())
-        .onTapGesture(perform: action)
+        .pointerStyle(.link).onTapGesture(perform: action)
     }
 
     /// The last commit; expands to the recent commits on this branch.
@@ -246,7 +246,7 @@ struct RepositoryDetailView: View {
             .controlSize(.small)
             .padding(.horizontal, 14).padding(.vertical, 13)
             .contentShape(Rectangle())
-            .onTapGesture { toggleHistory() }
+            .pointerStyle(.link).onTapGesture { toggleHistory() }
             if historyOpen {
                 Divider()
                 if history.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(12) }
@@ -262,7 +262,7 @@ struct RepositoryDetailView: View {
                     }
                     .padding(.horizontal, 14).padding(.vertical, 7)
                     .contentShape(Rectangle())
-                    .onTapGesture { state.graphCommit = c.hash; state.openTab = RepoTab.graph.rawValue }
+                    .pointerStyle(.link).onTapGesture { state.graphCommit = c.hash; state.openTab = RepoTab.graph.rawValue }
                 }
                 if history.count == 30 {
                     Button("Show More in Graph") { state.openTab = RepoTab.graph.rawValue }

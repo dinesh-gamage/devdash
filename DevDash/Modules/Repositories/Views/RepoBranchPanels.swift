@@ -211,7 +211,7 @@ struct RepoBranchesView: View {
         .background(selected ? Color.accentColor.opacity(0.18) : .clear,
                     in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
-        .onTapGesture { open(selected ? nil : .local(i.name)) }
+        .pointerStyle(.link).onTapGesture { open(selected ? nil : .local(i.name)) }
     }
 
     // MARK: Panel
@@ -306,6 +306,7 @@ struct FoldSection<Content: View>: View {
                     Spacer()
                 }
                 .contentShape(Rectangle())
+                .pointerStyle(.link)
             }
             .buttonStyle(.plain)
             if open { VStack(alignment: .leading, spacing: 2) { content() } .padding(.top, 4) }
@@ -592,7 +593,7 @@ struct CheckRow<Label: View>: View {
         .padding(.horizontal, 14).padding(.vertical, 8)
         .frame(minHeight: 40)
         .contentShape(Rectangle())
-        .onTapGesture(perform: toggle)
+        .pointerStyle(.link).onTapGesture(perform: toggle)
     }
 }
 
@@ -615,7 +616,7 @@ struct RecentCommits: View {
             }
             .padding(.horizontal, 14).frame(minHeight: 40)
             .contentShape(Rectangle())
-            .onTapGesture {
+            .pointerStyle(.link).onTapGesture {
                 withAnimation(.easeInOut(duration: 0.15)) { open.toggle() }
                 if open && commits == nil {
                     Task { commits = await GitService.log(path, refs: [ref], localOnly: false, limit: 8) }
@@ -632,7 +633,7 @@ struct RecentCommits: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .contentShape(Rectangle())
-                    .onTapGesture {
+                    .pointerStyle(.link).onTapGesture {
                         RepositoriesState.shared.graphCommit = c.hash
                         RepositoriesState.shared.openTab = "Graph"
                     }
@@ -794,17 +795,19 @@ private struct RemoteListPanel: View {
     var body: some View {
         SidePanel(icon: "network", title: "Remote branches",
                   subtitle: "As of the last fetch. Click one for its actions.", close: close) {
-            if remotes.count > 1 {
-                Picker("", selection: Binding(get: { current }, set: { remote = $0; cursor = nil })) {
-                    ForEach(remotes) { r in Text("\(r.name)  \(branches.filter { $0.remote == r.name }.count)").tag(r.name) }
+            HStack(spacing: 10) {
+                if remotes.count > 1 {
+                    Picker("", selection: Binding(get: { current }, set: { remote = $0; cursor = nil })) {
+                        ForEach(remotes) { r in Text("\(r.name)  \(branches.filter { $0.remote == r.name }.count)").tag(r.name) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
-                .pickerStyle(.segmented).labelsHidden()
+                SearchBox(text: $search, prompt: "Search \(current)", autoFocus: true,
+                          onMove: { cursor = stepIndex(cursor, by: $0, count: shown.count) },
+                          onSubmit: { if let c = cursor, shown.indices.contains(c) { select(shown[c]) } else if let f = shown.first { select(f) } },
+                          onEscape: close)
+                    .onChange(of: search) { _, _ in cursor = nil }
             }
-            SearchBox(text: $search, prompt: "Search \(current)", autoFocus: true,
-                      onMove: { cursor = stepIndex(cursor, by: $0, count: shown.count) },
-                      onSubmit: { if let c = cursor, shown.indices.contains(c) { select(shown[c]) } else if let f = shown.first { select(f) } },
-                      onEscape: close)
-                .onChange(of: search) { _, _ in cursor = nil }
             PanelSection(search.isEmpty ? "Newest first" : "\(shown.count) match\(shown.count == 1 ? "" : "es")") {
                 InfoBox {
                     ForEach(Array(shown.enumerated()), id: \.element.name) { i, b in
@@ -820,7 +823,7 @@ private struct RemoteListPanel: View {
                         .padding(.horizontal, 14).frame(minHeight: 42)
                         .background(cursor == i ? Color.accentColor.opacity(0.18) : .clear)
                         .contentShape(Rectangle())
-                        .onTapGesture { select(b) }
+                        .pointerStyle(.link).onTapGesture { select(b) }
                     }
                     if shown.isEmpty { Text("No branches").foregroundColor(.secondary).padding(14) }
                 }
@@ -1098,7 +1101,7 @@ struct FetchPanel: View {
                     .padding(.horizontal, 14)
                     .frame(minHeight: 40)
                     .contentShape(Rectangle())
-                    .onTapGesture { if on { picked.remove(rm.name) } else { picked.insert(rm.name) } }
+                    .pointerStyle(.link).onTapGesture { if on { picked.remove(rm.name) } else { picked.insert(rm.name) } }
                 }
             }
             Text("Branches deleted on a remote are removed here too.").font(.caption).foregroundColor(.secondary)
@@ -1295,6 +1298,7 @@ struct BranchSelector: View {
             .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).stroke(open ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: open ? 1.5 : 1))
             .contentShape(Rectangle())
+            .pointerStyle(.link)
         }
         .buttonStyle(.plain)
         .onChange(of: open) { _, isOpen in
@@ -1309,14 +1313,16 @@ struct BranchSelector: View {
 
     private var popover: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Picker("", selection: $scope) {
-                ForEach(scopes, id: \.self) { sc in Text("\(sc)  \(count(sc))").tag(sc) }
+            HStack(spacing: 10) {
+                Picker("", selection: $scope) {
+                    ForEach(scopes, id: \.self) { sc in Text("\(sc)  \(count(sc))").tag(sc) }
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                SearchBox(text: $search, prompt: "Search", autoFocus: true,
+                          onMove: { cursor = stepIndex(cursor, by: $0, count: flat.count) ?? 0 },
+                          onSubmit: pickCursor,
+                          onEscape: { open = false })
             }
-            .pickerStyle(.segmented).labelsHidden()
-            SearchBox(text: $search, prompt: scope == "All" ? "Search all branches" : "Search \(scope)", autoFocus: true,
-                      onMove: { cursor = stepIndex(cursor, by: $0, count: flat.count) ?? 0 },
-                      onSubmit: pickCursor,
-                      onEscape: { open = false })
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
@@ -1340,7 +1346,7 @@ struct BranchSelector: View {
             .frame(height: 380)
         }
         .padding(14)
-        .frame(width: 460)
+        .frame(width: 560)
         .onChange(of: search) { _, _ in cursor = 0 }
         .onChange(of: scope) { _, _ in cursor = 0 }
     }
@@ -1361,7 +1367,7 @@ struct BranchSelector: View {
         .background(isCursor ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onHover { if $0, let i = flat.firstIndex(where: { $0.name == b.name }) { cursor = i } }
-        .onTapGesture { selection = b.name; open = false }
+        .pointerStyle(.link).onTapGesture { selection = b.name; open = false }
     }
 
     private func pickCursor() {
@@ -1452,7 +1458,7 @@ private struct MenuRow: View {
             .background(hover ? Color.accentColor.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 5))
             .contentShape(Rectangle())
             .onHover { hover = $0 }
-            .onTapGesture(perform: action)
+            .pointerStyle(.link).onTapGesture(perform: action)
     }
 }
 
@@ -1471,6 +1477,7 @@ private struct ActionTileLabel: View {
         .frame(maxWidth: .infinity, minHeight: 52)
         .background((tint ?? .primary).opacity(hover ? 0.14 : 0.07), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
+        .pointerStyle(.link)
         .onHover { hover = $0 }
     }
 }

@@ -181,7 +181,7 @@ struct RepoChangesView: View {
         .padding(.vertical, 3)
         .background(n.change != nil && n.change?.id == selected?.id ? Color.accentColor.opacity(0.2) : .clear)
         .contentShape(Rectangle())
-        .onTapGesture {
+        .pointerStyle(.link).onTapGesture {
             if let c = n.change { select(c) }
             else if collapsed.contains(n.id) { collapsed.remove(n.id) } else { collapsed.insert(n.id) }
         }

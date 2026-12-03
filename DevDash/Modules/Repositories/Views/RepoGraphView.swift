@@ -88,7 +88,7 @@ struct RepoGraphView: View {
                                 CommitRowView(row: r, lanes: min(lanes, Self.maxDrawnLanes), remotes: remoteNames, selected: r.commit.hash == selected,
                                               dimmed: !matches(r.commit), compact: selected != nil)
                                     .id(r.commit.hash)
-                                    .onTapGesture { select(r.commit.hash) }
+                                    .pointerStyle(.link).onTapGesture { select(r.commit.hash) }
                             }
                         }
                     }
@@ -367,7 +367,7 @@ private struct CommitPanel: View {
                             }
                             .padding(.vertical, 4)
                             .contentShape(Rectangle())
-                            .onTapGesture { toggle(f.path) }
+                            .pointerStyle(.link).onTapGesture { toggle(f.path) }
                             if openFile == f.path {
                                 DiffText(text: diff).frame(height: 260)
                                     .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
