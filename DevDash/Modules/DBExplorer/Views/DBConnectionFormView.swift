@@ -47,24 +47,24 @@ struct DBConnectionFormView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     FormField(label: "Name") {
-                        TextField("e.g., Local iviva", text: $draft.name).textFieldStyle(.roundedBorder)
+                        TextField("e.g., Local iviva", text: $draft.name).textFieldStyle(.app)
                     }
                     HStack(spacing: 12) {
                         FormField(label: "Host") {
-                            TextField("127.0.0.1", text: $draft.host).textFieldStyle(.roundedBorder)
+                            TextField("127.0.0.1", text: $draft.host).textFieldStyle(.app)
                         }
                         FormField(label: "Port", width: 100) {
-                            TextField("1433", text: $port).textFieldStyle(.roundedBorder)
+                            TextField("1433", text: $port).textFieldStyle(.app)
                         }
                     }
                     FormField(label: "User") {
-                        TextField("sa", text: $draft.user).textFieldStyle(.roundedBorder)
+                        TextField("sa", text: $draft.user).textFieldStyle(.app)
                     }
                     FormField(label: "Password", hint: existing == nil ? "Stored in the Keychain" : "Leave empty to keep the saved password") {
-                        SecureField("Password", text: $password).textFieldStyle(.roundedBorder)
+                        SecureField("Password", text: $password).textFieldStyle(.app)
                     }
                     FormField(label: "Default Database", hint: "Optional") {
-                        TextField("master", text: $draft.database).textFieldStyle(.roundedBorder)
+                        TextField("master", text: $draft.database).textFieldStyle(.app)
                     }
                     Toggle("Trust server certificate (local and self-signed servers)", isOn: $draft.trustServerCertificate)
 

@@ -514,7 +514,7 @@ struct BackupDetailView: View {
                                 .font(.callout)
                                 .fontWeight(.medium)
                             TextField("my-devdash-backups", text: $s3Bucket)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .frame(width: 300)
                         }
 
@@ -523,7 +523,7 @@ struct BackupDetailView: View {
                                 .font(.callout)
                                 .fontWeight(.medium)
                             TextField("devdash-backups/", text: $s3Path)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .frame(width: 300)
                         }
 
@@ -545,7 +545,7 @@ struct BackupDetailView: View {
                                 .font(.callout)
                                 .fontWeight(.medium)
                             TextField("us-east-1", text: $selectedRegion)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .frame(width: 300)
                         }
 
@@ -608,10 +608,10 @@ struct BackupDetailView: View {
                 .multilineTextAlignment(.center)
 
             SecureField("Enter Passphrase (min 8 characters)", text: $passphrase)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.app)
 
             SecureField("Confirm Passphrase", text: $confirmPassphrase)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.app)
 
             HStack(spacing: 12) {
                 VariantButton(

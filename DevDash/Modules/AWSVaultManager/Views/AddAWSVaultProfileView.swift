@@ -47,19 +47,19 @@ struct AddAWSVaultProfileView: View {
                     // Profile Name
                     FormField(label: "Profile Name") {
                         TextField("e.g., lucy-production", text: $name)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
 
                     // Region
                     FormField(label: "Default Region") {
                         TextField("e.g., ap-southeast-1", text: $region)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
 
                     // Description
                     FormField(label: "Description") {
                         TextField("Optional notes about this profile", text: $description)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
 
                     Divider()
@@ -75,13 +75,13 @@ struct AddAWSVaultProfileView: View {
                     // Access Key ID
                     FormField(label: "Access Key ID") {
                         TextField("AKIA...", text: $accessKeyId)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
 
                     // Secret Access Key
                     FormField(label: "Secret Access Key") {
                         SecureField("Secret access key", text: $secretAccessKey)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
                 }
                 .padding(20)

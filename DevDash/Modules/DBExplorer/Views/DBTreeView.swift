@@ -17,7 +17,7 @@ struct DBTreeView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 TextField("Search databases, tables, queries", text: $model.search)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.app)
                 Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless)
                     .help("Refresh")

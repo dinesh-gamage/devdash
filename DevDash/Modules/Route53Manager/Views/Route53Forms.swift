@@ -29,11 +29,11 @@ struct HostedZoneFormView: View {
             Form {
                 Section("Hosted Zone") {
                     TextField("Domain (e.g., lucyday.io)", text: $name)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
 
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Hosted Zone ID (e.g., Z0123456789ABC)", text: $zoneId)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                             .font(.body.monospaced())
                         if !zoneId.isEmpty && !zoneIdValid {
                             Text("Zone IDs start with Z. Copy it from the Route 53 console.")
@@ -127,7 +127,7 @@ struct DNSRecordFormView: View {
                 Section("A Record") {
                     VStack(alignment: .leading, spacing: 4) {
                         TextField("Record name (e.g., *.v5.\(zone.name))", text: $name)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                             .font(.body.monospaced())
                         if !cleanName.isEmpty && !belongsToZone {
                             Text("The name must end with .\(zone.name)")
@@ -213,7 +213,7 @@ struct SetIPView: View {
             Form {
                 Section(record.name) {
                     TextField("New IPv4 address", text: $ip)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
                         .font(.body.monospaced())
                         .onSubmit(submit)
 

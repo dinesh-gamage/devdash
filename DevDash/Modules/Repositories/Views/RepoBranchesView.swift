@@ -82,8 +82,8 @@ struct AddRemoteSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Remote").font(.headline)
-            FormField(label: "Name") { TextField("upstream", text: $name).textFieldStyle(.roundedBorder) }
-            FormField(label: "URL") { TextField("git@github.com:org/repo.git", text: $url).textFieldStyle(.roundedBorder) }
+            FormField(label: "Name") { TextField("upstream", text: $name).textFieldStyle(.app) }
+            FormField(label: "URL") { TextField("git@github.com:org/repo.git", text: $url).textFieldStyle(.app) }
             if let error { Text(error).font(.caption).foregroundColor(.red) }
             HStack {
                 Spacer()

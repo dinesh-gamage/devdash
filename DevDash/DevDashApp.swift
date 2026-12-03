@@ -50,7 +50,7 @@ struct DevDashApp: App {
             ZStack {
                 ContentView()
                     .background(WindowOpenerCapture())
-                    .controlSize(.large)   // bigger, easier-to-hit buttons and fields everywhere
+                    .controlSize(.extraLarge)   // big, easy-to-hit buttons and pickers everywhere
 
                 // Authentication gate overlay
                 if !authManager.isAuthenticated {

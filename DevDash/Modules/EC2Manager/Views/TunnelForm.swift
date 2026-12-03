@@ -36,7 +36,7 @@ struct TunnelForm: View {
             Section("Tunnel Details") {
                 FormField(label: "Name") {
                     TextField("", text: $name)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
                         .onChange(of: name) { _, _ in updateTunnel() }
                 }
 
@@ -58,19 +58,19 @@ struct TunnelForm: View {
 
                 FormField(label: "Local Port") {
                     TextField("", text: $localPort)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
                         .onChange(of: localPort) { _, _ in updateTunnel() }
                 }
 
                 FormField(label: "Remote Host") {
                     TextField("", text: $remoteHost)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
                         .onChange(of: remoteHost) { _, _ in updateTunnel() }
                 }
 
                 FormField(label: "Remote Port") {
                     TextField("", text: $remotePort)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
                         .onChange(of: remotePort) { _, _ in updateTunnel() }
                 }
             }

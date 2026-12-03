@@ -37,12 +37,12 @@ struct CredentialFormView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     FormField(label: "Title") {
-                        TextField("e.g., Production Database", text: $draft.title).textFieldStyle(.roundedBorder)
+                        TextField("e.g., Production Database", text: $draft.title).textFieldStyle(.app)
                     }
                     HStack(alignment: .top, spacing: 16) {
                         FormField(label: "Project") {
                             HStack(spacing: 4) {
-                                TextField("None", text: optional($draft.project)).textFieldStyle(.roundedBorder)
+                                TextField("None", text: optional($draft.project)).textFieldStyle(.app)
                                 Menu {
                                     Button("None") { draft.project = nil }
                                     ForEach(manager.projects, id: \.self) { p in Button(p) { draft.project = p } }
@@ -60,10 +60,10 @@ struct CredentialFormView: View {
                         }
                     }
                     FormField(label: "URL / Server") {
-                        TextField("https://example.com", text: optional($draft.url)).textFieldStyle(.roundedBorder)
+                        TextField("https://example.com", text: optional($draft.url)).textFieldStyle(.app)
                     }
                     FormField(label: "Username") {
-                        TextField("user@example.com", text: optional($draft.username)).textFieldStyle(.roundedBorder)
+                        TextField("user@example.com", text: optional($draft.username)).textFieldStyle(.app)
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -129,7 +129,7 @@ private struct FieldRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField("Name", text: $field.key).textFieldStyle(.roundedBorder).frame(width: 150)
+            TextField("Name", text: $field.key).textFieldStyle(.app).frame(width: 150)
             Group {
                 if field.isSecret && !revealed {
                     SecureField("Value", text: $field.value)
@@ -137,7 +137,7 @@ private struct FieldRow: View {
                     TextField("Value", text: $field.value)
                 }
             }
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.app)
             .font(.system(.body, design: .monospaced))
             if field.isSecret {
                 Button { revealed.toggle() } label: { Image(systemName: revealed ? "eye.slash" : "eye") }

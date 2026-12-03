@@ -59,7 +59,7 @@ struct SSHConfigForm: View {
                 VStack(alignment: .leading, spacing: 8) {
                     FormField(label: "Username") {
                         TextField("ubuntu", text: $username)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                             .onChange(of: username) { _, newValue in
                                 updateConfig()
                             }
@@ -68,7 +68,7 @@ struct SSHConfigForm: View {
                     FormField(label: "SSH Key Path") {
                         HStack(spacing: 8) {
                             TextField("~/.ssh/id_rsa", text: $keyPath)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .onChange(of: keyPath) { _, newValue in
                                     updateConfig()
                                 }
@@ -82,7 +82,7 @@ struct SSHConfigForm: View {
 
                     FormField(label: "Custom Options") {
                         TextField("Additional SSH flags (optional)", text: $customOptions)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                             .onChange(of: customOptions) { _, newValue in
                                 updateConfig()
                             }

@@ -31,10 +31,10 @@ struct EditInstanceView: View {
             Form {
                 Section("Instance Details") {
                     TextField("Name", text: $name)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
 
                     TextField("Instance ID (e.g., i-0123456789abcdef0)", text: $instanceId)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
                         .font(.system(.body, design: .monospaced))
                 }
 

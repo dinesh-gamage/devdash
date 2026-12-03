@@ -174,7 +174,7 @@ struct ScriptsSidebarView: View {
                 Text("Copies .sh files into DevDash. `$(dirname \"$0\")` becomes the original folder, and `source` of an imported script points to its DevDash copy. Originals are not changed.")
                     .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 FormField(label: "Name prefix", hint: "Optional, e.g. v5- to tell environments apart.") {
-                    TextField("v5-", text: $prefix).textFieldStyle(.roundedBorder)
+                    TextField("v5-", text: $prefix).textFieldStyle(.app)
                 }
                 HStack {
                     Spacer()

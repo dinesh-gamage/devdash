@@ -29,7 +29,7 @@ struct SecretVarsEditor: View {
                 HStack(spacing: 8) {
                     if !compact {
                         TextField("ENV_NAME", text: $v.name)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                             .font(.system(.body, design: .monospaced))
                             .frame(maxWidth: 170)
                         Image(systemName: "arrow.left").foregroundColor(.secondary)

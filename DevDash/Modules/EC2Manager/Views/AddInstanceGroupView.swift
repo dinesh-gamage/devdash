@@ -21,10 +21,10 @@ struct AddInstanceGroupView: View {
             Form {
                 Section("Group Details") {
                     TextField("Name", text: $name)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
 
                     TextField("AWS Region (e.g., ap-southeast-1)", text: $region)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(.app)
 
                     VStack(alignment: .leading, spacing: 4) {
                         Picker("AWS Profile", selection: $awsProfile) {

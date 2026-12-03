@@ -560,7 +560,6 @@ struct InputField: View {
     let prompt: String
     @Binding var text: String
     var mono = false
-    @FocusState private var focused: Bool
 
     init(_ prompt: String, text: Binding<String>, mono: Bool = false) {
         self.prompt = prompt; _text = text; self.mono = mono
@@ -568,13 +567,8 @@ struct InputField: View {
 
     var body: some View {
         TextField(prompt, text: $text)
-            .textFieldStyle(.plain)
+            .textFieldStyle(.app)
             .font(mono ? .system(.body, design: .monospaced) : .body)
-            .focused($focused)
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7)
-                .stroke(focused ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: focused ? 1.5 : 1))
     }
 }
 

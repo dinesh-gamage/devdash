@@ -37,15 +37,15 @@ struct ContainerFormContent: View {
                     }
                     FormField(label: "Container Name") {
                         TextField("my-container", text: $name)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
                     FormField(label: "Image") {
                         TextField("nginx:latest", text: $image)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
                     FormField(label: "Command Override (optional)", hint: "Override the default image command") {
                         TextField("/bin/sh -c 'echo hello'", text: $command)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
                 }
 
@@ -54,12 +54,12 @@ struct ContainerFormContent: View {
                     ForEach($ports) { $port in
                         HStack(spacing: 8) {
                             TextField("Host", text: $port.hostPort)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .frame(maxWidth: 100)
                             Text(":")
                                 .foregroundColor(.secondary)
                             TextField("Container", text: $port.containerPort)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .frame(maxWidth: 100)
                             Picker("", selection: $port.protocol) {
                                 Text("tcp").tag("tcp")
@@ -87,11 +87,11 @@ struct ContainerFormContent: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 8) {
                                 TextField("Host Path", text: $volume.hostPath)
-                                    .textFieldStyle(.roundedBorder)
+                                    .textFieldStyle(.app)
                                 Text(":")
                                     .foregroundColor(.secondary)
                                 TextField("Container Path", text: $volume.containerPath)
-                                    .textFieldStyle(.roundedBorder)
+                                    .textFieldStyle(.app)
                                 Button(action: { volumes.removeAll { $0.id == volume.id } }) {
                                     Image(systemName: "minus.circle.fill")
                                         .foregroundColor(.red)
@@ -119,10 +119,10 @@ struct ContainerFormContent: View {
                     ForEach($envVars) { $envVar in
                         HStack(spacing: 8) {
                             TextField("KEY", text: $envVar.key)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .frame(maxWidth: 160)
                             TextField("value", text: $envVar.value)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                             Button(action: { envVars.removeAll { $0.id == envVar.id } }) {
                                 Image(systemName: "minus.circle.fill")
                                     .foregroundColor(.red)
@@ -142,7 +142,7 @@ struct ContainerFormContent: View {
                 FormSection(title: "Advanced Options") {
                     FormField(label: "Network", hint: "Network name (e.g., bridge, host). Leave empty for the default.") {
                         TextField("bridge", text: $network)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                     }
                     // Apple's container CLI has no restart policy
                     if engine == .docker {
@@ -159,16 +159,16 @@ struct ContainerFormContent: View {
                     HStack(spacing: 12) {
                         FormField(label: "CPU Limit", hint: "e.g., 1.5") {
                             TextField("1.0", text: $cpuLimit)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                         }
                         FormField(label: "Memory Limit", hint: engine == .docker ? "e.g., 512m, 1g" : "e.g., 512M, 4G") {
                             TextField("512m", text: $memoryLimit)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                         }
                     }
                     FormField(label: "Max Log Lines", hint: "Default 1000") {
                         TextField("1000", text: $maxLogLines)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                             .frame(maxWidth: 100)
                     }
                 }
@@ -188,10 +188,10 @@ struct ContainerFormContent: View {
                     ForEach($additionalParams) { $param in
                         HStack(spacing: 8) {
                             TextField("--flag", text: $param.flag)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                                 .frame(maxWidth: 160)
                             TextField("value (optional)", text: $param.value)
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(.app)
                             Button(action: { additionalParams.removeAll { $0.id == param.id } }) {
                                 Image(systemName: "minus.circle.fill")
                                     .foregroundColor(.red)

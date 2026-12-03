@@ -234,7 +234,7 @@ struct DBQuickOpen: View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 TextField("Open saved query", text: $filter)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.app)
                     .onSubmit { if let first = matches.first { open(first) } }
                 Button { dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary)

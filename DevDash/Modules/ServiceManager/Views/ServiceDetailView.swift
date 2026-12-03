@@ -58,7 +58,7 @@ struct ServiceDetailView: View {
 
                     if service.acceptsInput {
                         TextField("Send input", text: $input)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(.app)
                             .frame(width: 160)
                             .onSubmit {
                                 service.sendInput(input)
@@ -184,7 +184,7 @@ struct ServiceInputPrompt: View {
                     TextField("Answer", text: $answer)
                 }
             }
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.app)
             .onSubmit(send)
             HStack {
                 Spacer()

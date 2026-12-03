@@ -98,7 +98,7 @@ struct ScriptDetailView: View {
         HStack(spacing: 10) {
             TextField("Name", text: $name)
                 .font(.title3.weight(.semibold))
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.app)
                 .frame(maxWidth: 240)
             Text(dirty ? "Edited" : "Editing").font(.caption).foregroundColor(dirty ? .orange : .secondary)
             Spacer()
@@ -123,7 +123,7 @@ struct ScriptDetailView: View {
 
     private var argsField: some View {
         TextField("arguments", text: $args)
-            .textFieldStyle(.roundedBorder)
+            .textFieldStyle(.app)
             .font(.system(.body, design: .monospaced))
             .frame(width: 150)
     }
@@ -175,7 +175,7 @@ struct ScriptDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 FormField(label: "Description") {
-                    TextField("What this script does", text: $meta.description).textFieldStyle(.roundedBorder)
+                    TextField("What this script does", text: $meta.description).textFieldStyle(.app)
                 }
                 if let from = meta.importedFrom {
                     Text("Imported from \(from). Runs in that folder.").font(.caption).foregroundColor(.secondary)
@@ -323,7 +323,7 @@ private struct ReplaceSecretSheet: View {
             Text("Line \(finding.line): \(finding.text.replacingOccurrences(of: finding.value, with: "•••••"))")
                 .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
             FormField(label: "Variable name", hint: "The script reads it as \"$\(varName.isEmpty ? "NAME" : varName)\".") {
-                TextField("DB_PASSWORD", text: $varName).textFieldStyle(.roundedBorder)
+                TextField("DB_PASSWORD", text: $varName).textFieldStyle(.app)
             }
             Picker("", selection: $useExisting) {
                 Text("New credential").tag(false)
@@ -335,9 +335,9 @@ private struct ReplaceSecretSheet: View {
                 SecretVarsEditorRow(v: $existing)
             } else {
                 HStack {
-                    FormField(label: "Title") { TextField("SQL Server local", text: $title).textFieldStyle(.roundedBorder) }
-                    FormField(label: "Project") { TextField("optional", text: $project).textFieldStyle(.roundedBorder) }
-                    FormField(label: "Field") { TextField("password", text: $field).textFieldStyle(.roundedBorder) }
+                    FormField(label: "Title") { TextField("SQL Server local", text: $title).textFieldStyle(.app) }
+                    FormField(label: "Project") { TextField("optional", text: $project).textFieldStyle(.app) }
+                    FormField(label: "Field") { TextField("password", text: $field).textFieldStyle(.app) }
                 }
                 Text("The value found in the script is saved as this field.").font(.caption).foregroundColor(.secondary)
             }

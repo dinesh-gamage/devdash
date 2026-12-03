@@ -229,7 +229,7 @@ struct StorageScanSettingsView: View {
             // Add pattern
             HStack {
                 TextField("Pattern (e.g., node_modules, *.log)", text: $newIgnorePattern)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.app)
 
                 VariantButton("Add", icon: "plus", variant: .primary) {
                     if !newIgnorePattern.isEmpty {

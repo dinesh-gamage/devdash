@@ -634,17 +634,23 @@ struct RepositoryEditor: View {
     @State private var secretVars: [SecretVar] = []
 
     var body: some View {
-        ScrollView { form }.frame(width: 600).frame(minHeight: 520, idealHeight: 720)
+        ScrollView { form }.frame(width: 640).frame(minHeight: 420, idealHeight: 640)
+            .controlSize(.extraLarge)
+    }
+
+    private var hasSteps: Bool {
+        !repo.instructions.clone.isEmpty || !repo.instructions.setup.isEmpty || !repo.instructions.run.isEmpty
+            || repo.instructions.setupScript != nil || repo.instructions.runScript != nil
     }
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(RepositoriesState.shared.manager.repo(repo.id) == nil ? "Add Repository" : "Edit Repository").font(.headline)
-            FormField(label: "Name") { TextField("my-service", text: $repo.name).textFieldStyle(.roundedBorder) }
-            FormField(label: "Origin") { TextField("git@github.com:org/repo.git", text: $repo.origin).textFieldStyle(.roundedBorder) }
+        VStack(alignment: .leading, spacing: 18) {
+            Text(RepositoriesState.shared.manager.repo(repo.id) == nil ? "Add Repository" : "Edit Repository").font(.title3.weight(.semibold))
+            FormField(label: "Name") { TextField("my-service", text: $repo.name).textFieldStyle(.app) }
+            FormField(label: "Origin") { TextField("git@github.com:org/repo.git", text: $repo.origin).textFieldStyle(.app) }
             FormField(label: "Local folder", hint: "Empty if not cloned. A scan fills it in.") {
-                HStack {
-                    TextField("~/eutech/repos/repo", text: $path).textFieldStyle(.roundedBorder)
+                HStack(spacing: 10) {
+                    TextField("~/eutech/repos/repo", text: $path).textFieldStyle(.app)
                     Button("Browse") {
                         let p = NSOpenPanel()
                         p.canChooseFiles = false
@@ -653,27 +659,38 @@ struct RepositoryEditor: View {
                     }
                 }
             }
-            FormField(label: "Clone", hint: "Empty = git clone <origin>.") { codeField($repo.instructions.clone, height: 40) }
-            stepField("Setup", text: $repo.instructions.setup, script: $repo.instructions.setupScript)
-            stepField("Run", text: $repo.instructions.run, script: $repo.instructions.runScript)
-            FormField(label: "Variables", hint: "Plain values for setup and run.") {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach($envVars) { $v in
-                        HStack(spacing: 8) {
-                            TextField("KEY", text: $v.key).textFieldStyle(.roundedBorder).frame(maxWidth: 160)
-                            TextField("value", text: $v.value).textFieldStyle(.roundedBorder)
-                            Button { envVars.removeAll { $0.id == v.id } } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
-                                .buttonStyle(.plain)
+            FoldBox("Clone, setup and run", startOpen: hasSteps) {
+                Divider()
+                VStack(alignment: .leading, spacing: 18) {
+                    FormField(label: "Clone", hint: "Empty = git clone <origin>.") { codeField($repo.instructions.clone, height: 44) }
+                    stepField("Setup", text: $repo.instructions.setup, script: $repo.instructions.setupScript)
+                    stepField("Run", text: $repo.instructions.run, script: $repo.instructions.runScript)
+                }
+                .padding(14)
+            }
+            FoldBox("Variables", count: envVars.count + secretVars.count, startOpen: !envVars.isEmpty || !secretVars.isEmpty) {
+                Divider()
+                VStack(alignment: .leading, spacing: 18) {
+                    FormField(label: "Plain values", hint: "Used by setup and run.") {
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach($envVars) { $v in
+                                HStack(spacing: 8) {
+                                    TextField("KEY", text: $v.key).textFieldStyle(.app).font(.system(.body, design: .monospaced)).frame(maxWidth: 180)
+                                    TextField("value", text: $v.value).textFieldStyle(.app)
+                                    Button { envVars.removeAll { $0.id == v.id } } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                            Button { envVars.append(EnvVar(key: "", value: "")) } label: { Label("Add Variable", systemImage: "plus") }
                         }
                     }
-                    Button { envVars.append(EnvVar(key: "", value: "")) } label: { Label("Add Variable", systemImage: "plus.circle").font(.callout) }
-                        .buttonStyle(.plain).foregroundColor(.accentColor)
+                    FormField(label: "Secret values", hint: "Passwords and tokens stay in Credentials. Read when used.") {
+                        SecretVarsEditor(vars: $secretVars)
+                    }
                 }
+                .padding(14)
             }
-            FormField(label: "Secret Variables", hint: "Passwords and tokens stay in Credentials. Read when used.") {
-                SecretVarsEditor(vars: $secretVars)
-            }
-            HStack {
+            HStack(spacing: 10) {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
@@ -686,12 +703,14 @@ struct RepositoryEditor: View {
                     RepositoriesState.shared.selectedID = repo.id
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(repo.name.trimmingCharacters(in: .whitespaces).isEmpty || (repo.origin.isEmpty && path.isEmpty))
             }
+            .padding(.top, 4)
         }
-        .padding(20)
-        .frame(width: 600)
+        .padding(24)
+        .frame(width: 640)
         .onAppear {
             path = repo.path ?? ""
             envVars = repo.env.keys.sorted().map { EnvVar(key: $0, value: repo.env[$0]!) }
@@ -702,14 +721,17 @@ struct RepositoryEditor: View {
     /// Text, or a script from Service Manager › Scripts. Both run in the local folder.
     private func stepField(_ title: String, text: Binding<String>, script: Binding<String?>) -> some View {
         FormField(label: title, hint: "Runs in the local folder.") {
-            VStack(alignment: .leading, spacing: 6) {
-                Picker("", selection: script) {
-                    Text("Text below").tag(String?.none)
-                    ForEach(ScriptLibrary.shared.all) { Text("Script: \($0.name)").tag(Optional($0.name)) }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 0) {
+                    Picker(selection: script) {
+                        Text("Commands below").tag(String?.none)
+                        ForEach(ScriptLibrary.shared.all) { Text("Script: \($0.name)").tag(Optional($0.name)) }
+                    } label: { EmptyView() }
+                    .labelsHidden()
+                    .fixedSize()
+                    Spacer(minLength: 0)
                 }
-                .labelsHidden()
-                .frame(maxWidth: 320)
-                if script.wrappedValue == nil { codeField(text, height: 80) }
+                if script.wrappedValue == nil { codeField(text, height: 84) }
             }
         }
     }
@@ -717,8 +739,9 @@ struct RepositoryEditor: View {
     private func codeField(_ text: Binding<String>, height: CGFloat) -> some View {
         CodeEditor(text: text)
             .frame(height: height)
-            .background(Color(NSColor.textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
+            .padding(4)
+            .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.18)))
     }
 }
 
