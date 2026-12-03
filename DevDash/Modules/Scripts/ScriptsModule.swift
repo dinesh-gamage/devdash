@@ -169,38 +169,33 @@ struct ScriptsSidebarView: View {
         }
         .alertQueue(state.alertQueue)
         .sheet(isPresented: $showingImport) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Import Scripts").font(.headline)
-                Text("Copies .sh files into DevDash. `$(dirname \"$0\")` becomes the original folder, and `source` of an imported script points to its DevDash copy. Originals are not changed.")
-                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            SheetForm("Import Scripts", subtitle: "Copies .sh files into DevDash. Originals are not changed.", width: 620) {
+                Text("`$(dirname \"$0\")` becomes the original folder, and `source` of an imported script points to its DevDash copy.")
+                    .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 FormField(label: "Name prefix", hint: "Optional, e.g. v5- to tell environments apart.") {
                     TextField("v5-", text: $prefix).textFieldStyle(.app)
                 }
-                HStack {
-                    Spacer()
-                    Button("Cancel") { showingImport = false }.keyboardShortcut(.cancelAction)
-                    Button("Choose Files…") {
-                        showingImport = false
-                        let p = prefix
-                        DispatchQueue.main.async { state.importScripts(prefix: p) }
-                    }
-                    .keyboardShortcut(.defaultAction)
+            } footer: {
+                Spacer()
+                Button("Cancel") { showingImport = false }.keyboardShortcut(.cancelAction)
+                Button("Choose Files") {
+                    showingImport = false
+                    let p = prefix
+                    DispatchQueue.main.async { state.importScripts(prefix: p) }
                 }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
             }
-            .padding(20)
-            .frame(width: 440)
         }
-        .alert("Delete Script", isPresented: Binding(get: { state.scriptToDelete != nil }, set: { if !$0 { state.scriptToDelete = nil } })) {
-            Button("Cancel", role: .cancel) { state.scriptToDelete = nil }
-            Button("Move to Trash", role: .destructive) {
-                if let s = state.scriptToDelete {
-                    if state.selected == s { state.selected = nil }
-                    do { try state.library.delete(s) } catch { state.fail("Delete Failed", error) }
-                }
-                state.scriptToDelete = nil
+        .confirmAlert("Move \(state.scriptToDelete?.name ?? "the script") to the Trash?",
+                      isPresented: Binding(get: { state.scriptToDelete != nil }, set: { if !$0 { state.scriptToDelete = nil } }),
+                      message: "Services, stacks and repositories that use it stop working until you pick another.",
+                      word: "delete", action: "Move to Trash") {
+            if let s = state.scriptToDelete {
+                if state.selected == s { state.selected = nil }
+                do { try state.library.delete(s) } catch { state.fail("Delete Failed", error) }
             }
-        } message: {
-            Text("Move '\(state.scriptToDelete?.name ?? "")' to the Trash? Services that use it will stop working.")
+            state.scriptToDelete = nil
         }
     }
 }
@@ -214,11 +209,11 @@ struct ScriptsDetailView: View {
         if let s = state.selected, let live = state.library.script(named: s.name) {
             ScriptDetailView(script: live).id(live.name)
         } else {
-            VStack(spacing: 16) {
-                Image(systemName: "terminal").font(.system(size: 64)).foregroundColor(.secondary)
-                Text("Select a Script").font(.title2).foregroundColor(.secondary)
-                Text("Scripts here can be run by services, stacks and the devdash CLI")
-                    .font(.caption).foregroundColor(.secondary)
+            VStack(spacing: 12) {
+                Image(systemName: "terminal").font(.system(size: 44, weight: .light)).foregroundColor(.secondary)
+                Text("Pick a script").font(.title3.weight(.semibold))
+                Text("Services, stacks, repositories and the devdash CLI can run them.")
+                    .font(.callout).foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
