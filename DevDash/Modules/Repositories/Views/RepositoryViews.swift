@@ -98,15 +98,18 @@ struct RepositoryDetailView: View {
         HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    if repo.isCloned, let status { summary(status) }
-                    if repo.isCloned { quickActions } else if !repo.origin.isEmpty {
-                        Button { cloneInto() } label: { Label("Clone…", systemImage: "square.and.arrow.down") }
-                            .buttonStyle(.borderedProminent)
+                    HStack(alignment: .top, spacing: 24) {
+                        if repo.isCloned, let status { summary(status) }
+                        Spacer(minLength: 16)
+                        if repo.isCloned { quickActions } else if !repo.origin.isEmpty {
+                            Button { cloneInto() } label: { Label("Clone…", systemImage: "square.and.arrow.down") }
+                                .buttonStyle(.borderedProminent)
+                        }
                     }
+                    if ovTask != .idle { TaskStatusView(state: ovTask) }
                     detailsList
                 }
                 .padding(28)
-                .frame(maxWidth: 820, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let p = ovPanel {
@@ -156,8 +159,7 @@ struct RepositoryDetailView: View {
 
     private var quickActions: some View {
         let path = repo.path ?? ""
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+        return HStack(spacing: 10) {
                 tile("VS Code", "chevron.left.forwardslash.chevron.right") { openInVSCode([VSCode.target(for: repo) ?? path]) }
                 tile("Finder", "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                 tile("Terminal", "terminal") { terminal("cd \(ShellCommand.quote(path))") }
@@ -179,8 +181,6 @@ struct RepositoryDetailView: View {
                         }
                     }
                 }
-            }
-            TaskStatusView(state: ovTask)
         }
     }
 
