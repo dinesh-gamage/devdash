@@ -100,6 +100,14 @@ final class ScriptLibrary: ObservableObject {
         reload()
     }
 
+    /// A new script from text (e.g. a repository's setup notes). Adds a shebang when missing.
+    func create(name: String, text: String, description: String = "") throws -> LibraryScript {
+        let n = uniqueName(name)
+        let body = text.hasPrefix("#!") ? text : "#!/bin/bash\nset -u\n\n" + text + (text.hasSuffix("\n") ? "" : "\n")
+        try save(body, meta: ScriptMeta(description: description), name: n)
+        return script(named: n)!
+    }
+
     func create(name: String) throws -> LibraryScript {
         let n = uniqueName(name)
         try save("#!/bin/bash\nset -u\n\n", meta: ScriptMeta(), name: n)

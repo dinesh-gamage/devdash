@@ -97,37 +97,100 @@ struct RepositoryDetailView: View {
     private var notes: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Instructions").font(AppTheme.h3)
-            noteBlock("Clone", repo.cloneCommand, runIn: nil, run: repo.origin.isEmpty ? nil : { cloneInto() })
-            noteBlock("Setup", repo.instructions.setup, runIn: repo.path, run: nil)
-            noteBlock("Run", repo.instructions.run, runIn: repo.path, run: nil)
+            noteBlock("Clone", repo.cloneCommand, run: repo.origin.isEmpty ? nil : { cloneInto() })
+            stepBlock("Setup", text: repo.instructions.setup, script: repo.instructions.setupScript)
+            stepBlock("Run", text: repo.instructions.run, script: repo.instructions.runScript)
+        }
+    }
+
+    /// Setup or Run: a linked library script (preferred) or the text notes.
+    @ViewBuilder
+    private func stepBlock(_ title: String, text: String, script name: String?) -> some View {
+        if let name {
+            let lib = ScriptLibrary.shared
+            if let script = lib.script(named: name) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Text(title).font(.callout.weight(.medium))
+                        Badge(name, icon: "terminal", variant: .secondary)
+                        Spacer()
+                        Button { openInScripts(script) } label: { Image(systemName: "arrow.up.forward.square") }
+                            .buttonStyle(.plain).foregroundColor(.secondary).help("Open in Service Manager › Scripts")
+                        if repo.isCloned, let dir = repo.path {
+                            Button { runScript(script, in: dir) } label: { Image(systemName: "play.fill") }
+                                .buttonStyle(.plain).foregroundColor(.accentColor).help("Run in Terminal, in the repository folder")
+                        }
+                    }
+                    codeBox(lib.text(of: script), placeholder: false, maxLines: 14)
+                }
+            } else {
+                noteBlock(title, "", run: nil, missing: "Linked script '\(name)' is not in Scripts any more. Edit to pick another.")
+            }
+        } else {
+            noteBlock(title, text, run: nil, inRepo: true) {
+                Button { makeScript(title: title, text: text) } label: { Image(systemName: "terminal") }
+                    .buttonStyle(.plain).foregroundColor(.secondary).help("Save as a script in Scripts and link it")
+            }
         }
     }
 
     @ViewBuilder
-    private func noteBlock(_ title: String, _ text: String, runIn dir: String?, run: (() -> Void)?) -> some View {
+    private func noteBlock<Extra: View>(_ title: String, _ text: String, run: (() -> Void)?, inRepo: Bool = false,
+                                        missing: String? = nil, @ViewBuilder extra: () -> Extra = { EmptyView() }) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(title).font(.callout.weight(.medium))
                 Spacer()
                 if !text.isEmpty {
+                    extra()
                     Button { copyToPasteboard(text) } label: { Image(systemName: "doc.on.doc") }
                         .buttonStyle(.plain).foregroundColor(.secondary).help("Copy")
                     if let run {
                         Button(action: run) { Image(systemName: "play.fill") }.buttonStyle(.plain).foregroundColor(.accentColor)
                             .help("Run in Terminal")
-                    } else if let dir, repo.isCloned {
+                    } else if inRepo, repo.isCloned, let dir = repo.path {
                         Button { terminal("cd \(ShellCommand.quote(dir))\n\(text)") } label: { Image(systemName: "play.fill") }
                             .buttonStyle(.plain).foregroundColor(.accentColor).help("Run in Terminal, in the repository folder")
                     }
                 }
             }
-            Text(text.isEmpty ? "Not set. Add it with Edit." : text)
-                .font(.system(.callout, design: .monospaced))
-                .foregroundColor(text.isEmpty ? .secondary : .primary)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+            codeBox(text.isEmpty ? (missing ?? "Not set. Add it with Edit.") : text, placeholder: text.isEmpty)
+        }
+    }
+
+    /// Read-only code. `maxLines` cuts long scripts; the full text is in Scripts.
+    private func codeBox(_ text: String, placeholder: Bool, maxLines: Int? = nil) -> some View {
+        Text(text)
+            .font(.system(.callout, design: .monospaced))
+            .foregroundColor(placeholder ? .secondary : .primary)
+            .lineLimit(maxLines)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func runScript(_ s: LibraryScript, in dir: String) {
+        terminal("cd \(ShellCommand.quote(dir)) && DEVDASH_SCRIPTS=\(ShellCommand.quote(ScriptLibrary.folderURL.path)) bash \(ShellCommand.quote(s.url.path))")
+    }
+
+    private func openInScripts(_ s: LibraryScript) {
+        ServiceManagerState.shared.sidebarTab = .scripts
+        ScriptsState.shared.selected = s
+        HotKeys.open(module: "service-manager")
+    }
+
+    /// Turns the text notes into a library script named <repo>-<step> and links it.
+    private func makeScript(title: String, text: String) {
+        do {
+            let s = try ScriptLibrary.shared.create(name: "\(repo.name)-\(title.lowercased())", text: text,
+                                                    description: "\(title) for \(repo.name). Runs in the repository folder.")
+            var r = repo
+            if title == "Setup" { r.instructions.setupScript = s.name } else { r.instructions.runScript = s.name }
+            manager.upsert(r)
+            state.toastQueue.enqueue(message: "Saved as script '\(s.name)'")
+        } catch {
+            state.alertQueue.enqueue(title: "Couldn't Create Script", message: error.localizedDescription)
         }
     }
 
@@ -239,8 +302,8 @@ struct RepositoryEditor: View {
                 }
             }
             FormField(label: "Clone", hint: "Empty = git clone <origin>.") { codeField($repo.instructions.clone, height: 40) }
-            FormField(label: "Setup", hint: "Runs in the local folder.") { codeField($repo.instructions.setup, height: 80) }
-            FormField(label: "Run", hint: "Runs in the local folder.") { codeField($repo.instructions.run, height: 80) }
+            stepField("Setup", text: $repo.instructions.setup, script: $repo.instructions.setupScript)
+            stepField("Run", text: $repo.instructions.run, script: $repo.instructions.runScript)
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -259,6 +322,21 @@ struct RepositoryEditor: View {
         .padding(20)
         .frame(width: 560)
         .onAppear { path = repo.path ?? "" }
+    }
+
+    /// Text, or a script from Service Manager › Scripts. Both run in the local folder.
+    private func stepField(_ title: String, text: Binding<String>, script: Binding<String?>) -> some View {
+        FormField(label: title, hint: "Runs in the local folder.") {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("", selection: script) {
+                    Text("Text below").tag(String?.none)
+                    ForEach(ScriptLibrary.shared.all) { Text("Script: \($0.name)").tag(Optional($0.name)) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 320)
+                if script.wrappedValue == nil { codeField(text, height: 80) }
+            }
+        }
     }
 
     private func codeField(_ text: Binding<String>, height: CGFloat) -> some View {

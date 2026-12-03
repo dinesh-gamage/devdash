@@ -16,6 +16,9 @@ struct RepoInstructions: Codable, Hashable {
     var clone = ""
     var setup = ""
     var run = ""
+    /// Library script (Scripts tab) used instead of the setup / run text. Runs in the repository folder.
+    var setupScript: String?
+    var runScript: String?
 }
 
 struct Repository: Codable, Identifiable, Hashable {
@@ -75,8 +78,10 @@ extension RepoInstructions {
         clone = (try? c.decode(String.self, forKey: .clone)) ?? ""
         setup = (try? c.decode(String.self, forKey: .setup)) ?? ""
         run = (try? c.decode(String.self, forKey: .run)) ?? ""
+        setupScript = try? c.decode(String.self, forKey: .setupScript)
+        runScript = try? c.decode(String.self, forKey: .runScript)
     }
-    private enum CodingKeys: String, CodingKey { case clone, setup, run }
+    private enum CodingKeys: String, CodingKey { case clone, setup, run, setupScript, runScript }
 }
 
 struct RepoBranch: Identifiable, Hashable {
@@ -249,6 +254,8 @@ final class RepositoryManager: ObservableObject {
                 if r.instructions.clone.isEmpty { r.instructions.clone = item.instructions.clone }
                 if r.instructions.setup.isEmpty { r.instructions.setup = item.instructions.setup }
                 if r.instructions.run.isEmpty { r.instructions.run = item.instructions.run }
+                if r.instructions.setupScript == nil { r.instructions.setupScript = item.instructions.setupScript }
+                if r.instructions.runScript == nil { r.instructions.runScript = item.instructions.runScript }
                 if r.path == nil { r.path = item.path }
                 repos[i] = r
                 updated += 1
