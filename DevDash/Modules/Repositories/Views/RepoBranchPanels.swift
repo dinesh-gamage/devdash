@@ -266,11 +266,11 @@ struct SidePanel<Content: View>: View {
                 Spacer(minLength: 4)
                 Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Close")
             }
-            .padding(16)
+            .padding(.horizontal, 22).padding(.vertical, 18)
             Divider()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) { content() }
-                    .padding(16)
+                VStack(alignment: .leading, spacing: 24) { content() }
+                    .padding(.horizontal, 22).padding(.vertical, 22)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -354,7 +354,7 @@ struct RecentCommits: View {
     @State private var commits: [GitCommit]?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 10) {
             Text("Recent commits").font(.caption.weight(.semibold)).foregroundColor(.secondary)
             if let commits {
                 ForEach(commits) { c in
@@ -456,7 +456,7 @@ struct DeleteBox: View {
     private var remotes: String { item.remotes.compactMap(\.remote).joined(separator: ", ") }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 12) {
             Text(remote ? "Delete on \(remotes)?" : "Delete on this Mac?").font(.callout.weight(.semibold))
             Text(remote ? "Deletes \(item.name) on the server for everyone." : "The copy on the remote, if any, stays.")
                 .font(.caption).foregroundColor(.secondary)
@@ -474,15 +474,16 @@ struct DeleteBox: View {
                 HStack { ProgressView().controlSize(.small); Text("Checking where its commits are…").font(.caption) }
             }
             TaskStatusView(state: task)
-            HStack {
-                Spacer()
+            HStack(spacing: 12) {
                 Button("Cancel", action: cancel).disabled(task.isRunning)
                 Button(remote ? "Delete on Remote" : "Delete", role: .destructive) { Task { await run() } }
                     .buttonStyle(.borderedProminent).tint(.red)
                     .disabled(lost == nil || task.isRunning || ((lost ?? 0) > 0 && typed != item.name))
             }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 4)
         }
-        .padding(12)
+        .padding(16)
         .background(Color.red.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
         .task {
             if remote {
@@ -857,6 +858,9 @@ private struct ProtectedPanel: View {
                     task = .done("Saved")
                     reload()
                 }
+                .buttonStyle(.borderedProminent)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
             }
             TaskStatusView(state: task)
             VStack(alignment: .leading, spacing: 6) {
@@ -978,7 +982,8 @@ struct ChipRow: View {
 struct ActionTiles<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76, maximum: 96), spacing: 8)], alignment: .leading, spacing: 8) { content() }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 80, maximum: 96), spacing: 10)], alignment: .center, spacing: 10) { content() }
+            .frame(maxWidth: .infinity)
     }
 }
 
