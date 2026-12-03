@@ -102,7 +102,10 @@ struct ServiceManagerSidebarView: View {
     @ObservedObject var state = ServiceManagerState.shared
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            // Tabs first, then the toolbar of the chosen tab.
+            ServiceSidebarTabsView()
+            Divider()
             switch state.sidebarTab {
             case .stacks: StacksSidebarList()
             case .services: servicesList
@@ -200,7 +203,6 @@ struct ServiceManagerSidebarView: View {
                 serviceInfo.command.localizedCaseInsensitiveContains(searchText) ||
                 serviceInfo.workingDirectory.localizedCaseInsensitiveContains(searchText)
             },
-            headerContent: { ServiceSidebarTabsView() },
             orderKey: "services",
             orderGroup: { $0.isPinned ? 0 : 1 }
         ) { serviceInfo, isSelected in

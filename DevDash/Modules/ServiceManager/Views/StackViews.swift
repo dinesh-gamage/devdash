@@ -69,7 +69,6 @@ struct StacksSidebarList: View {
             searchEnabled: true,
             searchPlaceholder: "Search stacks...",
             searchFilter: { info, text in info.name.localizedCaseInsensitiveContains(text) },
-            headerContent: { ServiceSidebarTabsView() },
             orderKey: "stacks",
             orderGroup: { $0.isPinned ? 0 : 1 }
         ) { info, isSelected in

@@ -152,7 +152,6 @@ struct ScriptsSidebarView: View {
             searchFilter: { s, text in
                 s.name.localizedCaseInsensitiveContains(text) || state.library.meta(for: s).description.localizedCaseInsensitiveContains(text)
             },
-            headerContent: { ServiceSidebarTabsView() },
             orderKey: "scripts"
         ) { script, isSelected in
             let running = state.runs[script.name]?.isRunning == true
