@@ -24,15 +24,19 @@ final class ScriptRun: ObservableObject, Identifiable {
     var onOutput: ((String) -> Void)?
     var onExit: ((Int32) -> Void)?
 
-    init(script: LibraryScript, args: [String] = []) {
+    /// A test run of unsaved changes: this file and these settings instead of the saved ones.
+    private let draft: (url: URL, meta: ScriptMeta)?
+
+    init(script: LibraryScript, args: [String] = [], draft: (url: URL, meta: ScriptMeta)? = nil) {
         self.script = script
         self.args = args
+        self.draft = draft
     }
 
     func start() {
         guard !isRunning else { return }
         let lib = ScriptLibrary.shared
-        let meta = lib.meta(for: script)
+        let meta = draft?.meta ?? lib.meta(for: script)
         let (secrets, missing) = SecretResolver.environment(meta.secretEnv)
         if !missing.isEmpty { emit("[Secrets] Not found: \(missing.joined(separator: ", "))\n") }
 
@@ -41,7 +45,7 @@ final class ScriptRun: ObservableObject, Identifiable {
 
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/bash")
-        p.arguments = [script.url.path] + args
+        p.arguments = [(draft?.url ?? script.url).path] + args
         p.currentDirectoryURL = URL(fileURLWithPath: lib.workingDirectory(for: script))
         p.environment = env
         let pipe = Pipe()
@@ -66,7 +70,7 @@ final class ScriptRun: ObservableObject, Identifiable {
                 self.onExit?(proc.terminationStatus)
             }
         }
-        emit("$ \(script.name).sh \(args.joined(separator: " "))\n", uiOnly: true)
+        emit("$ \(script.name).sh \(args.joined(separator: " "))\(draft == nil ? "" : "   (test of unsaved changes)")\n", uiOnly: true)
         do {
             try p.run()
             process = p

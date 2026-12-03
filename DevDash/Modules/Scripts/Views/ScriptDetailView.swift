@@ -17,8 +17,14 @@ struct ScriptDetailView: View {
     @State private var secretVars: [SecretVar] = []
     @State private var name = ""
     @State private var args = ""
+    /// Read-only until the user presses Edit, so a stray key press can't change a script.
+    @State private var editing = false
     @State private var showSettings = false
     @State private var replacing: SecretFinding?
+    /// bash -n result of the last test or save. nil = no problem found.
+    @State private var syntaxError: String?
+    @State private var confirmSaveWithError = false
+    @State private var confirmDiscard = false
 
     private var library: ScriptLibrary { state.library }
     private var run: ScriptRun? { state.runs[script.name] }
@@ -27,17 +33,28 @@ struct ScriptDetailView: View {
         m.secretEnv = Dictionary(secretVars.filter { !$0.name.isEmpty && !$0.ref.title.isEmpty }.map { ($0.name, $0.ref) }) { _, b in b }
         return m
     }
-    private var dirty: Bool { text != saved || currentMeta != savedMeta }
+    private var dirty: Bool { text != saved || currentMeta != savedMeta || name != script.name }
     private var findings: [SecretFinding] { ScriptLibrary.findSecrets(in: text) }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            if editing { editHeader } else { viewHeader }
             Divider()
-            if showSettings { settings; Divider() }
+            if editing && showSettings { settings; Divider() }
+            if !editing { infoBar }
+            if let syntaxError { syntaxBar(syntaxError); Divider() }
             if !findings.isEmpty { findingsBar; Divider() }
             VSplitView {
-                CodeEditor(text: $text).frame(minHeight: 160)
+                CodeEditor(text: $text, editable: editing)
+                    .frame(minHeight: 160)
+                    .overlay(alignment: .topTrailing) {
+                        if !editing {
+                            Text("Read only").font(.caption2).foregroundColor(.secondary)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(.quaternary, in: Capsule())
+                                .padding(8)
+                        }
+                    }
                 if let run { RunOutputPanel(run: run).frame(minHeight: 120) }
             }
         }
@@ -45,43 +62,113 @@ struct ScriptDetailView: View {
         .sheet(item: $replacing) { f in
             ReplaceSecretSheet(finding: f, script: script, text: $text, secretVars: $secretVars)
         }
+        .alert("The script has a syntax error", isPresented: $confirmSaveWithError) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Save Anyway", role: .destructive) { save(force: true) }
+        } message: {
+            Text(syntaxError ?? "")
+        }
+        .alert("Discard changes?", isPresented: $confirmDiscard) {
+            Button("Keep Editing", role: .cancel) {}
+            Button("Discard", role: .destructive) { discard() }
+        } message: {
+            Text("Your changes to \(script.name) are not saved.")
+        }
     }
 
-    private var header: some View {
+    // MARK: Headers
+
+    private var viewHeader: some View {
         HStack(spacing: 10) {
-            TextField("Name", text: $name)
-                .font(.title3.weight(.semibold))
-                .textFieldStyle(.plain)
-                .frame(maxWidth: 260)
-                .onSubmit(rename)
-            if dirty { Text("Edited").font(.caption).foregroundColor(.orange) }
+            Text(script.name).font(.title3.weight(.semibold))
             Spacer()
-            TextField("arguments", text: $args)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(.body, design: .monospaced))
-                .frame(width: 150)
-            if run?.isRunning == true {
-                VariantButton("Stop", icon: "stop.fill", variant: .danger) { run?.stop() }
-            } else {
-                VariantButton("Run", icon: "play.fill", variant: .primary) {
-                    save()
-                    state.run(script, args: splitArgs(args))
-                }
-            }
+            argsField
+            runButton
             VariantButton(icon: "macwindow", variant: .secondary, tooltip: "Run in Terminal") {
-                save()
                 state.runInTerminal(script, args: args)
             }
-            VariantButton(icon: "square.and.arrow.down", variant: .secondary, tooltip: "Save (⌘S)", action: save)
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(!dirty)
-            VariantButton(icon: "slider.horizontal.3", variant: .secondary, tooltip: "Description and secret variables") {
-                showSettings.toggle()
-            }
+            VariantButton("Edit", icon: "pencil", variant: .primary) { editing = true }
             VariantButton(icon: "folder", variant: .secondary, tooltip: "Show in Finder") { library.reveal(script) }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    private var editHeader: some View {
+        HStack(spacing: 10) {
+            TextField("Name", text: $name)
+                .font(.title3.weight(.semibold))
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 240)
+            Text(dirty ? "Edited" : "Editing").font(.caption).foregroundColor(dirty ? .orange : .secondary)
+            Spacer()
+            argsField
+            if run?.isRunning == true {
+                VariantButton("Stop", icon: "stop.fill", variant: .danger) { run?.stop() }
+            } else {
+                VariantButton("Test", icon: "checkmark.seal", variant: .secondary, action: test)
+                    .help("Check the syntax, then run the unsaved version. Nothing is saved.")
+            }
+            VariantButton(icon: "slider.horizontal.3", variant: .secondary, tooltip: "Description and secret variables") {
+                showSettings.toggle()
+            }
+            VariantButton("Cancel", variant: .secondary) { if dirty { confirmDiscard = true } else { discard() } }
+            VariantButton("Save", icon: "square.and.arrow.down", variant: .primary) { save(force: false) }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!dirty)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private var argsField: some View {
+        TextField("arguments", text: $args)
+            .textFieldStyle(.roundedBorder)
+            .font(.system(.body, design: .monospaced))
+            .frame(width: 150)
+    }
+
+    @ViewBuilder private var runButton: some View {
+        if run?.isRunning == true {
+            VariantButton("Stop", icon: "stop.fill", variant: .danger) { run?.stop() }
+        } else {
+            VariantButton("Run", icon: "play.fill", variant: .primary) { _ = state.run(script, args: splitArgs(args)) }
+        }
+    }
+
+    // MARK: Bars
+
+    /// Description, origin and secret variable names, shown in read-only mode.
+    @ViewBuilder private var infoBar: some View {
+        let lines = [
+            meta.description.isEmpty ? nil : meta.description,
+            meta.importedFrom.map { "Imported from \($0). Runs in that folder." },
+            meta.secretEnv.isEmpty ? nil : "Secret variables: " + meta.secretEnv.keys.sorted().joined(separator: ", "),
+        ].compactMap { $0 }
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(lines, id: \.self) { Text($0).font(.callout).foregroundColor(.secondary).textSelection(.enabled) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            Divider()
+        }
+    }
+
+    private func syntaxBar(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "xmark.octagon.fill").foregroundColor(.red)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Syntax error").font(.callout.weight(.medium))
+                Text(message).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            }
+            Spacer()
+            Button { syntaxError = nil } label: { Image(systemName: "xmark") }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Color.red.opacity(0.08))
     }
 
     private var settings: some View {
@@ -112,14 +199,21 @@ struct ScriptDetailView: View {
                     Text(f.text.replacingOccurrences(of: f.value, with: "•••••"))
                         .font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Button("Move to Credentials…") { replacing = f }.controlSize(.small)
+                    if editing {
+                        Button("Move to Credentials…") { replacing = f }.controlSize(.small)
+                    }
                 }
+            }
+            if !editing {
+                Text("Edit the script to move them into Credentials.").font(.caption).foregroundColor(.secondary)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(Color.orange.opacity(0.08))
     }
+
+    // MARK: Actions
 
     private func load() {
         text = library.text(of: script)
@@ -130,23 +224,41 @@ struct ScriptDetailView: View {
         name = script.name
     }
 
-    private func save() {
-        guard dirty else { return }
+    /// Syntax check, then a run of the unsaved text from a temporary copy.
+    private func test() {
+        syntaxError = ScriptLibrary.syntaxErrors(in: text)
+        guard syntaxError == nil else { return }
+        _ = state.test(script, text: text, meta: currentMeta, args: splitArgs(args))
+    }
+
+    private func save(force: Bool) {
+        guard dirty else { editing = false; return }
+        if !force {
+            syntaxError = ScriptLibrary.syntaxErrors(in: text)
+            if syntaxError != nil { confirmSaveWithError = true; return }
+        }
         do {
             let m = currentMeta
             try library.save(text, meta: m, name: script.name)
             saved = text
             meta = m
             savedMeta = m
+            editing = false
+            showSettings = false
+            if name != script.name {
+                do { state.selected = try library.rename(script, to: name) } catch {
+                    name = script.name
+                    state.fail("Rename Failed", error)
+                }
+            }
         } catch { state.fail("Save Failed", error) }
     }
 
-    private func rename() {
-        save()
-        do { state.selected = try library.rename(script, to: name) } catch {
-            name = script.name
-            state.fail("Rename Failed", error)
-        }
+    private func discard() {
+        load()
+        syntaxError = nil
+        editing = false
+        showSettings = false
     }
 
     /// Splits on spaces, keeping "quoted words" together.

@@ -12,6 +12,8 @@ import AppKit
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
     var highlighter: (NSTextView) -> Void = { BashHighlighter.apply(to: $0) }
+    /// false = read-only preview (text can still be selected and copied).
+    var editable = true
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -28,6 +30,7 @@ struct CodeEditor: NSViewRepresentable {
         tv.isAutomaticSpellingCorrectionEnabled = false
         tv.isContinuousSpellCheckingEnabled = false
         tv.textContainerInset = NSSize(width: 8, height: 8)
+        tv.isEditable = editable
         tv.string = text
         highlighter(tv)
         return scroll
@@ -35,7 +38,9 @@ struct CodeEditor: NSViewRepresentable {
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
-        guard let tv = scroll.documentView as? NSTextView, tv.string != text else { return }
+        guard let tv = scroll.documentView as? NSTextView else { return }
+        if tv.isEditable != editable { tv.isEditable = editable }
+        guard tv.string != text else { return }
         tv.string = text
         highlighter(tv)
     }

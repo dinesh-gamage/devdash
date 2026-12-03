@@ -73,6 +73,22 @@ final class ScriptsState: ObservableObject {
         return r
     }
 
+    /// Runs unsaved text as a test, from a temporary copy. The saved script is not touched.
+    func test(_ script: LibraryScript, text: String, meta: ScriptMeta, args: [String] = []) -> ScriptRun? {
+        if let old = runs[script.name], old.isRunning { return old }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("DevDash-script-tests", isDirectory: true)
+        let url = dir.appendingPathComponent(script.name + ".sh")
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        } catch { fail("Test Failed", error); return nil }
+        let r = ScriptRun(script: script, args: args, draft: (url, meta))
+        runs[script.name] = r
+        r.start()
+        return r
+    }
+
     func runInTerminal(_ script: LibraryScript, args: String) {
         let cmd = "cd \(ShellCommand.quote(library.workingDirectory(for: script))) && DEVDASH_SCRIPTS=\(ShellCommand.quote(ScriptLibrary.folderURL.path)) bash \(ShellCommand.quote(script.url.path)) \(args)"
         do { try TerminalLauncher.open(command: cmd) } catch { fail("Couldn't Open Terminal", error) }

@@ -60,6 +60,27 @@ final class ScriptLibrary: ObservableObject {
     func script(named name: String) -> LibraryScript? { all.first { $0.name == name } }
     func script(at path: String) -> LibraryScript? { all.first { $0.url.path == path } }
     func meta(for s: LibraryScript) -> ScriptMeta { meta[s.name] ?? ScriptMeta() }
+
+    /// `bash -n` on the text: nil when it parses, else bash's error lines ("line 12: syntax error …").
+    nonisolated static func syntaxErrors(in text: String) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/bash")
+        p.arguments = ["-n"]
+        let input = Pipe(), err = Pipe()
+        p.standardInput = input
+        p.standardError = err
+        p.standardOutput = FileHandle.nullDevice
+        do { try p.run() } catch { return error.localizedDescription }
+        input.fileHandleForWriting.write(Data(text.utf8))
+        try? input.fileHandleForWriting.close()
+        let out = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus != 0 else { return nil }
+        let msg = String(decoding: out, as: UTF8.self)
+            .replacingOccurrences(of: "bash: ", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return msg.isEmpty ? "bash could not read the script." : msg
+    }
     func text(of s: LibraryScript) -> String { (try? String(contentsOf: s.url, encoding: .utf8)) ?? "" }
 
     /// Working folder for a run: the folder it was imported from, else the home folder.
