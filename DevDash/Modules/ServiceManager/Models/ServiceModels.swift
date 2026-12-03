@@ -39,8 +39,9 @@ struct ServiceConfig: Codable, Identifiable {
     var maxLogLines: Int?
     var script: ScriptConfig?   // Set for script services. command/stop/check are built from it.
     var logFile: String?        // Tailed into the logs while the service runs
+    var pinned: Bool?           // Shown as an on/off switch in the menu bar panel's Controls card
 
-    init(id: UUID = UUID(), name: String, command: String, workingDirectory: String, port: Int? = nil, environment: [String: String] = [:], prerequisites: [PrerequisiteCommand]? = nil, checkCommand: String? = nil, stopCommand: String? = nil, restartCommand: String? = nil, maxLogLines: Int? = 1000, script: ScriptConfig? = nil, logFile: String? = nil) {
+    init(id: UUID = UUID(), name: String, command: String, workingDirectory: String, port: Int? = nil, environment: [String: String] = [:], prerequisites: [PrerequisiteCommand]? = nil, checkCommand: String? = nil, stopCommand: String? = nil, restartCommand: String? = nil, maxLogLines: Int? = 1000, script: ScriptConfig? = nil, logFile: String? = nil, pinned: Bool? = nil) {
         self.id = id
         self.name = name
         self.command = command
@@ -54,6 +55,7 @@ struct ServiceConfig: Codable, Identifiable {
         self.maxLogLines = maxLogLines
         self.script = script
         self.logFile = logFile
+        self.pinned = pinned
     }
 }
 
@@ -112,6 +114,7 @@ struct ServiceDraft {
     var envVars: [EnvVar] = []
     var prerequisites: [PrerequisiteCommand] = []
     var maxLogLines = "1000"
+    var pinned = false          // not in the form. Kept so an edit doesn't unpin.
 
     init() {}
 
@@ -130,6 +133,7 @@ struct ServiceDraft {
         envVars = c.environment.map { EnvVar(key: $0.key, value: $0.value) }
         prerequisites = c.prerequisites ?? []
         maxLogLines = c.maxLogLines.map { "\($0)" } ?? ""
+        pinned = c.pinned ?? false
     }
 
     var isValid: Bool {
@@ -152,7 +156,8 @@ struct ServiceDraft {
             restartCommand: opt(restartCommand),
             maxLogLines: Int(maxLogLines),
             script: isScript ? script : nil,
-            logFile: opt(logFile)
+            logFile: opt(logFile),
+            pinned: pinned ? true : nil
         )
     }
 }
@@ -178,6 +183,7 @@ struct ServiceInfo: Identifiable, Equatable, Hashable {
     let port: Int?
     let workingDirectory: String
     let command: String
+    let isPinned: Bool
 }
 
 // MARK: - Log Entry

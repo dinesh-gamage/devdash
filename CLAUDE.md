@@ -101,6 +101,7 @@ Key components in `Modules/ServiceManager/`:
 - Input: output that ends without a newline and goes quiet shows a prompt sheet. The answer goes to stdin.
 - Passwords: every service process gets `Askpass.environment` (`Core/Utilities/Askpass.swift`). A `sudo` wrapper first on PATH adds `-A`, and `SUDO_ASKPASS`/`SSH_ASKPASS` show a macOS dialog. DevDash never sees the password.
 - Real-time log parsing for errors/warnings with stack trace detection
+- **Pinned services** (`ServiceConfig.pinned`): the pin button in the list adds a service to the **Controls** card at the top of the menu bar panel (`Views/ServiceControlsCard.swift`), one on/off switch each. The card reads `ServiceManager.pinnedList`, which only publishes when a pinned service changes. It stays locked until the Touch ID login. Example: "Keep Awake" = `caffeinate -dimsu -w $PPID` (stops when DevDash quits).
 
 **Managers/ServiceManager.swift**:
 - **ServiceManager**: Data layer handling persistence (UserDefaults), import/export (JSON), CRUD operations

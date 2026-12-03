@@ -147,6 +147,13 @@ struct ServiceManagerSidebarView: View {
                 )
             }
 
+            actions.append(
+                ListItemAction(icon: serviceInfo.isPinned ? "pin.slash" : "pin", variant: .primary,
+                               tooltip: serviceInfo.isPinned ? "Unpin from Controls" : "Pin to Controls (menu bar panel)") {
+                    state.manager.setPinned(id: serviceInfo.id, !serviceInfo.isPinned)
+                }
+            )
+
             // Add divider and edit/delete
             actions.append(
                 ListItemAction(icon: "pencil", variant: .primary, tooltip: "Edit") {
@@ -169,7 +176,7 @@ struct ServiceManagerSidebarView: View {
                 icon: .status(color: serviceInfo.isRunning ? AppTheme.statusRunning : AppTheme.statusStopped),
                 title: serviceInfo.name,
                 subtitle: nil,
-                badge: nil,
+                badge: serviceInfo.isPinned ? Badge("Pinned", icon: "pin.fill", variant: .secondary) : nil,
                 actions: actions,
                 isSelected: isSelected,
                 onTap: {

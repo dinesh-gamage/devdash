@@ -12,7 +12,7 @@ import Combine
 @MainActor
 class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSource {
 
-    let config: ServiceConfig
+    private(set) var config: ServiceConfig
 
     @Published var logs: String = ""
     @Published var isRunning: Bool = false {
@@ -52,6 +52,9 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
     // Cap on errors/warnings arrays to prevent unbounded memory growth
     private static let maxEntries = 500
     private static let trimToEntries = 400
+
+    /// Pinning changes no command, so the running process is kept. The manager saves and refreshes the list.
+    func setPinned(_ pinned: Bool) { config.pinned = pinned ? true : nil }
 
     // Identifiable conformance
     var id: UUID { config.id }

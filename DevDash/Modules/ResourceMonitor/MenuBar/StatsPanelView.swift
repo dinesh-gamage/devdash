@@ -38,6 +38,7 @@ struct StatsPanelView: View {
                     Button(action: onClose) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                         .buttonStyle(.plain)
                 }
+                ServiceControlsCard()
                 if let m {
                     card("CPU", value: percent(m.cpuUsagePercent)) {
                         spark(\.cpuUsagePercent, max: 100, color: .blue)
@@ -80,16 +81,7 @@ struct StatsPanelView: View {
     }
 
     private func card<C: View>(_ title: String, value: String, valueColor: Color = .primary, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title).font(.subheadline.weight(.semibold))
-                Spacer()
-                Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(valueColor)
-            }
-            content()
-        }
-        .padding(10)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        PanelCard(title, value: value, valueColor: valueColor, content: content)
     }
 
     private func row(_ label: String, _ value: String) -> some View {
@@ -218,4 +210,32 @@ struct StatsPanelView: View {
     private func gb(_ v: Double) -> String { String(format: "%.1f GB", v) }
     private func mb(_ v: Double) -> String { v >= 1024 ? String(format: "%.1f GB", v / 1024) : String(format: "%.0f MB", v) }
     private func rate(_ v: Double) -> String { v >= 1 ? String(format: "%.1f MB/s", v) : String(format: "%.0f KB/s", v * 1000) }
+}
+
+/// A rounded card in the menu bar panel: title and value on top, content below.
+struct PanelCard<Content: View>: View {
+    let title: String
+    let value: String
+    var valueColor: Color = .primary
+    let content: Content
+
+    init(_ title: String, value: String, valueColor: Color = .primary, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.value = value
+        self.valueColor = valueColor
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(value).font(.subheadline.monospacedDigit()).foregroundStyle(valueColor)
+            }
+            content
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
 }

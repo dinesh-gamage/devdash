@@ -15,6 +15,8 @@ import UniformTypeIdentifiers
 class ServiceManager: ObservableObject {
     // Public - lightweight list for consumers
     @Published var servicesList: [ServiceInfo] = []
+    /// Pinned services only. Set only when it changes, so the menu bar panel doesn't redraw on every log line.
+    @Published private(set) var pinnedList: [ServiceInfo] = []
     @Published private(set) var isLoading = false
 
     // Private - full runtimes with logs/processes
@@ -74,9 +76,12 @@ class ServiceManager: ObservableObject {
                 processingAction: runtime.processingAction,
                 port: runtime.config.port,
                 workingDirectory: runtime.config.workingDirectory,
-                command: runtime.config.command
+                command: runtime.config.command,
+                isPinned: runtime.config.pinned == true
             )
         }.sorted { $0.name < $1.name }
+        let pinned = servicesList.filter(\.isPinned)
+        if pinned != pinnedList { pinnedList = pinned }
     }
 
     /// Subscribe to runtime changes to auto-refresh list
@@ -118,6 +123,14 @@ class ServiceManager: ObservableObject {
         if ServiceManagerState.shared.selectedService?.id == service.id {
             ServiceManagerState.shared.selectedService = updatedRuntime
         }
+    }
+
+    func setPinned(id: UUID, _ pinned: Bool) {
+        guard let runtime = runtimes[id] else { return }
+        runtime.setPinned(pinned)
+        saveServices()
+        refreshServicesList()
+        toastQueue?.enqueue(message: "'\(runtime.config.name)' \(pinned ? "pinned to" : "removed from") Controls")
     }
 
     func deleteService(at offsets: IndexSet) {
