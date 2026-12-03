@@ -50,9 +50,9 @@ struct TunnelRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(tunnel.name).font(.callout.weight(.medium)).lineLimit(1)
                 HStack(spacing: 6) {
-                    Text("localhost:\(tunnel.localPort)")
+                    Text(verbatim: "localhost:\(tunnel.localPort)")
                     Image(systemName: "arrow.right").font(.caption2)
-                    Text("\(tunnel.remoteHost):\(tunnel.remotePort)").lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: "\(tunnel.remoteHost):\(tunnel.remotePort)").lineLimit(1).truncationMode(.middle)
                     if let b = f.bastion { Text("via \(b.name)") }
                 }
                 .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
@@ -74,6 +74,7 @@ struct TunnelRow: View {
             }
             Image(systemName: "chevron.right").font(.caption).foregroundColor(.secondary)
         }
+        .controlSize(.regular)   // inline row buttons stay small
         .padding(.horizontal, 14).padding(.vertical, 6)
         .frame(minHeight: 48)
         .background(selected ? Color.accentColor.opacity(0.1) : .clear)
