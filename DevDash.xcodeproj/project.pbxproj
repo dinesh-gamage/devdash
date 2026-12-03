@@ -127,16 +127,19 @@
 				"$(PROJECT_DIR)/Helpers/dbquery/main.go",
 				"$(PROJECT_DIR)/Helpers/dbquery/go.mod",
 				"$(PROJECT_DIR)/Helpers/dbquery/go.sum",
+				"$(PROJECT_DIR)/Helpers/devdash/main.go",
+				"$(PROJECT_DIR)/Helpers/devdash/go.mod",
 			);
-			name = "Build dbquery";
+			name = "Build helpers (dbquery, devdash)";
 			outputFileListPaths = (
 			);
 			outputPaths = (
 				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dbquery",
+				"$(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/devdash",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -e\nOUT=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dbquery\"\nmkdir -p \"$(dirname \"$OUT\")\"\ncd \"${PROJECT_DIR}/Helpers/dbquery\"\n/opt/homebrew/bin/go build -trimpath -o \"$OUT\" .\ncodesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$OUT\"\n";
+			shellScript = "set -e\nOUT=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/dbquery\"\nmkdir -p \"$(dirname \"$OUT\")\"\ncd \"${PROJECT_DIR}/Helpers/dbquery\"\n/opt/homebrew/bin/go build -trimpath -o \"$OUT\" .\ncodesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$OUT\"\nCLI=\"${TARGET_BUILD_DIR}/${CONTENTS_FOLDER_PATH}/Helpers/devdash\"\ncd \"${PROJECT_DIR}/Helpers/devdash\"\n/opt/homebrew/bin/go build -trimpath -o \"$CLI\" .\ncodesign --force --sign \"${EXPANDED_CODE_SIGN_IDENTITY:--}\" \"$CLI\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

@@ -125,6 +125,13 @@ Key components in `Modules/ServiceManager/`:
 - `ScriptLibrary.findSecrets` flags hard-coded secrets. "Move to Credentials…" saves the value as a credential and puts `$NAME` in the script (optionally in every script with the value).
 - Service form: "Library" menu picks a library script. Run in the app (`ScriptRun`, live output + exit code) or in Terminal.
 
+### Command Line (`Core/IPC/`, `Helpers/devdash/`, `Settings/Views/CommandLineSettingsView.swift`)
+- `devdash` (Go, built by the "Build helpers" Run Script phase into `Contents/Helpers/devdash`) talks to the app over `~/Library/Application Support/DevDash/control.sock` (0600, peer uid checked). It starts DevDash if the socket is missing.
+- Protocol: one JSON line `{"args": […], "cwd": "…"}` in; JSON lines `{"out"}` / `{"err"}` out, last `{"exit": N}`. Exit codes: 0 ok, 1 failed, 2 usage, 3 locked, 4 denied, 5 not found.
+- Commands live in `ControlCommands.swift`: status, stack, service, script list/run, secret get/env. Names ignore case, spaces, `-` and `_`.
+- Secrets (`SecretConsent.swift`): need DevDash unlocked, then a fresh `LAContext` Touch ID prompt naming the caller. Caller = nearest ancestor of the CLI that is not a shell (pid + start time). Approval lasts 1 hour per caller per secret. Lock clears all. `script run` of a script with secret variables needs the same approval. Processes DevDash started itself are allowed without a prompt.
+- Settings › Command Line: install the `~/.local/bin/devdash` symlink, approvals with revoke, recent calls (in memory).
+
 ### EC2 Manager Module
 
 Key components in `Modules/EC2Manager/`:

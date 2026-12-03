@@ -62,11 +62,11 @@ final class ScriptRun: ObservableObject, Identifiable {
                 self.exitCode = proc.terminationStatus
                 self.isRunning = false
                 self.process = nil
-                self.emit("\n[Exit \(proc.terminationStatus)]\n")
+                self.emit("\n[Exit \(proc.terminationStatus)]\n", uiOnly: true)
                 self.onExit?(proc.terminationStatus)
             }
         }
-        emit("$ \(script.name).sh \(args.joined(separator: " "))\n")
+        emit("$ \(script.name).sh \(args.joined(separator: " "))\n", uiOnly: true)
         do {
             try p.run()
             process = p
@@ -89,8 +89,9 @@ final class ScriptRun: ObservableObject, Identifiable {
         }
     }
 
-    private func emit(_ s: String) {
+    /// uiOnly: the command line and exit lines shown in DevDash, not sent to the CLI.
+    private func emit(_ s: String, uiOnly: Bool = false) {
         output.appendLog(s)
-        onOutput?(s)
+        if !uiOnly { onOutput?(s) }
     }
 }

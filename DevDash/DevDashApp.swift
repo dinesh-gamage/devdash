@@ -15,6 +15,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             HotKeys.registerAppShortcuts()
             StatusItemController.shared.apply()
         }
+        ControlServer.shared.start()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        ControlServer.shared.stop()
     }
 
     /// Asks which running services to stop (QuitPrompt).

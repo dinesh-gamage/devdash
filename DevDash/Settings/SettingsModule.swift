@@ -57,7 +57,8 @@ struct SettingsSidebarView: View {
     let categories: [SettingCategory] = [
         SettingCategory(id: "About", name: "About", icon: "info.circle"),
         SettingCategory(id: "StorageScan", name: "Storage Scan", icon: "internaldrive"),
-        SettingCategory(id: "Backup", name: "Backup", icon: "arrow.triangle.2.circlepath")
+        SettingCategory(id: "Backup", name: "Backup", icon: "arrow.triangle.2.circlepath"),
+        SettingCategory(id: "CommandLine", name: "Command Line", icon: "terminal")
     ]
 
     var body: some View {
@@ -117,6 +118,8 @@ struct SettingsDetailView: View {
             StorageScanSettingsView()
         case "Backup":
             BackupDetailView()
+        case "CommandLine":
+            CommandLineSettingsView()
         default:
             // Empty state
             VStack(spacing: 16) {
