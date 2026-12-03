@@ -24,7 +24,7 @@ struct RepoStorageView: View {
                     Text("Storage").font(AppTheme.h3)
                     if let busy { ProgressView().controlSize(.small); Text(busy).font(.caption).foregroundColor(.secondary) }
                     Spacer()
-                    VariantButton(icon: "sparkles", variant: .primary, tooltip: "Clean up: expire the reflog and git gc") {
+                    VariantButton("Compact", icon: "archivebox", variant: .primary) {
                         Task {
                             busy = "Cleaning up…"
                             let freed = await GitService.cleanUp(path)

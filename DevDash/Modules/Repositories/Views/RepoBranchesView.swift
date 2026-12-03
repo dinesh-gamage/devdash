@@ -2,222 +2,427 @@
 //  RepoBranchesView.swift
 //  DevDash
 //
-//  Local and remote branches of one repository: filter, protect, check out, delete; fetch and clean up.
+//  Branches and remotes of one repository in one place. A branch shows once, with where it exists
+//  (this Mac, the remote) and its state in words. Grouped by what you would do with it.
 //
 
 import SwiftUI
+import AppKit
+
+/// One branch name, local and/or remote.
+struct BranchItem: Identifiable {
+    var id: String { name }
+    let name: String
+    let local: GitBranch?
+    let remotes: [GitBranch]
+    var isCurrent: Bool { local?.isCurrent == true }
+    var isMerged: Bool { local?.isMerged ?? remotes.first?.isMerged ?? false }
+    var gone: Bool { local?.gone == true }
+    var date: Date { ([local?.date] + remotes.map(\.date)).compactMap { $0 }.max() ?? .distantPast }
+    var subject: String { local?.subject ?? remotes.first?.subject ?? "" }
+
+    /// State in words, e.g. "2 to push", "Only on origin".
+    var state: (text: String, color: Color) {
+        guard let l = local else { return ("Only on \(remotes.map { $0.remote ?? "" }.joined(separator: ", "))", .secondary) }
+        if l.gone { return ("Deleted on the remote", .orange) }
+        if l.upstream == nil { return (remotes.isEmpty ? "Not pushed" : "Not tracking", .secondary) }
+        switch (l.ahead, l.behind) {
+        case (0, 0): return ("In sync", .secondary)
+        case (let a, 0): return ("\(a) to push", .accentColor)
+        case (0, let b): return ("\(b) to pull", .orange)
+        case (let a, let b): return ("\(a) to push, \(b) to pull", .orange)
+        }
+    }
+
+    static func group(_ branches: [GitBranch]) -> [BranchItem] {
+        var byName: [String: (GitBranch?, [GitBranch])] = [:]
+        for b in branches {
+            var e = byName[b.shortName] ?? (nil, [])
+            if b.isRemote { e.1.append(b) } else { e.0 = b }
+            byName[b.shortName] = e
+        }
+        return byName.map { BranchItem(name: $0.key, local: $0.value.0, remotes: $0.value.1) }
+            .sorted { $0.date > $1.date }
+    }
+}
 
 struct RepoBranchesView: View {
     let repo: Repository
     @ObservedObject private var state = RepositoriesState.shared
-    @State private var branches: [GitBranch] = []
+    @State private var items: [BranchItem] = []
+    @State private var remotes: [GitRemote] = []
     @State private var base: String?
-    @State private var loading = false
     @State private var busy: String?
     @State private var filter = ""
-    @State private var scope = Scope.all
-    @State private var onlyMerged = false
-    @State private var onlyStale = false
-    @State private var selected: Set<String> = []
-    @State private var confirm: Pending?
-    @State private var showingPatterns = false
+    @State private var showTidy = false
+    @State private var showPatterns = false
+    @State private var showAddRemote = false
+    @State private var confirm: ConfirmDelete?
 
-    enum Scope: String, CaseIterable, Identifiable { case all = "All", local = "Local", remote = "Remote"; var id: String { rawValue } }
-    enum Pending: Identifiable {
-        case deleteLocal([GitBranch]), deleteRemote([GitBranch])
-        var id: String { switch self { case .deleteLocal: "l"; case .deleteRemote: "r" } }
+    struct ConfirmDelete: Identifiable {
+        let item: BranchItem
+        let remote: Bool
+        var id: String { item.name + (remote ? "@r" : "") }
     }
 
     private var manager: RepositoryManager { state.manager }
     private var path: String { repo.path ?? "" }
-    private static let staleDays = 90
+    private func isProtected(_ i: BranchItem) -> Bool { manager.isProtected(i.name, in: repo) }
 
-    private func locked(_ b: GitBranch) -> Bool { b.isCurrent || manager.isProtected(b.shortName, in: repo) }
+    private enum Group: String, CaseIterable {
+        case current = "Current", protected = "Protected", merged = "Merged, safe to delete",
+             gone = "Deleted on the remote", other = "Other branches", remoteOnly = "Only on the remote"
+    }
 
-    private var shown: [GitBranch] {
-        let staleBefore = Date().addingTimeInterval(-Double(Self.staleDays) * 86400)
-        return branches.filter { b in
-            (scope == .all || (scope == .local) == !b.isRemote)
-                && (!onlyMerged || b.isMerged)
-                && (!onlyStale || b.date < staleBefore)
-                && (filter.isEmpty || b.name.localizedCaseInsensitiveContains(filter) || b.subject.localizedCaseInsensitiveContains(filter))
-        }
+    private func group(of i: BranchItem) -> Group {
+        if i.isCurrent { return .current }
+        if isProtected(i) { return .protected }
+        if i.local == nil { return .remoteOnly }
+        if i.isMerged { return .merged }
+        if i.gone { return .gone }
+        return .other
+    }
+
+    private var shown: [BranchItem] {
+        filter.isEmpty ? items : items.filter { $0.name.localizedCaseInsensitiveContains(filter) || $0.subject.localizedCaseInsensitiveContains(filter) }
     }
 
     var body: some View {
         VStack(spacing: 0) {
+            remotesBar
+            Divider()
             toolbar
             Divider()
-            if let busy {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(busy).font(.caption) }
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 6)
-                Divider()
-            }
-            List {
-                let local = shown.filter { !$0.isRemote }
-                if !local.isEmpty {
-                    Section("Local (\(local.count))") { ForEach(local) { row($0) } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(Group.allCases, id: \.self) { g in
+                        let list = shown.filter { group(of: $0) == g }
+                        if !list.isEmpty { BranchSection(title: g.rawValue, count: list.count, startOpen: g != .remoteOnly) {
+                            ForEach(list) { row($0) }
+                        } }
+                    }
+                    if shown.isEmpty { Text(items.isEmpty ? "Loading…" : "No branches match").foregroundColor(.secondary) }
+                    Text("Protected: \(manager.protectedPatterns.joined(separator: ", "))\(repo.protectedBranches.isEmpty ? "" : ", " + repo.protectedBranches.joined(separator: ", ")). ")
+                        .font(.caption).foregroundColor(.secondary)
+                    + Text("Merged means merged into \(base ?? "the default branch").").font(.caption).foregroundColor(.secondary)
                 }
-                ForEach(Array(Set(shown.compactMap(\.remote))).sorted(), id: \.self) { remote in
-                    let items = shown.filter { $0.remote == remote }
-                    Section("\(remote) (\(items.count))") { ForEach(items) { row($0) } }
-                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .listStyle(.inset)
-            .overlay { if branches.isEmpty && !loading { Text("No branches").foregroundColor(.secondary) } }
-            if !selected.isEmpty { selectionBar }
         }
         .task { await reload() }
-        .alert(item: $confirm) { p in
-            switch p {
-            case .deleteLocal(let list):
-                let unmerged = list.filter { !$0.isMerged }.map(\.name)
-                return Alert(title: Text("Delete \(list.count) local branch\(list.count == 1 ? "" : "es")?"),
-                             message: Text(unmerged.isEmpty ? "All are merged into \(base ?? "the default branch")."
-                                                            : "Not merged, their commits will be lost: \(unmerged.joined(separator: ", "))."),
-                             primaryButton: .destructive(Text("Delete")) { Task { await deleteLocal(list) } },
-                             secondaryButton: .cancel())
-            case .deleteRemote(let list):
-                return Alert(title: Text("Delete \(list.count) branch\(list.count == 1 ? "" : "es") on the remote?"),
-                             message: Text("\(list.map(\.name).joined(separator: ", "))\n\nThis pushes the delete to the server. Everyone using the repository loses them."),
-                             primaryButton: .destructive(Text("Delete on Remote")) { Task { await deleteRemote(list) } },
-                             secondaryButton: .cancel())
-            }
+        .sheet(isPresented: $showTidy) { TidyUpSheet(repo: repo, items: items, base: base) { Task { await reload() } } }
+        .sheet(isPresented: $showPatterns) { ProtectedPatternsSheet() }
+        .sheet(isPresented: $showAddRemote) { AddRemoteSheet(path: path) { Task { await reload() } } }
+        .alert(item: $confirm) { c in
+            c.remote
+            ? Alert(title: Text("Delete \(c.item.name) on \(c.item.remotes.compactMap(\.remote).joined(separator: ", "))?"),
+                    message: Text("This deletes it on the server for everyone."),
+                    primaryButton: .destructive(Text("Delete on Remote")) { Task { await deleteRemote(c.item) } }, secondaryButton: .cancel())
+            : Alert(title: Text("Delete \(c.item.name) on this Mac?"),
+                    message: Text(c.item.isMerged ? "It is merged. The copy on the remote, if any, stays."
+                                                  : "It is not merged into \(base ?? "the default branch"). Commits only on this branch will be lost."),
+                    primaryButton: .destructive(Text("Delete")) { Task { await deleteLocal(c.item) } }, secondaryButton: .cancel())
         }
-        .sheet(isPresented: $showingPatterns) { ProtectedPatternsSheet() }
+    }
+
+    // MARK: Remotes
+
+    private var remotesBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "network").foregroundColor(.secondary)
+            if remotes.isEmpty { Text("No remote, local only").font(.callout).foregroundColor(.secondary) }
+            ForEach(remotes) { r in
+                Menu {
+                    Button("Copy URL") { copyToPasteboard(r.fetchURL) }
+                    if let web = r.webURL { Button("Open in Browser") { NSWorkspace.shared.open(web) } }
+                    Divider()
+                    Button("Remove Remote…", role: .destructive) { Task { await removeRemote(r) } }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(r.name).font(.callout.weight(.medium))
+                        Text(r.webURL?.host().map { $0 + (r.webURL?.path ?? "") } ?? r.fetchURL)
+                            .font(.callout).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+            Button { showAddRemote = true } label: { Image(systemName: "plus") }
+                .buttonStyle(.borderless).help("Add a remote")
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
     }
 
     // MARK: Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 14) {
-            TextField("Filter branches", text: $filter).textFieldStyle(.roundedBorder).frame(minWidth: 120, maxWidth: 220)
-            Picker("", selection: $scope) { ForEach(Scope.allCases) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-            Toggle("Merged", isOn: $onlyMerged).toggleStyle(.checkbox).fixedSize()
-                .help("Merged into \(base ?? "the default branch")")
-            Toggle("Older than \(Self.staleDays) days", isOn: $onlyStale).toggleStyle(.checkbox).fixedSize()
+        HStack(spacing: 10) {
+            TextField("Find a branch", text: $filter).textFieldStyle(.roundedBorder).frame(minWidth: 140, maxWidth: 260)
+            if let busy {
+                ProgressView().controlSize(.small)
+                Text(busy).font(.caption).foregroundColor(.secondary)
+            }
             Spacer(minLength: 8)
-            VariantButton(icon: "checklist", variant: .secondary, tooltip: "Select merged local branches that are not protected") {
-                selected = Set(branches.filter { !$0.isRemote && $0.isMerged && !locked($0) }.map(\.id))
+            Button { Task { await run("Fetching from remotes…") { _ = try await GitService.fetchAll(path) } } } label: {
+                Label("Fetch", systemImage: "arrow.down.circle")
             }
-            VariantButton(icon: "lock.shield", variant: .secondary, tooltip: "Branches protected in every repository") { showingPatterns = true }
-            VariantButton(icon: "arrow.down.circle", variant: .primary, tooltip: "Fetch all remotes and prune deleted branches") {
-                Task { await run("Fetching all remotes…") { _ = try await GitService.fetchAll(path) } }
-            }
-            VariantButton(icon: "sparkles", variant: .primary, tooltip: "Clean up: expire the reflog and git gc") {
-                Task {
-                    var freed: Int64 = 0
-                    await run("Cleaning up…") { freed = await GitService.cleanUp(path) }
-                    state.toastQueue.enqueue(message: "Clean up freed \(freed.bytesText)")
-                }
-            }
-            VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Reload") { Task { await reload() } }
+            .help("Get the latest branches from every remote. Branches deleted there are removed here too.")
+            Button { showTidy = true } label: { Label("Tidy Up…", systemImage: "trash") }
+                .help("Delete branches you no longer need and compact the repository")
+            Menu {
+                Button("Protected Branches…") { showPatterns = true }
+                Button("Reload") { Task { await reload() } }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).fixedSize()
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.vertical, 8)
     }
 
     // MARK: Row
 
-    private func row(_ b: GitBranch) -> some View {
-        let isLocked = locked(b)
-        let isProtected = manager.isProtected(b.shortName, in: repo)
-        return HStack(spacing: 8) {
-            Toggle("", isOn: Binding(get: { selected.contains(b.id) }, set: { if $0 { selected.insert(b.id) } else { selected.remove(b.id) } }))
-                .toggleStyle(.checkbox).labelsHidden().disabled(isLocked)
-            Button { manager.setProtected(b.shortName, !isProtected, in: repo) } label: {
-                Image(systemName: isProtected ? "lock.fill" : "lock.open").foregroundColor(isProtected ? .orange : .secondary.opacity(0.5))
-                    .frame(width: 16)
-            }
-            .buttonStyle(.plain)
-            .help(isProtected ? "Protected. Click to allow deleting (global patterns stay)." : "Protect: can't be deleted here")
-            Text(b.isRemote ? b.shortName : b.name).font(.system(.callout, design: .monospaced)).lineLimit(1)
-            if b.isCurrent { Badge("current", variant: .primary) }
-            if b.gone { Badge("upstream gone", variant: .warning) }
-            if b.isMerged && !b.isCurrent { Badge("merged", variant: .secondary) }
-            if b.ahead > 0 || b.behind > 0 {
-                Text([b.ahead > 0 ? "↑\(b.ahead)" : nil, b.behind > 0 ? "↓\(b.behind)" : nil].compactMap { $0 }.joined(separator: " "))
-                    .font(.caption.monospacedDigit()).foregroundColor(.secondary)
-                    .help("Ahead / behind \(b.upstream ?? "upstream")")
-            }
-            Text(b.subject).font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.tail)
-            Spacer()
-            Text(b.date, style: .relative).font(.caption).foregroundColor(.secondary)
-        }
-        .contextMenu {
-            Button("Check Out") { Task { await run("Checking out \(b.name)…") { try await GitService.checkout(path, b) } } }
-                .disabled(b.isCurrent)
-            Button("Copy Name") { copyToPasteboard(b.isRemote ? b.shortName : b.name) }
-            Button("Copy Commit") { copyToPasteboard(b.hash) }
-            Divider()
-            Button(isProtected ? "Unprotect" : "Protect") { manager.setProtected(b.shortName, !isProtected, in: repo) }
-            if !isLocked {
-                Button(b.isRemote ? "Delete on Remote…" : "Delete…", role: .destructive) {
-                    confirm = b.isRemote ? .deleteRemote([b]) : .deleteLocal([b])
+    private func row(_ i: BranchItem) -> some View {
+        let prot = isProtected(i)
+        let st = i.state
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(i.name).font(.system(.body, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                    if prot { Image(systemName: "lock.fill").font(.caption).foregroundColor(.orange).help("Protected") }
                 }
+                Text("\(i.subject) · \(i.date.formatted(.relative(presentation: .named)))")
+                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
             }
+            Spacer(minLength: 12)
+            Text(st.text).font(.caption.weight(.medium)).foregroundColor(st.color)
+            Menu {
+                if !i.isCurrent { Button("Check Out") { Task { await checkout(i) } } }
+                Button("Copy Name") { copyToPasteboard(i.name) }
+                Divider()
+                Button(prot ? "Unprotect" : "Protect") { manager.setProtected(i.name, !prot, in: repo) }
+                if !prot && !i.isCurrent {
+                    Divider()
+                    if i.local != nil { Button("Delete on This Mac…", role: .destructive) { confirm = .init(item: i, remote: false) } }
+                    if !i.remotes.isEmpty { Button("Delete on Remote…", role: .destructive) { confirm = .init(item: i, remote: true) } }
+                }
+            } label: { Image(systemName: "ellipsis") }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         }
-    }
-
-    private var selectionBar: some View {
-        let picked = branches.filter { selected.contains($0.id) && !locked($0) }
-        let local = picked.filter { !$0.isRemote }, remote = picked.filter(\.isRemote)
-        return HStack {
-            Text("\(picked.count) selected").font(.callout)
-            Button("Clear") { selected = [] }.buttonStyle(.plain).foregroundColor(.accentColor)
-            Spacer()
-            if !local.isEmpty {
-                VariantButton("Delete \(local.count) Local", icon: "trash", variant: .danger) { confirm = .deleteLocal(local) }
-            }
-            if !remote.isEmpty {
-                VariantButton("Delete \(remote.count) on Remote", icon: "icloud.slash", variant: .danger) { confirm = .deleteRemote(remote) }
-            }
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .background(.bar)
+        .padding(.vertical, 6)
+        .padding(.horizontal, 10)
+        .background(i.isCurrent ? Color.accentColor.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { if !i.isCurrent { Task { await checkout(i) } } }
     }
 
     // MARK: Actions
 
     private func reload() async {
         guard repo.isCloned else { return }
-        loading = true
         let r = await GitService.branches(path)
-        branches = r.branches
+        items = BranchItem.group(r.branches)
         base = r.base
-        selected = selected.filter { id in branches.contains { $0.id == id } }
-        loading = false
+        remotes = await GitService.remotes(path)
     }
 
-    /// Runs a git action with a busy line, shows its error, then reloads.
     private func run(_ label: String, _ work: () async throws -> Void) async {
         busy = label
-        do { try await work() } catch {
-            state.alertQueue.enqueue(title: "git", message: error.localizedDescription)
-        }
+        do { try await work() } catch { state.alertQueue.enqueue(title: "git", message: error.localizedDescription) }
         busy = nil
         await reload()
     }
 
-    private func deleteLocal(_ list: [GitBranch]) async {
-        let safe = list.filter { !locked($0) && !$0.isRemote }
-        var errors: [String] = []
-        await run("Deleting \(safe.count) branches…") { errors = await GitService.deleteLocal(path, safe.map(\.shortName)) }
-        report(errors, done: safe.count)
+    private func checkout(_ i: BranchItem) async {
+        guard let b = i.local ?? i.remotes.first else { return }
+        await run("Checking out \(i.name)…") { try await GitService.checkout(path, b) }
     }
 
-    private func deleteRemote(_ list: [GitBranch]) async {
-        let safe = list.filter { !locked($0) && $0.isRemote }
-        var errors: [String] = []
-        await run("Deleting \(safe.count) branches on the remote…") { errors = await GitService.deleteRemote(path, safe) }
-        report(errors, done: safe.count)
+    private func deleteLocal(_ i: BranchItem) async {
+        guard !isProtected(i), !i.isCurrent else { return }
+        await run("Deleting \(i.name)…") {
+            let errs = await GitService.deleteLocal(path, [i.name])
+            if let e = errs.first { throw NSError(domain: "git", code: 1, userInfo: [NSLocalizedDescriptionKey: e]) }
+        }
     }
 
-    private func report(_ errors: [String], done: Int) {
-        selected = []
-        if errors.isEmpty { state.toastQueue.enqueue(message: "Deleted \(done) branch\(done == 1 ? "" : "es")") }
-        else { state.alertQueue.enqueue(title: "Some Branches Were Not Deleted", message: errors.joined(separator: "\n")) }
+    private func deleteRemote(_ i: BranchItem) async {
+        guard !isProtected(i) else { return }
+        await run("Deleting \(i.name) on the remote…") {
+            let errs = await GitService.deleteRemote(path, i.remotes)
+            if !errs.isEmpty { throw NSError(domain: "git", code: 1, userInfo: [NSLocalizedDescriptionKey: errs.joined(separator: "\n")]) }
+        }
+    }
+
+    private func removeRemote(_ r: GitRemote) async {
+        let a = NSAlert()
+        a.messageText = "Remove remote '\(r.name)'?"
+        a.informativeText = "Only this clone forgets it. Nothing changes on the server."
+        a.addButton(withTitle: "Cancel")
+        a.addButton(withTitle: "Remove")
+        guard a.runModal() == .alertSecondButtonReturn else { return }
+        await run("Removing \(r.name)…") { _ = try await GitService.check(path, ["remote", "remove", r.name]) }
+    }
+}
+
+/// A titled group that can be folded.
+private struct BranchSection<Content: View>: View {
+    let title: String
+    let count: Int
+    @ViewBuilder let content: () -> Content
+    @State private var open: Bool
+
+    init(title: String, count: Int, startOpen: Bool, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.count = count
+        self.content = content
+        _open = State(initialValue: startOpen)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).rotationEffect(.degrees(open ? 90 : 0))
+                    Text(title).font(.callout.weight(.semibold))
+                    Text("\(count)").font(.caption).foregroundColor(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if open { VStack(alignment: .leading, spacing: 0) { content() } }
+        }
+    }
+}
+
+// MARK: - Tidy up
+
+/// Explains each clean-up step and runs only the ticked ones. Protected and current branches are never touched.
+struct TidyUpSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let repo: Repository
+    let items: [BranchItem]
+    let base: String?
+    let onDone: () -> Void
+    @State private var deleteMerged = true
+    @State private var deleteGone = false
+    @State private var compact = false
+    @State private var working: String?
+
+    private var manager: RepositoryManager { RepositoriesState.shared.manager }
+    private func safe(_ i: BranchItem) -> Bool { i.local != nil && !i.isCurrent && !manager.isProtected(i.name, in: repo) }
+    private var merged: [BranchItem] { items.filter { safe($0) && $0.isMerged } }
+    private var gone: [BranchItem] { items.filter { safe($0) && $0.gone && !$0.isMerged } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Tidy up \(repo.name)").font(.headline)
+            step($deleteMerged, "Delete merged branches on this Mac (\(merged.count))",
+                 "Their work is already in \(base ?? "the default branch"). Copies on the remote stay.", merged)
+            step($deleteGone, "Delete branches removed on the remote (\(gone.count))",
+                 "Someone deleted them on the server. They are not merged, so any commit only here is lost.", gone)
+            Toggle(isOn: $compact) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Compact the repository")
+                    Text("Removes leftovers of deleted branches and packs history (git gc). Can take a minute on big repositories.")
+                        .font(.caption).foregroundColor(.secondary)
+                }
+            }
+            .toggleStyle(.checkbox)
+            Text("Protected and current branches are always skipped.").font(.caption).foregroundColor(.secondary)
+            HStack {
+                if let working { ProgressView().controlSize(.small); Text(working).font(.caption) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(working != nil)
+                Button("Tidy Up") { Task { await run() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(working != nil || !((deleteMerged && !merged.isEmpty) || (deleteGone && !gone.isEmpty) || compact))
+            }
+        }
+        .padding(20)
+        .frame(width: 520)
+    }
+
+    private func step(_ on: Binding<Bool>, _ title: String, _ hint: String, _ list: [BranchItem]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(isOn: on) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                    Text(hint).font(.caption).foregroundColor(.secondary)
+                }
+            }
+            .toggleStyle(.checkbox)
+            .disabled(list.isEmpty)
+            if !list.isEmpty {
+                Text(list.map(\.name).joined(separator: ", "))
+                    .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
+                    .lineLimit(3).padding(.leading, 22)
+            }
+        }
+    }
+
+    private func run() async {
+        let path = repo.path ?? ""
+        var errors: [String] = [], deleted = 0, freed: Int64 = 0
+        var names: [String] = []
+        if deleteMerged { names += merged.map(\.name) }
+        if deleteGone { names += gone.map(\.name) }
+        if !names.isEmpty {
+            working = "Deleting \(names.count) branches…"
+            errors = await GitService.deleteLocal(path, names)
+            deleted = names.count - errors.count
+        }
+        if compact {
+            working = "Compacting…"
+            freed = await GitService.cleanUp(path)
+        }
+        working = nil
+        let state = RepositoriesState.shared
+        var msg = [deleted > 0 ? "Deleted \(deleted) branch\(deleted == 1 ? "" : "es")" : nil,
+                   compact ? "freed \(freed.bytesText)" : nil].compactMap { $0 }.joined(separator: ", ")
+        if msg.isEmpty { msg = "Nothing to do" }
+        state.toastQueue.enqueue(message: msg)
+        if !errors.isEmpty { state.alertQueue.enqueue(title: "Some Branches Were Not Deleted", message: errors.joined(separator: "\n")) }
+        onDone()
+        dismiss()
+    }
+}
+
+// MARK: - Small sheets
+
+struct AddRemoteSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let path: String
+    let onDone: () -> Void
+    @State private var name = ""
+    @State private var url = ""
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Add Remote").font(.headline)
+            FormField(label: "Name") { TextField("upstream", text: $name).textFieldStyle(.roundedBorder) }
+            FormField(label: "URL") { TextField("git@github.com:org/repo.git", text: $url).textFieldStyle(.roundedBorder) }
+            if let error { Text(error).font(.caption).foregroundColor(.red) }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Add") {
+                    Task {
+                        do {
+                            _ = try await GitService.check(path, ["remote", "add", "--", name.trimmingCharacters(in: .whitespaces), url.trimmingCharacters(in: .whitespaces)])
+                            onDone(); dismiss()
+                        } catch { self.error = error.localizedDescription }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || url.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
     }
 }
 
@@ -229,7 +434,7 @@ struct ProtectedPatternsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Protected in every repository").font(.headline)
-            Text("One per line. `release/*` covers every branch under release/. These can't be selected or deleted here. Lock a branch in a repository to protect it there only.")
+            Text("One per line. `release/*` covers every branch under release/. These are never deleted here. Use Protect on a branch to protect it in one repository only.")
                 .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             CodeEditor(text: $text, highlighter: { _ in })
                 .frame(height: 160)

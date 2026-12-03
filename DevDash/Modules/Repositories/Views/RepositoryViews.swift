@@ -18,7 +18,7 @@ struct RepositoryDetailView: View {
     private var manager: RepositoryManager { state.manager }
 
     enum RepoTab: String, CaseIterable, Identifiable {
-        case overview = "Overview", branches = "Branches", graph = "Graph", remotes = "Remotes", storage = "Storage"
+        case overview = "Overview", branches = "Branches", graph = "Graph", storage = "Storage"
         var id: String { rawValue }
     }
 
@@ -28,7 +28,7 @@ struct RepositoryDetailView: View {
                 header
                 if repo.isCloned {
                     Picker("", selection: $tab) { ForEach(RepoTab.allCases) { Text($0.rawValue).tag($0) } }
-                        .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 520)
+                        .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
             }
             .padding(.horizontal, 24)
@@ -39,7 +39,6 @@ struct RepositoryDetailView: View {
             case .overview: overview
             case .branches: RepoBranchesView(repo: repo)
             case .graph: RepoGraphView(repo: repo)
-            case .remotes: RepoRemotesView(repo: repo)
             case .storage: RepoStorageView(repo: repo)
             }
         }
