@@ -77,7 +77,7 @@ final class ScriptLibrary: ObservableObject {
         p.waitUntilExit()
         guard p.terminationStatus != 0 else { return nil }
         let msg = String(decoding: out, as: UTF8.self)
-            .replacingOccurrences(of: "bash: ", with: "")
+            .replacingOccurrences(of: #"(?m)^\S*bash: "#, with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return msg.isEmpty ? "bash could not read the script." : msg
     }
