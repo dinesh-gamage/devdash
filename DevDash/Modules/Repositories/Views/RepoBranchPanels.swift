@@ -876,20 +876,21 @@ struct FetchPanel: View {
             InfoBox {
                 ForEach(Array(remoteList.enumerated()), id: \.offset) { n, rm in
                     if n > 0 { Divider() }
+                    let on = picked.contains(rm.name)
                     HStack(spacing: 10) {
-                        Toggle(isOn: Binding(get: { picked.contains(rm.name) },
-                                             set: { if $0 { picked.insert(rm.name) } else { picked.remove(rm.name) } })) {
-                            Text(rm.name).font(.callout.weight(.medium))
-                        }
-                        .toggleStyle(.checkbox)
+                        Image(systemName: on ? "checkmark.square.fill" : "square")
+                            .font(.body).foregroundColor(on ? .accentColor : .secondary)
+                        Text(rm.name).font(.callout.weight(.medium))
                         Spacer(minLength: 12)
-                        if VPN.needsVPN(rm.fetchURL) { ChipRow(chips: [("VPN", .secondary)]) }
                         Text(URL(string: rm.fetchURL)?.path ?? rm.fetchURL)
                             .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
                             .lineLimit(1).truncationMode(.head)
+                        if VPN.needsVPN(rm.fetchURL) { ChipRow(chips: [("VPN", .secondary)]) }
                     }
                     .padding(.horizontal, 14)
                     .frame(minHeight: 40)
+                    .contentShape(Rectangle())
+                    .onTapGesture { if on { picked.remove(rm.name) } else { picked.insert(rm.name) } }
                 }
             }
             Text("Branches deleted on a remote are removed here too.").font(.caption).foregroundColor(.secondary)
@@ -910,7 +911,7 @@ struct FetchPanel: View {
             TaskStatusView(state: task)
             OutputLog(text: log)
         }
-        .onAppear { picked = Set(remotes) }
+        .task(id: remotes) { if picked.isEmpty { picked = Set(remotes) } }
     }
 }
 
