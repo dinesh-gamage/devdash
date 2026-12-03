@@ -82,7 +82,7 @@ struct RepoBranchesView: View {
         let merged = localAll.filter { group(of: $0) == .merged }.count
         let prot = localAll.filter { group(of: $0) == .protected }.count
         let current = items.first(where: \.isCurrent)?.name
-        return HStack(alignment: .top, spacing: 24) {
+        let summary = SwiftUI.Group {
             VStack(alignment: .leading, spacing: 8) {
                 Text("\(localAll.count) local branch\(localAll.count == 1 ? "" : "es")").font(.title3.weight(.semibold))
                 ChipRow(chips: [
@@ -99,9 +99,22 @@ struct RepoBranchesView: View {
                 }
                 .font(.callout).foregroundColor(.secondary)
             }
-            .frame(minHeight: 64, alignment: .top)
-            Spacer(minLength: 16)
-            HStack(spacing: 10) {
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 24) {
+                summary.fixedSize()
+                Spacer(minLength: 16)
+                HStack(spacing: 10) { headerTiles }
+            }
+            VStack(alignment: .leading, spacing: 18) {
+                summary
+                FlowLayout(spacing: 10) { headerTiles }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var headerTiles: some View {
                 task("New Branch", "plus", .newBranch(all.first(where: \.isCurrent)?.name ?? base ?? "HEAD"))
                 task("Pull", "arrow.down", .pull)
                 task("Push", "arrow.up", .push)
@@ -109,8 +122,6 @@ struct RepoBranchesView: View {
                 task("Tidy Up", "sparkles", .tidy)
                 task("Remotes", "network", .remotes)
                 task("Protected", "lock", .protected)
-            }
-        }
     }
 
     private func task(_ title: String, _ icon: String, _ p: BranchPanel) -> some View {

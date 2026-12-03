@@ -101,13 +101,22 @@ struct RepositoryDetailView: View {
         HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 30) {
-                    HStack(alignment: .top, spacing: 24) {
-                        if repo.isCloned, let status { summary(status) }
-                        Spacer(minLength: 16)
-                        if repo.isCloned { quickActions } else if !repo.origin.isEmpty {
-                            Button { cloneInto() } label: { Label("Clone…", systemImage: "square.and.arrow.down") }
-                                .buttonStyle(.borderedProminent)
+                    if repo.isCloned {
+                        // Side by side when there is room; else the tiles go below and wrap.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 24) {
+                                if let status { summary(status).fixedSize() }
+                                Spacer(minLength: 16)
+                                HStack(spacing: 10) { quickActions }
+                            }
+                            VStack(alignment: .leading, spacing: 18) {
+                                if let status { summary(status) }
+                                FlowLayout(spacing: 10) { quickActions }
+                            }
                         }
+                    } else if !repo.origin.isEmpty {
+                        Button { cloneInto() } label: { Label("Clone…", systemImage: "square.and.arrow.down") }
+                            .buttonStyle(.borderedProminent)
                     }
                     if ovTask != .idle { TaskStatusView(state: ovTask) }
                     detailsList
@@ -149,9 +158,9 @@ struct RepositoryDetailView: View {
         .frame(minHeight: 64, alignment: .top)
     }
 
+    @ViewBuilder
     private var quickActions: some View {
         let path = repo.path ?? ""
-        return HStack(spacing: 10) {
                 tile("VS Code", "chevron.left.forwardslash.chevron.right") { openInVSCode([VSCode.target(for: repo) ?? path]) }
                 tile("Finder", "folder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
                 tile("Terminal", "terminal") { terminal("cd \(ShellCommand.quote(path))") }
@@ -160,7 +169,6 @@ struct RepositoryDetailView: View {
                     tile("Push", "arrow.up", on: ovPanel == .push) { openPanel(.push) }
                     tile("Fetch", "arrow.down.circle", on: ovPanel == .fetch) { openPanel(.fetch) }
                 }
-        }
     }
 
     private func tile(_ title: String, _ icon: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
