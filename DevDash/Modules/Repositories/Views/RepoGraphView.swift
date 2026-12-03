@@ -72,8 +72,8 @@ struct RepoGraphView: View {
     @State private var selected: String?
 
     private var path: String { repo.path ?? "" }
-    static let rowHeight: CGFloat = 24
-    static let laneWidth: CGFloat = 14
+    static let rowHeight: CGFloat = 36
+    static let laneWidth: CGFloat = 18
     static let maxDrawnLanes = 24
 
     var body: some View {
@@ -129,7 +129,7 @@ struct RepoGraphView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 14) {
             Button { showPicker.toggle() } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "line.3.horizontal.decrease.circle")
@@ -141,8 +141,14 @@ struct RepoGraphView: View {
                 BranchPicker(branches: branches, picked: $picked) { reload() }
             }
             .fixedSize()
-            Toggle("Local only", isOn: $localOnly).toggleStyle(.checkbox).fixedSize().disabled(!picked.isEmpty)
-                .onChange(of: localOnly) { _, _ in reload() }
+            HStack(spacing: 8) {
+                CheckBox(on: localOnly, size: 18)
+                Text("Local only")
+            }
+            .contentShape(Rectangle())
+            .pointerStyle(.link).onTapGesture { if picked.isEmpty { localOnly.toggle() } }
+            .opacity(picked.isEmpty ? 1 : 0.4)
+            .onChange(of: localOnly) { _, _ in reload() }
             Picker("", selection: $limit) {
                 ForEach([100, 500, 2000, 5000], id: \.self) { Text("\($0) commits").tag($0) }
             }
@@ -188,20 +194,22 @@ private struct CommitRowView: View {
     static let palette: [Color] = [.blue, .orange, .green, .pink, .purple, .teal, .yellow, .red, .mint, .indigo, .cyan, .brown]
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Canvas { ctx, size in draw(ctx, size) }
-                .frame(width: CGFloat(lanes) * RepoGraphView.laneWidth + 6, height: RepoGraphView.rowHeight)
-            ForEach(row.commit.refs.prefix(4), id: \.self) { RefBadge(ref: $0, remotes: remotes) }
+                .frame(width: CGFloat(lanes) * RepoGraphView.laneWidth + 8, height: RepoGraphView.rowHeight)
+            ForEach(row.commit.refs.prefix(compact ? 2 : 4), id: \.self) { RefBadge(ref: $0, remotes: remotes) }
             Text(row.commit.subject).font(.callout).lineLimit(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: 12)
             if !compact {
-                Text(row.commit.author).font(.caption).foregroundColor(.secondary).lineLimit(1).frame(width: 130, alignment: .trailing)
-                Text(row.commit.date, format: .dateTime.day().month().year().hour().minute())
-                    .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 130, alignment: .trailing)
+                Text(row.commit.author).font(.caption).foregroundColor(.secondary).lineLimit(1).frame(width: 140, alignment: .trailing)
+                Text(row.commit.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
+                    .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 90, alignment: .trailing)
+                    .help(row.commit.date.formatted(date: .abbreviated, time: .shortened))
+                Text(row.commit.hash.prefix(8)).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary.opacity(0.7))
+                    .frame(width: 70, alignment: .trailing)
             }
-            Text(row.commit.hash.prefix(8)).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
         }
-        .padding(.trailing, 16)
+        .padding(.leading, 8).padding(.trailing, 20)
         .frame(height: RepoGraphView.rowHeight)
         .background(selected ? Color.accentColor.opacity(0.18) : .clear)
         .opacity(dimmed ? 0.3 : 1)
@@ -226,10 +234,10 @@ private struct CommitRowView: View {
                 let mid = (p1.y + p2.y) / 2
                 path.addCurve(to: p2, control1: CGPoint(x: p1.x, y: mid), control2: CGPoint(x: p2.x, y: mid))
             }
-            ctx.stroke(path, with: .color(color(s.lane)), lineWidth: 1.6)
+            ctx.stroke(path, with: .color(color(s.lane)), lineWidth: 2)
         }
         guard row.col < lanes else { return }
-        let r: CGFloat = 4
+        let r: CGFloat = 5
         let dot = Path(ellipseIn: CGRect(x: x(row.col) - r, y: h / 2 - r, width: r * 2, height: r * 2))
         if row.commit.parents.count > 1 {
             ctx.fill(dot, with: .color(Color(NSColor.windowBackgroundColor)))
@@ -251,10 +259,10 @@ private struct RefBadge: View {
         let isRemote = !isTag && !isHead && text.split(separator: "/").first.map { remotes.contains(String($0)) } == true
         let color: Color = isTag ? .yellow : isHead ? .accentColor : isRemote ? .secondary : .green
         return Text(text)
-            .font(.caption2.weight(.medium))
+            .font(.caption.weight(.medium))
             .lineLimit(1)
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
             .foregroundColor(color == .secondary ? .secondary : color)
     }
 }
@@ -285,27 +293,25 @@ private struct BranchPicker: View {
             .font(.caption)
             Divider()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(shown) { b in
-                        Toggle(isOn: Binding(get: { picked.contains(b.name) }, set: {
-                            if $0 { picked.insert(b.name) } else { picked.remove(b.name) }
+                        let on = picked.contains(b.name)
+                        CheckRow(on: on, toggle: {
+                            if on { picked.remove(b.name) } else { picked.insert(b.name) }
                             onChange()
-                        })) {
-                            HStack(spacing: 6) {
-                                Text(b.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                                if b.isCurrent { Badge("current", variant: .primary) }
-                                if b.isRemote { Text(b.remote ?? "").font(.caption2).foregroundColor(.secondary) }
-                            }
+                        }) {
+                            Text(b.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            if b.isCurrent { ChipRow(chips: [("checked out", .accentColor)]) }
+                            Spacer(minLength: 0)
                         }
-                        .toggleStyle(.checkbox)
                     }
                     if shown.isEmpty { Text("No branch matches").font(.caption).foregroundColor(.secondary) }
                 }
             }
             .frame(height: 320)
         }
-        .padding(12)
-        .frame(width: 380)
+        .padding(14)
+        .frame(width: 440)
     }
 }
 
@@ -333,7 +339,6 @@ private struct CommitPanel: View {
                 ChipRow(chips: [
                     info.isPushed ? ("On a remote", .green) : ("Not pushed", .orange),
                     info.parents.count > 1 ? ("Merge", .purple) : nil,
-                    (String(info.hash.prefix(8)), .secondary),
                 ].compactMap { $0 })
                 ActionTiles {
                     ActionTile("Copy Hash", "number") { copyToPasteboard(info.hash); task = .done("Copied \(info.hash.prefix(8))") }
@@ -347,30 +352,53 @@ private struct CommitPanel: View {
                     }
                 }
                 TaskStatusView(state: task)
+                InfoBox {
+                    infoLine("Hash", String(info.hash.prefix(12)), mono: true)
+                    Divider()
+                    infoLine("Author", info.author)
+                    Divider()
+                    infoLine("Date", info.date.formatted(date: .abbreviated, time: .shortened))
+                    if info.parents.count > 1 { Divider(); infoLine("Parents", "\(info.parents.count) (merge)") }
+                }
                 if info.message.contains("\n") {
-                    Text(info.message).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    FoldBox("Full message") {
+                        Divider()
+                        Text(info.message).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                    }
                 }
-                section("Branches with this commit") {
-                    if info.localBranches.isEmpty && info.remoteBranches.isEmpty { Text("None").font(.callout).foregroundColor(.secondary) }
-                    if !info.localBranches.isEmpty { names("This Mac", info.localBranches) }
-                    if !info.remoteBranches.isEmpty { names("Remotes", info.remoteBranches) }
-                    if !info.tags.isEmpty { names("Tags", info.tags) }
+                let branchCount = info.localBranches.count + info.remoteBranches.count + info.tags.count
+                FoldBox("Branches with this commit", count: branchCount) {
+                    if branchCount == 0 { Divider(); Text("None").foregroundColor(.secondary).padding(14) }
+                    if !info.localBranches.isEmpty { Divider(); names("This Mac", info.localBranches) }
+                    if !info.remoteBranches.isEmpty { Divider(); names("Remotes", info.remoteBranches) }
+                    if !info.tags.isEmpty { Divider(); names("Tags", info.tags) }
                 }
-                section("\(info.files.count) file\(info.files.count == 1 ? "" : "s") changed" + (info.parents.count > 1 ? " (against the first parent)" : "")) {
+                FoldBox(info.parents.count > 1 ? "Files changed (vs first parent)" : "Files changed", count: info.files.count, startOpen: true) {
                     ForEach(info.files, id: \.path) { f in
+                        Divider()
                         VStack(alignment: .leading, spacing: 0) {
-                            HStack(spacing: 8) {
-                                Text(f.code).font(.caption.monospaced().weight(.bold)).foregroundColor(color(f.code)).frame(width: 14)
-                                Text(f.path).font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.head)
-                                Spacer()
-                                Image(systemName: openFile == f.path ? "chevron.down" : "chevron.right").font(.caption2).foregroundColor(.secondary)
+                            HStack(spacing: 10) {
+                                Text(f.code).font(.caption.monospaced().weight(.bold)).foregroundColor(color(f.code))
+                                    .frame(width: 18, height: 18)
+                                    .background(color(f.code).opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text((f.path as NSString).lastPathComponent).font(.callout).lineLimit(1).truncationMode(.middle)
+                                    let dir = (f.path as NSString).deletingLastPathComponent
+                                    if !dir.isEmpty {
+                                        Text(dir).font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.head)
+                                    }
+                                }
+                                Spacer(minLength: 8)
+                                Image(systemName: "chevron.right").font(.caption2).foregroundColor(.secondary)
+                                    .rotationEffect(.degrees(openFile == f.path ? 90 : 0))
                             }
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 14).padding(.vertical, 8)
                             .contentShape(Rectangle())
                             .pointerStyle(.link).onTapGesture { toggle(f.path) }
                             if openFile == f.path {
-                                DiffText(text: diff).frame(height: 260)
-                                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
+                                DiffText(text: diff).frame(height: 280)
+                                    .background(.quaternary.opacity(0.3))
                             }
                         }
                     }
@@ -390,19 +418,20 @@ private struct CommitPanel: View {
 
     private func firstLine(_ s: String) -> String { s.components(separatedBy: "\n").first ?? s }
 
-    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption.weight(.semibold)).foregroundColor(.secondary)
-            content()
-        }
-    }
-
     private func names(_ label: String, _ list: [String]) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label).font(.caption).foregroundColor(.secondary).frame(width: 64, alignment: .leading)
-            Text(list.prefix(12).joined(separator: ", ") + (list.count > 12 ? " and \(list.count - 12) more" : ""))
-                .font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+            FlowLayout(spacing: 6) {
+                ForEach(list.prefix(20), id: \.self) { n in
+                    Text(n).font(.system(.caption, design: .monospaced))
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 5))
+                }
+                if list.count > 20 { Text("+\(list.count - 20) more").font(.caption).foregroundColor(.secondary) }
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
     }
 
     private func color(_ code: String) -> Color {

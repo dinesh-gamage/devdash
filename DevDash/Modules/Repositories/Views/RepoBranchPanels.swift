@@ -456,6 +456,35 @@ struct PanelSection<Content: View>: View {
     }
 }
 
+/// An InfoBox with a header row that folds its content. Put a Divider before each content row.
+struct FoldBox<Content: View>: View {
+    let title: String
+    var count: Int?
+    @ViewBuilder let content: () -> Content
+    @State private var open: Bool
+
+    init(_ title: String, count: Int? = nil, startOpen: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.count = count; self.content = content
+        _open = State(initialValue: startOpen)
+    }
+
+    var body: some View {
+        InfoBox {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                Text(title).font(.callout.weight(.medium))
+                if let count { Text("\(count)").font(.caption).foregroundColor(.secondary) }
+                Spacer()
+            }
+            .padding(.horizontal, 14).frame(minHeight: 42)
+            .contentShape(Rectangle())
+            .pointerStyle(.link).onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } }
+            if open { content() }
+        }
+    }
+}
+
 /// A short coloured message: warning by default.
 struct Notice: View {
     let text: String
