@@ -2,271 +2,188 @@
 //  CategoryDetailView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-23.
+//  Right side panel with the items of one category: search, sort, select and clean up.
 //
 
 import SwiftUI
-
-// MARK: - File Tree Row
-
-struct FileTreeRow: View {
-    let node: FileTreeNode
-    @ObservedObject var manager: CleanupManager
-
-    // Calculate selection state from manager
-    private var isSelected: Bool {
-        if let item = node.item {
-            return manager.isItemSelected(id: item.id)
-        } else {
-            // Directory: selected if all descendant files are selected
-            let descendantItems = node.allDescendantItems
-            guard !descendantItems.isEmpty else { return false }
-            return descendantItems.allSatisfy { manager.isItemSelected(id: $0.id) }
-        }
-    }
-
-    private var isPartiallySelected: Bool {
-        guard node.isDirectory else { return false }
-        let descendantItems = node.allDescendantItems
-        guard !descendantItems.isEmpty else { return false }
-        let selectedCount = descendantItems.filter { manager.isItemSelected(id: $0.id) }.count
-        return selectedCount > 0 && selectedCount < descendantItems.count
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            // Checkbox for both files and directories
-            Toggle("", isOn: Binding(
-                get: { isSelected },
-                set: { _ in
-                    toggleNode()
-                }
-            ))
-            .toggleStyle(.checkbox)
-            .labelsHidden()
-            .buttonStyle(.plain)
-            .opacity(isPartiallySelected ? 0.5 : 1.0)
-            .onTapGesture {} // Prevent tap from propagating to list row
-
-            // Icon
-            Image(systemName: node.isDirectory ? "folder.fill" : "doc.fill")
-                .foregroundColor(node.isDirectory ? .blue : .secondary.opacity(0.7))
-                .imageScale(.small)
-
-            // Name
-            Text(node.name)
-                .font(.body)
-                .foregroundColor(.primary)
-
-            Spacer()
-
-            // Size
-            Text(node.formattedSize)
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .monospacedDigit()
-                .frame(width: 80, alignment: .trailing)
-
-            // Modified date
-            if let modDate = node.modifiedDate {
-                RelativeTimeText(date: modDate)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
-                    .frame(width: 100, alignment: .trailing)
-            } else if node.isDirectory {
-                Text("")
-                    .font(.caption)
-                    .frame(width: 100, alignment: .trailing)
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    // Toggle selection for both files and directories
-    private func toggleNode() {
-        if let item = node.item {
-            // Toggle individual file
-            manager.toggleItemSelection(id: item.id)
-        } else {
-            // Toggle all descendant files in directory
-            let descendantItems = node.allDescendantItems
-            let allSelected = descendantItems.allSatisfy { manager.isItemSelected(id: $0.id) }
-
-            for item in descendantItems {
-                if allSelected {
-                    // Deselect all
-                    if manager.isItemSelected(id: item.id) {
-                        manager.toggleItemSelection(id: item.id)
-                    }
-                } else {
-                    // Select all
-                    if !manager.isItemSelected(id: item.id) {
-                        manager.toggleItemSelection(id: item.id)
-                    }
-                }
-            }
-        }
-    }
-}
+import AppKit
 
 struct CategoryDetailView: View {
     let category: CleanupCategory
     @ObservedObject var manager: CleanupManager
-    let onBack: () -> Void
+    let close: () -> Void
     let onCleanUp: () -> Void
 
-    @State private var showingDeleteConfirmation = false
-    @State private var showingFinalDeleteConfirmation = false
-    @ObservedObject private var settingsManager = StorageScanSettingsManager.shared
+    enum Sort: String, CaseIterable { case size = "Size", name = "Name" }
 
-    // Cache tree to prevent rebuilding on every selection change
-    @State private var treeNodes: [FileTreeNode] = []
+    @State private var search = ""
+    @State private var sort: Sort = .size
+    @State private var focus: Int?
 
-    var categoryItems: [CleanupItem] {
-        manager.items(for: category)
-    }
+    private var allItems: [CleanupItem] { manager.items(for: category) }
 
-    var selectedItemsInCategory: [CleanupItem] {
-        manager.getSelectedItems(in: category)
-    }
-
-    var totalSelectedSize: Int64 {
-        selectedItemsInCategory.reduce(0) { $0 + $1.size }
+    private func visibleItems() -> [CleanupItem] {
+        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let matched = q.isEmpty ? allItems : allItems.filter {
+            $0.name.lowercased().contains(q) || $0.path.path.lowercased().contains(q)
+        }
+        switch sort {
+        case .size: return matched.sorted { $0.size > $1.size }
+        case .name: return matched.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header with back button and select all
-            ModuleDetailHeader(
-                title: category.name,
-                onBack: onBack,
-                actionButtons: {
-                    // Select All toggle
-                    Button(action: {
-                        let allSelected = selectedItemsInCategory.count == categoryItems.count
-                        manager.toggleCategory(category, selected: !allSelected)
-                    }) {
-                        HStack(spacing: 6) {
-                            Image(systemName: selectedItemsInCategory.count == categoryItems.count && categoryItems.count > 0 ? "checkmark.square.fill" : "square")
-                                .foregroundColor(selectedItemsInCategory.count == categoryItems.count && categoryItems.count > 0 ? .mint : .secondary)
-                            Text("Select All")
-                                .font(.caption)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-            )
-            .background(Color.secondary.opacity(0.05))
+        let items = visibleItems()
+        let all = allItems
+        let selectedHere = all.filter { manager.selectedItemIds.contains($0.id) }
+        let selectedVisible = items.filter { manager.selectedItemIds.contains($0.id) }
+        let selectedSize = selectedVisible.reduce(0) { $0 + $1.size }
 
+        VStack(alignment: .leading, spacing: 0) {
+            header
             Divider()
-
-            // Content: Hierarchical tree view
-            List(treeNodes, id: \.id, children: \.children) { node in
-                FileTreeRow(node: node, manager: manager)
-            }
-            .listStyle(.inset(alternatesRowBackgrounds: true))
-            .onAppear {
-                // Build tree on first appearance
-                if treeNodes.isEmpty {
-                    treeNodes = FileTreeNode.buildTree(from: categoryItems, selectedIds: manager.selectedItemIds)
+            VStack(alignment: .leading, spacing: 14) {
+                ChipRow(chips: [
+                    ("\(all.count) items", .secondary),
+                    (formatBytes(all.reduce(0) { $0 + $1.size }), .secondary),
+                    selectedHere.isEmpty ? nil : ("\(selectedHere.count) selected", .blue),
+                    safetyChip(category.safetyLevel),
+                ].compactMap { $0 })
+                HStack(spacing: 10) {
+                    SearchBox(text: $search, prompt: "Search names and paths", shortcut: true,
+                              onMove: { move($0, count: items.count) },
+                              onSubmit: { toggleFocused(items) },
+                              onEscape: close)
+                    Picker(selection: $sort) {
+                        ForEach(Sort.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    } label: { EmptyView() }
+                    .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    .tip("Sort by")
                 }
-            }
-            .onChange(of: categoryItems.count) {
-                // Rebuild tree only when items change, not on selection changes
-                treeNodes = FileTreeNode.buildTree(from: categoryItems, selectedIds: manager.selectedItemIds)
-            }
-
-            Divider()
-
-            // Bottom bar with selection info and clean button
-            HStack(spacing: 20) {
-                // Selection info
-                HStack(spacing: 12) {
-                    Text("\(selectedItemsInCategory.count) items selected")
-                        .font(.body)
-                        .foregroundColor(.primary)
-
-                    Text(ByteCountFormatter.string(fromByteCount: totalSelectedSize, countStyle: .file))
-                        .font(.body)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.mint)
-                }
-
-                Spacer()
-
-                // Clean Up button
-                VariantButton(
-                    "Clean Up",
-                    icon: "trash",
-                    variant: .danger,
-                    isLoading: manager.isProcessing
-                ) {
-                    showingDeleteConfirmation = true
-                }
-                .disabled(selectedItemsInCategory.isEmpty || manager.isProcessing)
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .background(Color.secondary.opacity(0.05))
-        }
-        .alert("Delete Selected Files?", isPresented: $showingDeleteConfirmation) {
-            Button(actionButtonText, role: .destructive) {
-                showingFinalDeleteConfirmation = true
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Are you sure you want to \(actionVerb) \(selectedItemsInCategory.count) selected items?")
-        }
-        .alert("Final Confirmation", isPresented: $showingFinalDeleteConfirmation) {
-            Button(actionButtonText, role: .destructive) {
-                onCleanUp()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(confirmationMessage)
-        }
-        .overlay {
-            // Deletion progress overlay
-            if manager.showingDeletionProgress {
-                ZStack {
-                    Color.black.opacity(0.4)
-                        .ignoresSafeArea()
-
-                    DeletionProgressView(
-                        items: manager.deletionItems,
-                        onClose: {
-                            manager.showingDeletionProgress = false
-                        },
-                        onCancel: manager.isProcessing ? {
-                            manager.cancelDeletion()
-                        } : nil
+                InfoBox {
+                    SelectAllRow(
+                        selected: selectedVisible.count,
+                        total: items.count,
+                        selectedSize: selectedSize,
+                        allLabel: search.isEmpty ? "Select all" : "Select all matches",
+                        selectAll: { manager.selectedItemIds.formUnion(items.map(\.id)) },
+                        selectNone: { manager.selectedItemIds.subtract(items.map(\.id)) }
                     )
                 }
             }
+            .padding(.horizontal, 22).padding(.vertical, 16)
+            Divider()
+            list(items)
+            Divider()
+            footer(selectedCount: manager.selectedItemsCount, selectedSize: manager.selectedItemsSize)
         }
+        .background(Color(NSColor.windowBackgroundColor).opacity(0.4))
+        .onChange(of: search) { focus = nil }
+        .onChange(of: sort) { focus = nil }
+        .onChange(of: category) { search = ""; focus = nil }
     }
 
-    // MARK: - Computed Properties for Messages
+    // MARK: Parts
 
-    private var actionVerb: String {
-        settingsManager.settings.deletionMode == .moveToTrash ? "move to trash" : "permanently delete"
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: category.icon)
+                .font(.title3).foregroundColor(.blue)
+                .frame(width: 38, height: 38)
+                .background(Color.blue.opacity(0.15), in: RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(category.name).font(.headline)
+                Text(category.description).font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).tip("Close")
+        }
+        .padding(.horizontal, 22).padding(.vertical, 18)
     }
 
-    private var actionButtonText: String {
-        // SAFETY: Always showing "Move to Trash" for now
-        "Move to Trash"
-    }
-
-    private var confirmationMessage: String {
-        let sizeStr = ByteCountFormatter.string(fromByteCount: totalSelectedSize, countStyle: .file)
-        let itemCount = selectedItemsInCategory.count
-
-        // SAFETY: Always moving to trash for now, show appropriate message
-        if settingsManager.settings.deletionMode == .moveToTrash {
-            return "This will move \(sizeStr) (\(itemCount) items) to Trash. You can recover these files from Trash if needed."
+    @ViewBuilder
+    private func list(_ items: [CleanupItem]) -> some View {
+        if items.isEmpty {
+            Text(allItems.isEmpty ? "Nothing left in this category." : "No items match the search.")
+                .font(.callout).foregroundColor(.secondary)
+                .padding(.horizontal, 22).padding(.vertical, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            // Even though we're moving to trash, show what the setting says but clarify safety
-            return "This will move \(sizeStr) (\(itemCount) items) to Trash for safety. (Permanent deletion is disabled until app validation is complete.)"
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                            if i > 0 { Divider().padding(.leading, 54) }
+                            itemRow(item, focused: focus == i).id(item.id)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listKeys(move: { move($0, count: items.count) },
+                          escape: close,
+                          space: { toggleFocused(items) })
+                .onChange(of: focus) {
+                    if let f = focus, f < items.count { proxy.scrollTo(items[f].id) }
+                }
+            }
         }
+    }
+
+    private func itemRow(_ item: CleanupItem, focused: Bool) -> some View {
+        let on = manager.isItemSelected(id: item.id)
+        return HStack(spacing: 12) {
+            CheckBox(on: on)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.callout).lineLimit(1).truncationMode(.middle)
+                Text(shortPath(item.path.deletingLastPathComponent().path))
+                    .font(.caption).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(verbatim: item.formattedSize).font(.callout).monospacedDigit()
+                if let date = item.modifiedDate {
+                    RelativeTimeText(date: date).font(.caption).foregroundColor(.secondary)
+                }
+            }
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([item.path])
+            } label: { Image(systemName: "folder") }
+                .buttonStyle(.plain).foregroundColor(.secondary).pointerStyle(.link).tip("Show in Finder")
+        }
+        .padding(.horizontal, 22).padding(.vertical, 6)
+        .frame(minHeight: 46)
+        .background(focused ? Color.primary.opacity(0.06) : .clear)
+        .contentShape(Rectangle())
+        .pointerStyle(.link)
+        .onTapGesture { manager.selectedItemIds.formSymmetricDifference([item.id]) }
+    }
+
+    private func footer(selectedCount: Int, selectedSize: Int64) -> some View {
+        HStack(spacing: 12) {
+            if selectedCount == 0 {
+                Text("Nothing selected").font(.callout).foregroundColor(.secondary)
+            } else {
+                Text("\(selectedCount) selected in all categories").font(.callout)
+                Text(verbatim: formatBytes(selectedSize)).font(.callout.weight(.semibold))
+            }
+            Spacer(minLength: 12)
+            Button(role: .destructive, action: onCleanUp) { Label("Clean Up", systemImage: "trash") }
+                .buttonStyle(.borderedProminent).tint(.red)
+                .disabled(selectedCount == 0 || manager.isProcessing)
+        }
+        .padding(.horizontal, 22).padding(.vertical, 14)
+    }
+
+    // MARK: Keys
+
+    private func move(_ by: Int, count: Int) {
+        focus = stepIndex(focus, by: by, count: count)
+    }
+
+    private func toggleFocused(_ items: [CleanupItem]) {
+        guard let f = focus, f < items.count else { return }
+        manager.selectedItemIds.formSymmetricDifference([items[f].id])
     }
 }

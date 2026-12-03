@@ -30,126 +30,76 @@ struct DeletionItemInfo: Identifiable, Equatable {
 
 // MARK: - Deletion Progress View
 
+/// Inline progress and result of a cleanup. Sits on the page, not over it.
 struct DeletionProgressView: View {
     let items: [DeletionItemInfo]
+    /// False once the cleanup loop has ended (finished or stopped).
+    var isRunning = true
     let onClose: () -> Void
     let onCancel: (() -> Void)?
 
-    private var allCompleted: Bool {
-        items.allSatisfy { item in
-            if case .completed = item.status {
-                return true
-            }
-            if case .failed = item.status {
-                return true
-            }
-            return false
-        }
+    private var finished: Int {
+        items.filter { if case .completed = $0.status { return true }; if case .failed = $0.status { return true }; return false }.count
     }
 
-    private var totalDeleted: Int {
-        items.filter { item in
-            if case .completed = item.status {
-                return true
-            }
-            return false
-        }.count
+    private var deleted: [DeletionItemInfo] {
+        items.filter { if case .completed = $0.status { return true }; return false }
     }
 
-    private var totalFailed: Int {
-        items.filter { item in
-            if case .failed = item.status {
-                return true
-            }
-            return false
-        }.count
+    private var failed: [(DeletionItemInfo, String)] {
+        items.compactMap { if case .failed(let e) = $0.status { return ($0, e) }; return nil }
     }
 
-    private var totalSize: Int64 {
-        items.filter { item in
-            if case .completed = item.status {
-                return true
-            }
-            return false
-        }.reduce(0) { $0 + $1.size }
-    }
+    private var allCompleted: Bool { finished == items.count || !isRunning }
 
-    private var progress: Double {
-        guard items.count > 0 else { return 0 }
-        return Double(totalDeleted + totalFailed) / Double(items.count)
-    }
+    private var freed: Int64 { deleted.reduce(0) { $0 + $1.size } }
 
     var body: some View {
-        VStack(spacing: 16) {
-            // Title
-            Text(allCompleted ? "Cleanup Complete" : "Cleaning Up...")
-                .font(.headline)
-                .foregroundColor(.primary)
-
-            // Progress bar (hide when complete)
-            if !allCompleted {
-                ProgressView(value: progress, total: 1.0)
-                    .progressViewStyle(.linear)
-            }
-
-            // Status text
-            if allCompleted {
-                VStack(spacing: 6) {
-                    Text("Deleted \(totalDeleted) of \(items.count) items")
-                        .font(.body)
-                        .foregroundColor(.secondary)
-
-                    HStack(spacing: 8) {
-                        if totalSize > 0 {
-                            Text(ByteCountFormatter.string(fromByteCount: totalSize, countStyle: .file) + " freed")
-                                .font(.caption)
-                                .foregroundColor(.green)
-                        }
-
-                        if totalFailed > 0 {
-                            Text("(\(totalFailed) failed)")
-                                .font(.caption)
-                                .foregroundColor(.red)
-                        }
-                    }
+        InfoBox {
+            HStack(spacing: 10) {
+                if !allCompleted {
+                    ProgressView().controlSize(.small)
+                    Text("Moving to Trash").font(.callout.weight(.medium))
+                    Text("\(finished) of \(items.count) items").font(.callout).foregroundColor(.secondary)
+                } else {
+                    Image(systemName: failed.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .foregroundColor(failed.isEmpty ? .green : .orange)
+                    Text("Moved \(deleted.count) of \(items.count) items to Trash").font(.callout.weight(.medium))
+                    ChipRow(chips: [
+                        freed > 0 ? (formatBytes(freed) + " freed", Color.green) : nil,
+                        failed.isEmpty ? nil : ("\(failed.count) failed", Color.red),
+                    ].compactMap { $0 })
                 }
-            } else {
-                Text("\(totalDeleted) of \(items.count) items")
-                    .font(.body)
-                    .foregroundColor(.secondary)
+                Spacer(minLength: 12)
+                if !allCompleted, let onCancel {
+                    Button("Stop") { onCancel() }
+                } else if allCompleted {
+                    Button("Dismiss", action: onClose)
+                }
             }
-
-            // Buttons
-            HStack(spacing: 8) {
-                if allCompleted {
-                    VariantButton(
-                        "Done",
-                        icon: "checkmark.circle",
-                        variant: .primary
-                    ) {
-                        onClose()
+            .controlSize(.regular)
+            .padding(.horizontal, 14).frame(minHeight: 46)
+            if !allCompleted {
+                ProgressView(value: Double(finished), total: Double(max(items.count, 1)))
+                    .progressViewStyle(.linear)
+                    .padding(.horizontal, 14).padding(.bottom, 12)
+            }
+            if allCompleted {
+                ForEach(failed.prefix(20), id: \.0.id) { item, error in
+                    Divider()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name).font(.callout).lineLimit(1)
+                        Text(error).font(.caption).foregroundColor(.red).lineLimit(2)
                     }
-                } else if let cancel = onCancel {
-                    VariantButton(
-                        "Cancel",
-                        icon: "xmark.circle",
-                        variant: .danger
-                    ) {
-                        cancel()
-                        onClose()
-                    }
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .frame(minHeight: 40, alignment: .leading)
+                }
+                if failed.count > 20 {
+                    Divider()
+                    Text("\(failed.count - 20) more failed").font(.caption).foregroundColor(.secondary)
+                        .padding(.horizontal, 14).frame(minHeight: 36)
                 }
             }
         }
-        .padding(16)
-        .frame(width: 300)
-        .background(Color(NSColor.controlBackgroundColor).opacity(0.95))
-        .cornerRadius(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(Color.primary.opacity(0.1), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.2), radius: 10, x: 0, y: 4)
     }
 }
-

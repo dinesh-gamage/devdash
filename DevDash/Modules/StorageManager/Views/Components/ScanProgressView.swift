@@ -2,116 +2,96 @@
 //  ScanProgressView.swift
 //  DevDash
 //
-//  Created by Dinesh Gamage on 2026-02-23.
+//  One progress line while a scan runs. The places being scanned are folded below it.
 //
 
 import SwiftUI
 
 struct ScanProgressView: View {
     let message: String
-    let currentPath: String?
+    let currentCategory: String?
     let locationInfos: [LocationScanInfo]
 
+    private var done: Int {
+        locationInfos.filter { if case .completed = $0.status { return true }; return false }.count
+    }
+
+    private var current: String? {
+        for info in locationInfos { if case .scanning = info.status { return info.name } }
+        return nil
+    }
+
     var body: some View {
-        // Compact location list
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(locationInfos) { locationInfo in
-                    LocationScanRow(locationInfo: locationInfo)
-                    Divider()
+        VStack(alignment: .leading, spacing: 10) {
+            InfoBox {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(currentCategory.map { "Scanning \($0)" } ?? message).font(.callout.weight(.medium)).lineLimit(1)
+                    if let current { Text("in \(current)").font(.callout).foregroundColor(.secondary).lineLimit(1) }
+                    Spacer(minLength: 12)
+                    if !locationInfos.isEmpty {
+                        Text("\(done) of \(locationInfos.count) places done").font(.caption).foregroundColor(.secondary)
+                    }
+                }
+                .padding(.horizontal, 14).frame(minHeight: 44)
+                if !locationInfos.isEmpty {
+                    ProgressView(value: Double(done), total: Double(locationInfos.count))
+                        .progressViewStyle(.linear)
+                        .padding(.horizontal, 14).padding(.bottom, 12)
+                }
+            }
+            if !locationInfos.isEmpty {
+                FoldBox("Places", count: locationInfos.count, summary: current, icon: "folder") {
+                    ForEach(locationInfos) { info in
+                        Divider()
+                        LocationScanRow(locationInfo: info)
+                    }
                 }
             }
         }
     }
 }
 
-// MARK: - Location Scan Row (Compact)
+// MARK: - Location Scan Row
 
 struct LocationScanRow: View {
     let locationInfo: LocationScanInfo
 
     var body: some View {
         HStack(spacing: 12) {
-            // Status indicator (circle or spinner or checkmark)
-            statusIndicator
-                .frame(width: 20)
-
-            // Location name and status message
-            VStack(alignment: .leading, spacing: 4) {
-                Text(locationInfo.name)
-                    .font(.body)
-                    .fontWeight(.medium)
-                    .foregroundColor(textColor)
-
-                // Status message below name
-                Text(statusMessage)
-                    .font(.caption)
-                    .foregroundColor(textColor.opacity(0.8))
+            statusIndicator.frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(locationInfo.name).font(.callout)
+                Text(shortPath(locationInfo.path)).font(.caption).foregroundColor(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
             }
-
-            Spacer()
+            Spacer(minLength: 12)
+            Text(statusMessage).font(.callout).foregroundColor(.secondary).lineLimit(1)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(backgroundColor)
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(minHeight: 44)
     }
 
     @ViewBuilder
     private var statusIndicator: some View {
         switch locationInfo.status {
         case .pending:
-            Circle()
-                .fill(Color.gray)
-                .frame(width: 8, height: 8)
-
+            Circle().fill(Color.secondary.opacity(0.5)).frame(width: 7, height: 7)
         case .scanning:
-            ProgressView()
-                .scaleEffect(0.7)
-
+            ProgressView().controlSize(.small)
         case .completed:
-            Image(systemName: "checkmark.circle.fill")
-                .foregroundColor(.green)
-                .font(.body)
+            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
         }
     }
 
     private var statusMessage: String {
         switch locationInfo.status {
         case .pending:
-            return "Waiting..."
-
+            return "Waiting"
         case .scanning(let currentCategory):
-            return "Scanning for \(currentCategory)..."
-
+            return currentCategory
         case .completed(let filesFound, let sizeFound):
-            if filesFound > 0 {
-                let sizeStr = ByteCountFormatter.string(fromByteCount: sizeFound, countStyle: .file)
-                return "\(filesFound) files found (\(sizeStr))"
-            } else {
-                return "No files found"
-            }
-        }
-    }
-
-    private var textColor: Color {
-        switch locationInfo.status {
-        case .pending:
-            return .secondary
-        case .scanning:
-            return .blue
-        case .completed:
-            return .green
-        }
-    }
-
-    private var backgroundColor: Color {
-        switch locationInfo.status {
-        case .pending:
-            return Color.clear
-        case .scanning:
-            return Color.blue.opacity(0.05)
-        case .completed:
-            return Color.green.opacity(0.05)
+            return filesFound > 0 ? "\(filesFound) files · \(formatBytes(sizeFound))" : "Nothing found"
         }
     }
 }

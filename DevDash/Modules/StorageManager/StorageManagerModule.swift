@@ -13,7 +13,7 @@ struct StorageManagerModule: DevDashModule {
     let name = "Storage Manager"
     let icon = "internaldrive"
     let description = "Clean junk files and reclaim disk space"
-    let accentColor = Color.mint
+    let accentColor = Color.blue
 
     func makeSidebarView() -> AnyView {
         AnyView(StorageManagerSidebarView())
@@ -47,6 +47,8 @@ class StorageManagerState: ObservableObject {
     @Published var showingCategoryCleanConfirmation = false
     @Published var categoryToClean: CleanupCategory?
     @Published var isDeleting = false
+    /// When the last scan finished (this session only).
+    @Published var lastScanDate: Date?
 
     let toastQueue = ToastQueue()
     let settingsManager = StorageScanSettingsManager.shared
@@ -83,6 +85,7 @@ class StorageManagerState: ObservableObject {
                 }
 
             case .completed:
+                self.lastScanDate = Date()
                 self.viewState = .results
 
             case .error:
