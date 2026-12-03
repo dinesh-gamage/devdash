@@ -147,6 +147,9 @@ struct AWSVaultManagerSidebarView: View {
                 buttonAction: { state.showingAddProfile = true }
             ),
             selectedItem: $state.selectedProfile,
+            searchEnabled: true,
+            searchPlaceholder: "Search profiles",
+            searchFilter: { p, t in p.name.localizedCaseInsensitiveContains(t) || (p.region ?? "").localizedCaseInsensitiveContains(t) || (p.description ?? "").localizedCaseInsensitiveContains(t) },
             orderKey: "awsVaultProfiles"
         ) { profile, isSelected in
             return ModuleSidebarListItem(

@@ -92,6 +92,9 @@ struct DBExplorerSidebarView: View {
                 buttonAction: { state.showingAdd = true }
             ),
             selectedItem: $state.selected,
+            searchEnabled: true,
+            searchPlaceholder: "Search connections",
+            searchFilter: { c, t in c.name.localizedCaseInsensitiveContains(t) || c.host.localizedCaseInsensitiveContains(t) || c.database.localizedCaseInsensitiveContains(t) },
             orderKey: "dbConnections"
         ) { connection, isSelected in
             ModuleSidebarListItem(

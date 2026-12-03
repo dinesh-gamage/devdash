@@ -104,6 +104,9 @@ struct Route53ManagerSidebarView: View {
                 buttonAction: { state.showingAddZone = true }
             ),
             selectedItem: $state.selectedZone,
+            searchEnabled: true,
+            searchPlaceholder: "Search zones and records",
+            searchFilter: { z, t in z.name.localizedCaseInsensitiveContains(t) || z.zoneId.localizedCaseInsensitiveContains(t) || z.records.contains { $0.name.localizedCaseInsensitiveContains(t) } },
             orderKey: "route53Zones"
         ) { zone, isSelected in
             ModuleSidebarListItem(

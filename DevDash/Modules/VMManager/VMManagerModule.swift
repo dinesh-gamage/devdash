@@ -76,6 +76,9 @@ struct VMManagerSidebarView: View {
                 subtitle: "Create one with limactl or container machine create"
             ),
             selectedItem: $state.selectedVM,
+            searchEnabled: true,
+            searchPlaceholder: "Search VMs",
+            searchFilter: { v, t in v.name.localizedCaseInsensitiveContains(t) || v.provider.rawValue.localizedCaseInsensitiveContains(t) },
             orderKey: "vms"
         ) { vm, isSelected in
             let action = state.manager.busy[vm.id]

@@ -124,6 +124,9 @@ struct EC2ManagerSidebarView: View {
                 buttonAction: { state.showingAddGroup = true }
             ),
             selectedItem: $state.selectedGroup,
+            searchEnabled: true,
+            searchPlaceholder: "Search groups and instances",
+            searchFilter: { g, t in g.name.localizedCaseInsensitiveContains(t) || g.region.localizedCaseInsensitiveContains(t) || g.awsProfile.localizedCaseInsensitiveContains(t) || g.instances.contains { $0.name.localizedCaseInsensitiveContains(t) || $0.instanceId.localizedCaseInsensitiveContains(t) } },
             orderKey: "ec2Groups"
         ) { group, isSelected in
             let recentCount = group.instances.filter { $0.lastKnownIP != nil && $0.fetchError == nil }.count
