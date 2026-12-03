@@ -11,6 +11,10 @@ struct StorageManagerSidebarView: View {
     @ObservedObject var state = StorageManagerState.shared
 
     var body: some View {
+        content.onAppear { AppTheme.AccentColor.shared.set(.mint) }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             // Single list item: Scan & Cleanup
             HStack(spacing: 12) {
@@ -34,7 +38,7 @@ struct StorageManagerSidebarView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 12)
-            .background(Color.purple.opacity(0.08))
+            .background(Color.mint.opacity(0.08))
 
             Spacer()
         }

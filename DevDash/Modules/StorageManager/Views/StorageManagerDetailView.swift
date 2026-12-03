@@ -103,7 +103,7 @@ struct InitialStateView: View {
                 VStack(spacing: 24) {
                     Image(systemName: "internaldrive")
                         .font(.system(size: 72))
-                        .foregroundColor(.purple.opacity(0.5))
+                        .foregroundColor(.mint.opacity(0.5))
 
                     Text("Clean your system to achieve maximum performance and reclaim free space")
                         .font(.title3)

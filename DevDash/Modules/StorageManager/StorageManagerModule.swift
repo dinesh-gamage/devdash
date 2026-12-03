@@ -13,7 +13,7 @@ struct StorageManagerModule: DevDashModule {
     let name = "Storage Manager"
     let icon = "internaldrive"
     let description = "Clean junk files and reclaim disk space"
-    let accentColor = Color.purple
+    let accentColor = Color.mint
 
     func makeSidebarView() -> AnyView {
         AnyView(StorageManagerSidebarView())

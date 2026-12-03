@@ -15,7 +15,7 @@ struct RepositoriesModule: DevDashModule {
     let name = "Repositories"
     let icon = "arrow.triangle.branch"
     let description = "Git repositories on this Mac, their notes and branches"
-    let accentColor = Color.purple
+    let accentColor = Color.cyan
 
     func makeSidebarView() -> AnyView { AnyView(RepositoriesSidebarView()) }
     func makeDetailView() -> AnyView { AnyView(RepositoriesDetailView()) }
@@ -97,7 +97,7 @@ struct RepositoriesSidebarView: View {
             orderKey: "repositories"
         ) { repo, isSelected in
             ModuleSidebarListItem(
-                icon: .image(systemName: "arrow.triangle.branch", color: repo.isCloned ? .purple : .secondary),
+                icon: .image(systemName: "arrow.triangle.branch", color: repo.isCloned ? .cyan : .secondary),
                 title: repo.name,
                 subtitle: repo.isCloned ? nil : "Not cloned",
                 actions: [
@@ -130,7 +130,7 @@ struct RepositoriesSidebarView: View {
             Text("Remove '\(state.toDelete?.name ?? "")' from the list? The local folder is not touched. A scan adds it back if it is still on disk.")
         }
         .onAppear {
-            AppTheme.AccentColor.shared.set(.purple)
+            AppTheme.AccentColor.shared.set(.cyan)
             if state.manager.repos.isEmpty { state.scan() }
         }
     }

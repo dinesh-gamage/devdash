@@ -148,7 +148,7 @@ struct CategoryDetailView: View {
                     }) {
                         HStack(spacing: 6) {
                             Image(systemName: selectedItemsInCategory.count == categoryItems.count && categoryItems.count > 0 ? "checkmark.square.fill" : "square")
-                                .foregroundColor(selectedItemsInCategory.count == categoryItems.count && categoryItems.count > 0 ? .purple : .secondary)
+                                .foregroundColor(selectedItemsInCategory.count == categoryItems.count && categoryItems.count > 0 ? .mint : .secondary)
                             Text("Select All")
                                 .font(.caption)
                         }
@@ -189,7 +189,7 @@ struct CategoryDetailView: View {
                     Text(ByteCountFormatter.string(fromByteCount: totalSelectedSize, countStyle: .file))
                         .font(.body)
                         .fontWeight(.semibold)
-                        .foregroundColor(.purple)
+                        .foregroundColor(.mint)
                 }
 
                 Spacer()

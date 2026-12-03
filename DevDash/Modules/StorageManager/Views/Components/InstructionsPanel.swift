@@ -13,7 +13,7 @@ struct InstructionsPanel: View {
             // Left: Icon
             Image(systemName: "externaldrive.badge.minus")
                 .font(.system(size: 56))
-                .foregroundColor(.purple)
+                .foregroundColor(.mint)
                 .frame(width: 80)
 
             Divider()
@@ -93,7 +93,7 @@ struct CategoryBadge: View {
         HStack(spacing: 6) {
             Image(systemName: icon)
                 .font(.caption2)
-                .foregroundColor(.purple.opacity(0.7))
+                .foregroundColor(.mint.opacity(0.7))
                 .frame(width: 14)
             Text(label)
                 .font(.caption2)

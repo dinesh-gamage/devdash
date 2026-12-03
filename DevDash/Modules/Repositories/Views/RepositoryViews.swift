@@ -60,7 +60,7 @@ struct RepositoryDetailView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            Image(systemName: "arrow.triangle.branch").font(.title2).foregroundColor(repo.isCloned ? .purple : .secondary)
+            Image(systemName: "arrow.triangle.branch").font(.title2).foregroundColor(repo.isCloned ? .cyan : .secondary)
             VStack(alignment: .leading, spacing: 2) {
                 Text(repo.name).font(AppTheme.h1)
                 Text(repo.isCloned ? "Cloned" : "Not cloned").font(.callout).foregroundColor(.secondary)
