@@ -389,10 +389,30 @@ struct PanelButton: View {
     }
 }
 
-private func infoLine(_ label: String, _ value: String, mono: Bool = false) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
-        Text(label).font(.caption).foregroundColor(.secondary).frame(width: 84, alignment: .leading)
-        Text(value).font(mono ? .system(.callout, design: .monospaced) : .callout).textSelection(.enabled).lineLimit(2)
+/// One row of an InfoBox: label on the left, value on the right.
+func infoLine(_ label: String, _ value: String, mono: Bool = false, color: Color = .primary) -> some View {
+    infoRow(label) {
+        Text(value).font(mono ? .system(.callout, design: .monospaced) : .callout).foregroundColor(color)
+            .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+    }
+}
+
+func infoRow<V: View>(_ label: String, @ViewBuilder _ value: () -> V) -> some View {
+    HStack(spacing: 12) {
+        Text(label).font(.callout).foregroundColor(.secondary)
+        Spacer(minLength: 12)
+        value()
+    }
+    .padding(.horizontal, 14)
+    .frame(minHeight: 40)
+}
+
+/// Rounded box for info rows. Put a Divider between rows.
+struct InfoBox<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        VStack(spacing: 0) { content() }
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -742,8 +762,12 @@ struct PullPanel: View {
     var body: some View {
         SidePanel(icon: "arrow.down", title: "Pull", subtitle: branch.map { "Into \($0)" } ?? "No branch checked out", close: close) {
             if branch != nil {
-                infoLine("From", upstream ?? "No upstream", mono: true)
-                if let stateText { infoLine("State", stateText) }
+                InfoBox {
+                    infoLine("Branch", branch!, mono: true)
+                    Divider()
+                    infoLine("From", upstream ?? "None", mono: upstream != nil, color: upstream == nil ? .secondary : .primary)
+                    if let stateText { Divider(); infoLine("State", stateText) }
+                }
             }
             if branch != nil && upstream == nil {
                 Label("Can't pull: this branch isn't published yet. Push it first.", systemImage: "exclamationmark.triangle.fill")
@@ -791,9 +815,17 @@ struct PushPanel: View {
     var body: some View {
         SidePanel(icon: "arrow.up", title: "Push", subtitle: branch.map { "Send \($0) to a remote" } ?? "No branch checked out", close: close) {
             if branch != nil {
-                infoLine("Follows", upstream ?? "Nothing yet", mono: true)
-                if let stateText { infoLine("State", stateText) }
-                Picker("To", selection: $remote) { ForEach(remotes, id: \.self) { Text($0).tag($0) } }
+                InfoBox {
+                    infoLine("Branch", branch!, mono: true)
+                    Divider()
+                    infoLine("Upstream", upstream ?? "None yet", mono: upstream != nil, color: upstream == nil ? .secondary : .primary)
+                    if let stateText { Divider(); infoLine("State", stateText) }
+                    Divider()
+                    infoRow("Push to") {
+                        Picker("Push to", selection: $remote) { ForEach(remotes, id: \.self) { Text($0).tag($0) } }
+                            .labelsHidden().fixedSize()
+                    }
+                }
                 Text(upstream == nil ? "The first push also makes this remote the branch's upstream."
                                      : "Pushes new commits. Rejected if the remote has commits you don't have: pull first.")
                     .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
