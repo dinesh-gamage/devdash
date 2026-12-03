@@ -26,7 +26,7 @@ struct AddContainerView: View {
     @State private var maxLogLines = "1000"
 
     var body: some View {
-        NavigationStack {
+        SheetForm("Add Container", subtitle: "DevDash creates the container the first time you start it.", width: 720, scrolls: true) {
             ContainerFormContent(
                 engine: $engine,
                 name: $name,
@@ -42,18 +42,15 @@ struct AddContainerView: View {
                 additionalParams: $additionalParams,
                 maxLogLines: $maxLogLines
             )
-            .navigationTitle("Add Container")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { addContainer() }
-                        .disabled(name.isEmpty || image.isEmpty)
-                }
-            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Add") { addContainer() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.isEmpty || image.isEmpty)
         }
-        .frame(minWidth: 700, minHeight: 600)
+        .frame(minHeight: 520, idealHeight: 680)
     }
 
     private func addContainer() {
