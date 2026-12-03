@@ -46,7 +46,7 @@ struct EditContainerView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetForm("Edit Container", subtitle: "Saving stops the container if it runs. Settings apply when the container is next created.", width: 720, scrolls: true) {
             ContainerFormContent(
                 engine: $engine,
                 name: $name,
@@ -62,18 +62,15 @@ struct EditContainerView: View {
                 additionalParams: $additionalParams,
                 maxLogLines: $maxLogLines
             )
-            .navigationTitle("Edit Container")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { saveContainer() }
-                        .disabled(name.isEmpty || image.isEmpty)
-                }
-            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") { saveContainer() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(name.isEmpty || image.isEmpty)
         }
-        .frame(minWidth: 700, minHeight: 600)
+        .frame(minHeight: 520, idealHeight: 680)
     }
 
     private func saveContainer() {

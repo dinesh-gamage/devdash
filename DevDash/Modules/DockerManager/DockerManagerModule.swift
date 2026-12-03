@@ -74,6 +74,7 @@ class DockerManagerState: ObservableObject {
     @Published var containerToEdit: ContainerRuntime?
     @Published var containerToDelete: ContainerRuntime?
     @Published var showingDeleteContainerConfirmation = false
+    @Published var showingRemoveContainerConfirmation = false
     @Published var imageToDelete: ImageInfo?
     @Published var showingDeleteImageConfirmation = false
 
@@ -157,44 +158,35 @@ struct DockerManagerSidebarView: View {
             }
         }
         .alertQueue(state.alertQueue)
-        .alert("Delete Container", isPresented: $state.showingDeleteContainerConfirmation) {
-            Button("Cancel", role: .cancel) {
-                state.containerToDelete = nil
-            }
-            Button("Remove from DevDash") {
-                if let container = state.containerToDelete {
-                    state.manager.removeContainer(id: container.id)
-                }
-                state.containerToDelete = nil
-            }
-            Button("Delete Container", role: .destructive) {
-                if let container = state.containerToDelete {
-                    Task {
-                        await state.manager.deleteContainer(id: container.id)
-                        state.containerToDelete = nil
-                    }
-                }
-            }
-        } message: {
+        .confirmAlert("Remove \(state.containerToDelete?.config.name ?? "container") from DevDash?",
+                      isPresented: $state.showingRemoveContainerConfirmation,
+                      message: "DevDash stops tracking it. The container stays in \(state.containerToDelete?.config.resolvedEngine.hostName ?? "its engine") and shows up again under Found outside DevDash.",
+                      action: "Remove") {
             if let container = state.containerToDelete {
-                Text("'Remove from DevDash' keeps the container in \(container.config.resolvedEngine.hostName). 'Delete Container' also deletes it there. That cannot be undone.")
+                state.manager.removeContainer(id: container.id)
+            }
+            state.containerToDelete = nil
+        }
+        .confirmAlert("Delete \(state.containerToDelete?.config.name ?? "container")?",
+                      isPresented: $state.showingDeleteContainerConfirmation,
+                      message: "Deletes the container in \(state.containerToDelete?.config.resolvedEngine.hostName ?? "its engine") and removes it from DevDash. Its data outside mounted volumes is lost. That cannot be undone.",
+                      word: "delete", action: "Delete") {
+            if let container = state.containerToDelete {
+                Task {
+                    await state.manager.deleteContainer(id: container.id)
+                    state.containerToDelete = nil
+                }
             }
         }
-        .alert("Delete Image", isPresented: $state.showingDeleteImageConfirmation) {
-            Button("Cancel", role: .cancel) {
-                state.imageToDelete = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let image = state.imageToDelete {
-                    Task {
-                        await state.manager.deleteImage(image)
-                        state.imageToDelete = nil
-                    }
-                }
-            }
-        } message: {
+        .confirmAlert("Delete \(state.imageToDelete?.id ?? "image")?",
+                      isPresented: $state.showingDeleteImageConfirmation,
+                      message: "Deletes the image from \(state.imageToDelete?.engine.hostName ?? "the engine"). It must be pulled again to use it. That cannot be undone.",
+                      word: "delete", action: "Delete") {
             if let image = state.imageToDelete {
-                Text("Are you sure you want to delete '\(image.id)'? This action cannot be undone.")
+                Task {
+                    await state.manager.deleteImage(image)
+                    state.imageToDelete = nil
+                }
             }
         }
         .onAppear {
@@ -280,41 +272,36 @@ struct DockerManagerDetailView: View {
 
 // MARK: - Engine Not Running
 
-/// Shown in place of containers/images when the engine host is stopped.
+/// Shown above containers or images when the engine host is stopped.
 struct EngineStoppedView: View {
     @ObservedObject var host: EngineRuntime
 
     var body: some View {
-        VStack(spacing: 20) {
-            if host.processingAction == .starting {
-                ProgressView().scaleEffect(1.5)
-                Text("Starting \(host.name)...").font(.headline)
-                Text("This may take a few moments").font(.caption).foregroundColor(.secondary)
-            } else if host.engine == .docker && host.colima == nil {
-                Image(systemName: "server.rack")
-                    .font(.system(size: 64))
-                    .foregroundColor(.orange)
-                Text("Colima is not set up")
-                    .font(.title2)
-                    .fontWeight(.semibold)
-                VariantButton("Set Up Colima", icon: "plus", variant: .primary) {
-                    DockerManagerState.shared.selectedSection = .host(.docker)
+        InfoBox {
+            HStack(spacing: 12) {
+                Image(systemName: "server.rack").foregroundColor(.orange).frame(width: 14)
+                if host.processingAction == .starting {
+                    Text("Starting \(host.name). This can take a minute.").font(.callout)
+                    Spacer(minLength: 12)
+                    ProgressView().controlSize(.small)
+                } else if host.engine == .docker && host.colima == nil {
+                    Text("Colima is not set up yet.").font(.callout)
+                    Spacer(minLength: 12)
+                    Button { DockerManagerState.shared.selectedSection = .host(.docker) } label: {
+                        Label("Set Up Colima", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else {
+                    Text("\(host.name) is not running. Start it to see live status.").font(.callout)
+                    Spacer(minLength: 12)
+                    Button { host.start() } label: { Label("Start \(host.name)", systemImage: "play.fill") }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(host.processingAction != nil)
                 }
-                .controlSize(.large)
-            } else {
-                Image(systemName: "server.rack")
-                    .font(.system(size: 64))
-                    .foregroundColor(.orange)
-                Text("\(host.name) is not running")
-                    .font(.title2)
-                    .fontWeight(.semibold)
-                VariantButton("Start \(host.name)", icon: "play.fill", variant: .primary) {
-                    host.start()
-                }
-                .controlSize(.large)
             }
+            .controlSize(.regular)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(minHeight: 48)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(40)
     }
 }
