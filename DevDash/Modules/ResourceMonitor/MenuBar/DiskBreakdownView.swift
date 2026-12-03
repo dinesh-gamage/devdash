@@ -7,18 +7,21 @@
 
 import SwiftUI
 import Charts
+import Combine
 import AppKit
 
-struct DiskBreakdownView: View {
-    let volume: VolumeInfo
-    let onBack: () -> Void
-    @State private var trail: [URL] = []          // folders opened below the volume's top level
-    @State private var entries: [Entry] = []
-    @State private var scanning = false
+/// What fills a volume: its biggest folders, sized on disk, with a trail of opened folders.
+/// Shared by the menu bar breakdown and Storage › Disk Usage.
+@MainActor
+final class DiskBreakdownModel: ObservableObject {
+    @Published var volume: VolumeInfo
+    @Published var trail: [URL] = []          // folders opened below the volume's top level
+    @Published private(set) var entries: [Entry] = []
+    @Published private(set) var scanning = false
 
     /// Sizes found this session, so going back is instant.
     private static var cache: [URL: Int64] = [:]
-    private static let palette: [Color] = [.blue, .green, .orange, .red, .blue.opacity(0.55), .green.opacity(0.55), .orange.opacity(0.55), .red.opacity(0.55)]
+    static let palette: [Color] = [.blue, .green, .orange, .red, .blue.opacity(0.55), .green.opacity(0.55), .orange.opacity(0.55), .red.opacity(0.55)]
 
     struct Entry: Identifiable {
         let id: String
@@ -29,98 +32,24 @@ struct DiskBreakdownView: View {
         let denied: Bool
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Button { if trail.isEmpty { onBack() } else { trail.removeLast() } } label: { Image(systemName: "chevron.left") }
-                    .buttonStyle(.plain)
-                    .pointerStyle(.link)
-                    .tip(trail.isEmpty ? "Back to readings" : "Up one folder")
-                Text(trail.last?.lastPathComponent ?? volume.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                if scanning { ProgressView().controlSize(.small) }
-            }
-            if !trail.isEmpty {
-                Text(trail.last!.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-            }
-            donut
-            ScrollView {
-                VStack(spacing: 6) { ForEach(Array(sorted.enumerated()), id: \.element.id) { i, e in row(e, color: color(i)) } }
-            }
-        }
-        .padding(14)
-        .task(id: trail) { await load() }
-    }
+    init(volume: VolumeInfo) { self.volume = volume }
 
-    private var sorted: [Entry] { entries.sorted { ($0.size ?? -1) > ($1.size ?? -1) } }
-    private var total: Int64 { entries.reduce(0) { $0 + ($1.size ?? 0) } }
-    private func color(_ i: Int) -> Color { i < Self.palette.count ? Self.palette[i] : .gray }
+    var sorted: [Entry] { entries.sorted { ($0.size ?? -1) > ($1.size ?? -1) } }
+    var total: Int64 { entries.reduce(0) { $0 + ($1.size ?? 0) } }
+    func color(_ i: Int) -> Color { i < Self.palette.count ? Self.palette[i] : .gray }
 
-    private var donut: some View {
-        let s = sorted.filter { ($0.size ?? 0) > 0 }
-        let top = Array(s.prefix(Self.palette.count))
-        let rest = s.dropFirst(Self.palette.count).reduce(Int64(0)) { $0 + ($1.size ?? 0) }
-        return Chart {
-            ForEach(Array(top.enumerated()), id: \.element.id) { i, e in
-                SectorMark(angle: .value("Size", e.size ?? 0), innerRadius: .ratio(0.62), angularInset: 1)
-                    .foregroundStyle(color(i))
-            }
-            if rest > 0 {
-                SectorMark(angle: .value("Size", rest), innerRadius: .ratio(0.62), angularInset: 1).foregroundStyle(.gray)
-            }
-            // At the volume's top level the free space is part of the ring, so the ring is the whole disk.
-            if trail.isEmpty {
-                SectorMark(angle: .value("Size", volume.freeBytes), innerRadius: .ratio(0.62), angularInset: 1)
-                    .foregroundStyle(Color.secondary.opacity(0.2))
-            }
-        }
-        .chartLegend(.hidden)
-        .frame(height: 170)
-        .overlay {
-            VStack(spacing: 0) {
-                Text(bytesText(total)).font(.title3.weight(.semibold).monospacedDigit())
-                Text(trail.isEmpty ? "\(bytesText(volume.freeBytes)) free" : "in folder").font(.caption2).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func row(_ e: Entry, color: Color) -> some View {
-        let largest = max(1, sorted.first?.size ?? 1)
-        return Button { if e.isFolder, !e.denied, let url = e.url { trail.append(url) } } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Circle().fill(color).frame(width: 7, height: 7)
-                    Image(systemName: e.url == nil ? "gearshape" : e.isFolder ? "folder" : "doc").foregroundStyle(.secondary)
-                    Text(e.name).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-                    if e.denied {
-                        Label("No access", systemImage: "lock").labelStyle(.titleAndIcon).foregroundStyle(.secondary)
-                    } else if let size = e.size {
-                        Text(bytesText(size)).monospacedDigit().foregroundStyle(.secondary)
-                    } else {
-                        ProgressView().controlSize(.mini)
-                    }
-                    if e.isFolder && !e.denied { Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
-                }
-                .font(.caption)
-                GeometryReader { g in
-                    Capsule().fill(color.opacity(0.8))
-                        .frame(width: g.size.width * CGFloat(Double(e.size ?? 0) / Double(largest)))
-                }
-                .frame(height: 3)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .pointerStyle(e.isFolder && !e.denied ? .link : nil)
-        .contextMenu {
-            if let url = e.url { Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
-        }
+    /// Forget sizes under the current folder and measure again.
+    func rescan() async {
+        let base = trail.last ?? volume.url
+        Self.cache = Self.cache.filter { !$0.key.path.hasPrefix(base.path) }
+        if trail.isEmpty, volume.isBoot { Self.cache.removeAll() }
+        if let v = VolumeInfo.all().first(where: { $0.url == volume.url }) { volume = v }
+        await load()
     }
 
     // MARK: Scanning
 
-    private func load() async {
+    func load() async {
         let fm = FileManager.default
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey]
         let children: [URL]
@@ -181,5 +110,110 @@ struct DiskBreakdownView: View {
             if let v = try? f.resourceValues(forKeys: keys), v.isRegularFile == true { total += Int64(v.totalFileAllocatedSize ?? 0) }
         }
         return total
+    }
+}
+
+struct DiskBreakdownView: View {
+    let onBack: () -> Void
+    @StateObject private var model: DiskBreakdownModel
+
+    init(volume: VolumeInfo, onBack: @escaping () -> Void) {
+        self.onBack = onBack
+        _model = StateObject(wrappedValue: DiskBreakdownModel(volume: volume))
+    }
+
+    private typealias Entry = DiskBreakdownModel.Entry
+    private var volume: VolumeInfo { model.volume }
+    private var trail: [URL] { model.trail }
+    private var scanning: Bool { model.scanning }
+    private var sorted: [Entry] { model.sorted }
+    private var total: Int64 { model.total }
+    private func color(_ i: Int) -> Color { model.color(i) }
+    private static var palette: [Color] { DiskBreakdownModel.palette }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Button { if model.trail.isEmpty { onBack() } else { model.trail.removeLast() } } label: { Image(systemName: "chevron.left") }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .tip(trail.isEmpty ? "Back to readings" : "Up one folder")
+                Text(trail.last?.lastPathComponent ?? volume.name).font(.headline).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                if scanning { ProgressView().controlSize(.small) }
+            }
+            if !trail.isEmpty {
+                Text(trail.last!.path).font(.caption2).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+            }
+            donut
+            ScrollView {
+                VStack(spacing: 6) { ForEach(Array(sorted.enumerated()), id: \.element.id) { i, e in row(e, color: color(i)) } }
+            }
+        }
+        .padding(14)
+        .task(id: model.trail) { await model.load() }
+    }
+
+
+    private var donut: some View {
+        let s = sorted.filter { ($0.size ?? 0) > 0 }
+        let top = Array(s.prefix(Self.palette.count))
+        let rest = s.dropFirst(Self.palette.count).reduce(Int64(0)) { $0 + ($1.size ?? 0) }
+        return Chart {
+            ForEach(Array(top.enumerated()), id: \.element.id) { i, e in
+                SectorMark(angle: .value("Size", e.size ?? 0), innerRadius: .ratio(0.62), angularInset: 1)
+                    .foregroundStyle(color(i))
+            }
+            if rest > 0 {
+                SectorMark(angle: .value("Size", rest), innerRadius: .ratio(0.62), angularInset: 1).foregroundStyle(.gray)
+            }
+            // At the volume's top level the free space is part of the ring, so the ring is the whole disk.
+            if trail.isEmpty {
+                SectorMark(angle: .value("Size", volume.freeBytes), innerRadius: .ratio(0.62), angularInset: 1)
+                    .foregroundStyle(Color.secondary.opacity(0.2))
+            }
+        }
+        .chartLegend(.hidden)
+        .frame(height: 170)
+        .overlay {
+            VStack(spacing: 0) {
+                Text(bytesText(total)).font(.title3.weight(.semibold).monospacedDigit())
+                Text(trail.isEmpty ? "\(bytesText(volume.freeBytes)) free" : "in folder").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func row(_ e: Entry, color: Color) -> some View {
+        let largest = max(1, sorted.first?.size ?? 1)
+        return Button { if e.isFolder, !e.denied, let url = e.url { model.trail.append(url) } } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Circle().fill(color).frame(width: 7, height: 7)
+                    Image(systemName: e.url == nil ? "gearshape" : e.isFolder ? "folder" : "doc").foregroundStyle(.secondary)
+                    Text(e.name).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if e.denied {
+                        Label("No access", systemImage: "lock").labelStyle(.titleAndIcon).foregroundStyle(.secondary)
+                    } else if let size = e.size {
+                        Text(bytesText(size)).monospacedDigit().foregroundStyle(.secondary)
+                    } else {
+                        ProgressView().controlSize(.mini)
+                    }
+                    if e.isFolder && !e.denied { Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
+                }
+                .font(.caption)
+                GeometryReader { g in
+                    Capsule().fill(color.opacity(0.8))
+                        .frame(width: g.size.width * CGFloat(Double(e.size ?? 0) / Double(largest)))
+                }
+                .frame(height: 3)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(e.isFolder && !e.denied ? .link : nil)
+        .contextMenu {
+            if let url = e.url { Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
+        }
     }
 }

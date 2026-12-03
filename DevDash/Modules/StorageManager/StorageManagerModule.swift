@@ -20,7 +20,7 @@ struct StorageManagerModule: DevDashModule {
     }
 
     func makeDetailView() -> AnyView {
-        AnyView(StorageManagerDetailView())
+        AnyView(StorageRootView())
     }
 
     // MARK: - Backup Support
@@ -49,6 +49,8 @@ class StorageManagerState: ObservableObject {
     @Published var isDeleting = false
     /// When the last scan finished (this session only).
     @Published var lastScanDate: Date?
+    /// Sidebar row: Disk Usage or Scan & Cleanup.
+    @Published var section: StorageSection = .usage
 
     let toastQueue = ToastQueue()
     let settingsManager = StorageScanSettingsManager.shared
