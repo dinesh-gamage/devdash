@@ -18,7 +18,7 @@ struct DiskBreakdownView: View {
 
     /// Sizes found this session, so going back is instant.
     private static var cache: [URL: Int64] = [:]
-    private static let palette: [Color] = [.blue, .teal, .green, .orange, .yellow, .mint, .cyan, .brown]
+    private static let palette: [Color] = [.blue, .green, .orange, .red, .blue.opacity(0.55), .green.opacity(0.55), .orange.opacity(0.55), .red.opacity(0.55)]
 
     struct Entry: Identifiable {
         let id: String
@@ -34,6 +34,8 @@ struct DiskBreakdownView: View {
             HStack(spacing: 6) {
                 Button { if trail.isEmpty { onBack() } else { trail.removeLast() } } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .tip(trail.isEmpty ? "Back to readings" : "Up one folder")
                 Text(trail.last?.lastPathComponent ?? volume.name).font(.headline).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if scanning { ProgressView().controlSize(.small) }
@@ -110,6 +112,7 @@ struct DiskBreakdownView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .pointerStyle(e.isFolder && !e.denied ? .link : nil)
         .contextMenu {
             if let url = e.url { Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
         }

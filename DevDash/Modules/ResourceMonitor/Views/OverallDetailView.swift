@@ -8,35 +8,23 @@
 import SwiftUI
 
 struct OverallDetailView: View {
-    @State private var isLoading = false
+    @ObservedObject private var monitor = ResourceMonitorState.shared.monitor
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            ModuleDetailHeader(
-                title: "System Overview",
-                actionButtons: {
-                    VariantButton(icon: "arrow.clockwise", variant: .primary, tooltip: "Refresh Now", isLoading: isLoading) {
-                        // Refresh is handled by ProcessListPanel
-                    }
-                }
-            )
-
-            Divider()
-
-            // Two-column layout
-            HStack(alignment: .top, spacing: 20) {
-                // Left column: Resource Monitor Widget (fixed width)
-                ResourceMonitorWidget()
-                    .frame(width: 300)
-
-                Divider()
-
-                // Right column: Top Processes
-                ProcessListPanel(source: .overall, isLoading: $isLoading)
-            }
-            .padding(20)
+        ProcessesPage(source: .overall) {
+            MonitorSummary(icon: Image(systemName: "gauge.with.dots.needle.67percent"), title: "System Overview",
+                           chips: chips, line: "Whole Mac. Readings every 2 seconds, top 10 processes every 3.")
+        } cards: {
+            ResourceMonitorWidget(grid: true)
         }
-        .background(Color(NSColor.windowBackgroundColor))
+    }
+
+    private var chips: [(String, Color)] {
+        guard let m = monitor.currentMetrics else { return [("Loading", .secondary)] }
+        return [
+            (String(format: "CPU %.0f%%", m.cpuUsagePercent), MetricCard.color(for: m.cpuUsagePercent)),
+            (String(format: "Memory %.0f%%", m.memoryUsagePercent), MetricCard.color(for: m.memoryUsagePercent)),
+            m.swapUsedGB >= 0.05 ? (String(format: "Swap %.1f GB", m.swapUsedGB), .secondary) : nil,
+        ].compactMap { $0 }
     }
 }
