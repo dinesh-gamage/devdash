@@ -33,69 +33,67 @@ struct DBConnectionFormView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(existing == nil ? "Add Connection" : "Edit Connection").font(AppTheme.h2)
-                Spacer()
-                Button(action: { dismiss() }) { Image(systemName: "xmark").foregroundColor(.secondary) }
-                    .buttonStyle(.plain)
+        SheetForm(existing == nil ? "Add Connection" : "Edit Connection",
+                  subtitle: "A SQL Server connection. The password is kept in this Mac's Keychain.", width: 640) {
+            FormField(label: "Name") {
+                InputField("e.g. Local iviva", text: $draft.name)
             }
-            .padding(20)
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    FormField(label: "Name") {
-                        TextField("e.g., Local iviva", text: $draft.name).textFieldStyle(.app)
-                    }
-                    HStack(spacing: 12) {
-                        FormField(label: "Host") {
-                            TextField("127.0.0.1", text: $draft.host).textFieldStyle(.app)
-                        }
-                        FormField(label: "Port", width: 100) {
-                            TextField("1433", text: $port).textFieldStyle(.app)
-                        }
-                    }
-                    FormField(label: "User") {
-                        TextField("sa", text: $draft.user).textFieldStyle(.app)
-                    }
-                    FormField(label: "Password", hint: existing == nil ? "Stored in the Keychain" : "Leave empty to keep the saved password") {
-                        SecureField("Password", text: $password).textFieldStyle(.app)
-                    }
-                    FormField(label: "Default Database", hint: "Optional") {
-                        TextField("master", text: $draft.database).textFieldStyle(.app)
-                    }
-                    Toggle("Trust server certificate (local and self-signed servers)", isOn: $draft.trustServerCertificate)
-
-                    if let testResult {
-                        Label(testResult.text, systemImage: testResult.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                            .foregroundColor(testResult.ok ? .green : .red)
-                            .font(.callout)
-                            .textSelection(.enabled)
-                    }
-                    if let saveError {
-                        Label(saveError, systemImage: "xmark.octagon.fill").foregroundColor(.red).font(.callout)
+            HStack(alignment: .top, spacing: 12) {
+                FormField(label: "Host") {
+                    InputField("127.0.0.1", text: $draft.host)
+                }
+                FormField(label: "Port", width: 110) {
+                    InputField("1433", text: $port)
+                }
+            }
+            HStack(alignment: .top, spacing: 12) {
+                FormField(label: "User") {
+                    InputField("sa", text: $draft.user)
+                }
+                FormField(label: "Password", hint: existing == nil ? nil : "Leave empty to keep the saved password") {
+                    SecureField("Password", text: $password).textFieldStyle(.app)
+                }
+            }
+            FoldBox("More options", summary: optionsSummary, icon: "slider.horizontal.3",
+                    startOpen: !draft.database.isEmpty || !draft.trustServerCertificate) {
+                Divider()
+                FormField(label: "Default database", hint: "The database new query tabs start in. Empty uses the server default.") {
+                    InputField("master", text: $draft.database)
+                }
+                .padding(14)
+                Divider()
+                CheckRow(on: draft.trustServerCertificate, toggle: { draft.trustServerCertificate.toggle() }) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Trust the server certificate")
+                        Text("For local and self-signed servers.").font(.caption).foregroundColor(.secondary)
                     }
                 }
-                .padding(20)
             }
-
-            Divider()
-
-            HStack(spacing: 12) {
-                Button("Cancel") { dismiss() }.buttonStyle(.bordered)
-                Button(testing ? "Testing…" : "Test") { test() }
-                    .buttonStyle(.bordered)
-                    .disabled(testing || !isValid)
-                Spacer()
-                Button(existing == nil ? "Add Connection" : "Save") { save() }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!isValid)
+            if testing {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Testing the connection").font(.callout) }
+            } else if let testResult {
+                Notice(testResult.text, color: testResult.ok ? .green : .red,
+                       icon: testResult.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                    .textSelection(.enabled)
             }
-            .padding(20)
+            if let saveError {
+                Notice(saveError, color: .red, icon: "xmark.octagon.fill")
+            }
+        } footer: {
+            Spacer()
+            Button { test() } label: { Label("Test Connection", systemImage: "bolt.horizontal") }
+                .disabled(testing || !isValid)
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(existing == nil ? "Add Connection" : "Save") { save() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!isValid)
         }
-        .frame(width: 560, height: 600)
+    }
+
+    private var optionsSummary: String {
+        [draft.database.isEmpty ? "Server default database" : draft.database,
+         draft.trustServerCertificate ? "trust certificate" : "check certificate"].joined(separator: " · ")
     }
 
     private func current() -> DBConnection {

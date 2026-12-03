@@ -15,25 +15,37 @@ struct DBResultsView: View {
     var body: some View {
         if let output = tab.output {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Picker("", selection: $tab.selectedResult) {
+                HStack(spacing: 10) {
+                    Picker(selection: $tab.selectedResult) {
                         ForEach(output.resultSets.indices, id: \.self) { i in
                             Text(output.resultSets.count == 1 ? "Results" : "Result \(i + 1)").tag(i)
                         }
-                        Text(output.messages.contains(where: \.isError) ? "Messages ⚠︎" : "Messages").tag(output.resultSets.count)
-                    }
+                        Text("Messages (\(output.messages.count))").tag(output.resultSets.count)
+                    } label: { EmptyView() }
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .fixedSize()
-                    Spacer()
+                    Text(summary(output)).font(.callout).foregroundColor(.secondary).lineLimit(1)
+                    Spacer(minLength: 8)
                     if output.resultSets.indices.contains(tab.selectedResult) {
                         let set = output.resultSets[tab.selectedResult]
-                        Text(rowSummary(set)).font(.caption).foregroundColor(.secondary)
+                        DBCopyMenu(set: set)
                         DBExportMenu(set: set, name: tab.title)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                if output.cancelled {
+                    Notice("Cancelled. Only what arrived before the stop is shown.").padding(.horizontal, 12).padding(.bottom, 8)
+                } else if !output.ok, let error = output.errorText {
+                    Notice(error, color: .red, icon: "xmark.octagon.fill")
+                        .textSelection(.enabled)
+                        .padding(.horizontal, 12).padding(.bottom, 8)
+                } else if let set = output.resultSets[safe: tab.selectedResult], set.truncated {
+                    Notice("Showing the first \(set.rows.count.formatted()) of \(set.totalRows.formatted()) rows. Copy and export use the rows shown.",
+                           color: .blue, icon: "info.circle.fill")
+                        .padding(.horizontal, 12).padding(.bottom, 8)
+                }
                 Divider()
                 if output.resultSets.indices.contains(tab.selectedResult) {
                     DBResultGrid(set: output.resultSets[tab.selectedResult])
@@ -43,18 +55,39 @@ struct DBResultsView: View {
                 }
             }
         } else if tab.running {
-            ProgressView("Running…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Running").foregroundColor(.secondary) }
+                .padding(.horizontal, 24).padding(.vertical, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } else {
-            Text("Run with ⌘↩ or F5. Select text to run only that part.")
-                .foregroundColor(.secondary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("No results yet").font(.headline)
+                HStack(spacing: 6) {
+                    Text("Run with")
+                    KeyHint("⌘↩")
+                    Text("or")
+                    KeyHint("F5")
+                    Text(". Select text to run only that part.")
+                }
+                .font(.callout).foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 24).padding(.vertical, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 
-    private func rowSummary(_ set: DBResultSet) -> String {
-        "\(set.totalRows.formatted()) row\(set.totalRows == 1 ? "" : "s")"
-            + (set.truncated ? " · showing the first \(set.rows.count.formatted())" : "")
+    /// "1,234 rows · 45 ms" for the selected result set, or the whole run on Messages.
+    private func summary(_ output: DBRunOutput) -> String {
+        let time = "\(output.ms.formatted()) ms"
+        if let set = output.resultSets[safe: tab.selectedResult] {
+            return "\(set.totalRows.formatted()) row\(set.totalRows == 1 ? "" : "s") · \(time)"
+        }
+        let rows = output.resultSets.reduce(0) { $0 + $1.totalRows }
+        return "\(output.resultSets.count) result set\(output.resultSets.count == 1 ? "" : "s") · \(rows.formatted()) row\(rows == 1 ? "" : "s") · \(time)"
     }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
 // MARK: - Grid
@@ -125,22 +158,38 @@ struct DBMessagesView: View {
 
 // MARK: - Export
 
+/// Copy the whole result set to the clipboard.
+struct DBCopyMenu: View {
+    let set: DBResultSet
+
+    var body: some View {
+        Menu {
+            Button("Copy as Excel Table") { DBExport.copyText(set.tsv(rows: nil, header: true)) }
+            Button("Copy as HTML Table") { DBExport.copyHTML(set.html(), plain: set.tsv(rows: nil, header: true)) }
+            Button("Copy as CSV") { DBExport.copyText(set.csv()) }
+            Button("Copy as JSON") { DBExport.copyText(set.json()) }
+        } label: {
+            Label("Copy", systemImage: "doc.on.doc")
+        }
+        .fixedSize()
+        .tip("Copy every row with headers. Select rows and press ⌘C to copy only those.")
+    }
+}
+
+/// Save the whole result set to a file.
 struct DBExportMenu: View {
     let set: DBResultSet
     let name: String
 
     var body: some View {
         Menu {
-            Button("Export CSV…") { DBExport.save(set.csv(), name: name, type: .commaSeparatedText) }
-            Button("Export JSON…") { DBExport.save(set.json(), name: name, type: .json) }
-            Divider()
-            Button("Copy as Excel Table") { DBExport.copyText(set.tsv(rows: nil, header: true)) }
-            Button("Copy as HTML Table") { DBExport.copyHTML(set.html(), plain: set.tsv(rows: nil, header: true)) }
+            Button("Save as CSV") { DBExport.save(set.csv(), name: name, type: .commaSeparatedText) }
+            Button("Save as JSON") { DBExport.save(set.json(), name: name, type: .json) }
         } label: {
             Label("Export", systemImage: "square.and.arrow.up")
         }
         .fixedSize()
-        .help(set.truncated ? "Exports the \(set.rows.count.formatted()) rows that were kept" : "Export or copy all rows")
+        .tip(set.truncated ? "Saves the \(set.rows.count.formatted()) rows that were kept" : "Save all rows to a file")
     }
 }
 
@@ -238,23 +287,23 @@ struct DBFooterView: View {
                 Label("\(connection.user)@\(connection.address)", systemImage: "server.rack")
                 Label(tab.database, systemImage: "cylinder")
                 Button { withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() } } label: {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.up")
+                    Label("Details", systemImage: expanded ? "chevron.down" : "chevron.up")
                 }
                 .buttonStyle(.plain)
+                .pointerStyle(.link)
                 .disabled(tab.output == nil)
-                .help("Details")
             }
             .font(.caption)
             .foregroundColor(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 30)
         }
     }
 
     @ViewBuilder
     private var status: some View {
         if tab.running {
-            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Running…") }
+            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Running") }
         } else if let o = tab.output {
             let rows = o.resultSets.reduce(0) { $0 + $1.totalRows }
             HStack(spacing: 14) {

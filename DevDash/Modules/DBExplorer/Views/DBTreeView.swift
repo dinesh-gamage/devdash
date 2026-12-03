@@ -2,7 +2,7 @@
 //  DBTreeView.swift
 //  DevDash
 //
-//  Saved queries, then databases → Tables / Views → columns. Search covers every database.
+//  Databases → Tables / Views → columns. Search covers every database and the saved queries.
 //
 
 import SwiftUI
@@ -14,23 +14,27 @@ struct DBTreeView: View {
     @State private var newName = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                TextField("Search databases, tables, queries", text: $model.search)
-                    .textFieldStyle(.app)
+                SearchBox(text: $model.search, prompt: "Search tables and queries", shortcut: true)
                 Button { Task { await model.refresh() } } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless)
-                    .help("Refresh")
+                    .tip("Reload databases and tables")
             }
             .onChange(of: model.search) { _, text in
                 if !text.isEmpty { Task { await model.loadAllObjects() } }
             }
 
             if let error = model.loadError {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(error, systemImage: "xmark.octagon.fill").foregroundColor(.red).font(.callout)
-                    Button("Retry") { Task { await model.load() } }
+                VStack(alignment: .leading, spacing: 10) {
+                    Notice(error, color: .red, icon: "xmark.octagon.fill")
+                    Button { Task { await model.load() } } label: { Label("Try Again", systemImage: "arrow.clockwise") }
+                        .buttonStyle(.bordered)
                 }
+                Spacer()
+            } else if model.databases.isEmpty && model.loading.contains("") {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Connecting").foregroundColor(.secondary) }
+                    .padding(.leading, 4)
                 Spacer()
             } else {
                 List {
@@ -54,15 +58,6 @@ struct DBTreeView: View {
 
     @ViewBuilder
     private var tree: some View {
-        disclosure("saved") {
-            if saved.all.isEmpty {
-                Text("Save a query with ⌘S").font(.caption).foregroundColor(.secondary)
-            }
-            ForEach(saved.all) { savedRow($0) }
-        } label: {
-            Label("Saved Queries", systemImage: "bookmark")
-        }
-
         ForEach(model.databases, id: \.self) { db in
             disclosure(db, onOpen: { Task { await model.loadObjects(db) } },
                        add: { model.newTab(database: db) }, addHelp: "New query in \(db)") {
@@ -80,6 +75,7 @@ struct DBTreeView: View {
                 }
             } label: {
                 Label(db, systemImage: "cylinder")
+                    .lineLimit(1)
                     .contextMenu {
                         Button("New Query") { model.newTab(database: db) }
                     }
@@ -108,7 +104,7 @@ struct DBTreeView: View {
                 }
             }
         }
-        Section(model.allObjects == nil ? "Tables and views (searching…)" : "Tables and views (\(objects.count))") {
+        Section(model.allObjects == nil ? "Tables and views (searching)" : "Tables and views (\(objects.count))") {
             ForEach(objects.prefix(500)) { objectRow($0, showDatabase: true) }
             if objects.count > 500 {
                 Text("Showing 500. Type more to narrow it down.").font(.caption).foregroundColor(.secondary)
@@ -124,7 +120,7 @@ struct DBTreeView: View {
             if let columns = model.columns(of: object) {
                 ForEach(columns) { column in
                     HStack(spacing: 6) {
-                        Text(column.name).font(.system(.caption, design: .monospaced))
+                        Text(column.name).font(.system(.callout, design: .monospaced))
                         Text(column.type + (column.nullable ? ", null" : "")).font(.caption).foregroundColor(.secondary)
                     }
                     .contextMenu { Button("Copy Name") { DBExport.copyText(column.name) } }
@@ -153,12 +149,13 @@ struct DBTreeView: View {
             .lineLimit(1)
             .contentShape(Rectangle())
             .onTapGesture { model.open(query) }
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .pointerStyle(.link)
             .contextMenu {
                 Button("Open") { model.open(query) }
-                Button("Rename…") { newName = query.name; renaming = query }
+                Button("Rename") { newName = query.name; renaming = query }
                 Button("Reveal in Finder") { saved.reveal(query) }
-                Divider()
-                Button("Move to Trash", role: .destructive) { try? saved.delete(query) }
+                Button("More in Saved Queries") { model.showingQuickOpen = true }
             }
     }
 
@@ -192,11 +189,13 @@ struct TreeNodeLabel<LabelView: View>: View {
             if let add {
                 Button(action: add) { Image(systemName: "plus") }
                     .buttonStyle(.borderless)
-                    .help(addHelp)
+                    .tip(addHelp)
                     .opacity(hovering ? 1 : 0)
             }
         }
+        .frame(minHeight: 30)
         .contentShape(Rectangle())
+        .pointerStyle(.link)
         .onTapGesture { onTap?() }
         .onHover { hovering = $0 }
     }
