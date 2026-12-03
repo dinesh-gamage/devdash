@@ -209,7 +209,7 @@ struct RepoStorageView: View {
                     .fixedSize()
                     .layoutPriority(1)
                     .disabled(!enabled || busy != nil)
-                    .help(busy != nil ? "Wait until \(busy!.lowercased().replacingOccurrences(of: "…", with: "")) is done" : "")
+                    .tip(busy != nil ? "Wait until \(busy!.lowercased().replacingOccurrences(of: "…", with: "")) is done" : "")
             }
             .padding(.horizontal, 14).padding(.vertical, 10)
         }
@@ -231,7 +231,7 @@ struct RepoStorageView: View {
                 ForEach(r.parts) { p in
                     Rectangle().fill(p.kind.color.opacity(0.75))
                         .frame(width: max(2, g.size.width * CGFloat(p.bytes) / CGFloat(max(1, r.totalBytes))))
-                        .help("\(p.kind.title): \(p.bytes.bytesText)")
+                        .tip("\(p.kind.title): \(p.bytes.bytesText)")
                 }
                 Spacer(minLength: 0)
             }
@@ -293,7 +293,7 @@ private struct PartRow<Action: View>: View {
                             Button {
                                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: (root as NSString).appendingPathComponent(item.path))])
                             } label: { Image(systemName: "folder") }
-                            .buttonStyle(.plain).foregroundColor(.secondary).help("Show in Finder")
+                            .buttonStyle(.plain).foregroundColor(.secondary).tip("Show in Finder")
                         }
                     }
                     if part.items.count > 40 { Text("and \(part.items.count - 40) more").font(.caption).foregroundColor(.secondary) }
@@ -323,46 +323,44 @@ struct DeleteBranchesSheet: View {
     private var risky: [String] { picked.filter { (unpushed[$0] ?? 0) > 0 }.sorted() }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Delete local branches").font(.headline)
-            Text("Copies on the remote stay. Protected and checked-out branches are not listed.").font(.caption).foregroundColor(.secondary)
-            HStack {
-                Button("All") { picked = Set(names) }.buttonStyle(.link)
-                Button("Only fully pushed") { picked = Set(names.filter { (unpushed[$0] ?? 0) == 0 }) }.buttonStyle(.link)
-                Button("None") { picked = [] }.buttonStyle(.link)
+        SheetForm("Delete Local Branches", subtitle: "Copies on a remote stay. Protected and checked-out branches are not listed.", width: 680) {
+            HStack(spacing: 10) {
+                Text("Pick").foregroundColor(.secondary)
+                Button("All") { picked = Set(names) }
+                Button("Only fully pushed") { picked = Set(names.filter { (unpushed[$0] ?? 0) == 0 }) }
+                Button("None") { picked = [] }
+                Spacer()
+                Text("\(picked.count) of \(names.count)").font(.callout).foregroundColor(.secondary)
             }
-            .font(.caption)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    ForEach(names, id: \.self) { n in
-                        Toggle(isOn: Binding(get: { picked.contains(n) }, set: { if $0 { picked.insert(n) } else { picked.remove(n) } })) {
-                            HStack(spacing: 6) {
+            .controlSize(.regular)
+            InfoBox {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(names.enumerated()), id: \.element) { i, n in
+                            if i > 0 { Divider() }
+                            CheckRow(on: picked.contains(n), toggle: { if picked.contains(n) { picked.remove(n) } else { picked.insert(n) } }) {
                                 Text(n).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                                if let u = unpushed[n], u > 0 { Badge("\(u) not pushed", variant: .warning) }
+                                Spacer(minLength: 8)
+                                if let u = unpushed[n], u > 0 { ChipRow(chips: [("\(u) not pushed", .orange)]) }
                             }
                         }
-                        .toggleStyle(.checkbox)
                     }
                 }
+                .frame(height: 340)
+                .overlay { if !loaded { ProgressView() } }
             }
-            .frame(height: 260)
-            .overlay { if !loaded { ProgressView() } }
             if !risky.isEmpty {
-                Label("\(risky.count) picked branch\(risky.count == 1 ? " has" : "es have") commits on no remote. Those commits will be lost.",
-                      systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption.weight(.medium)).foregroundColor(.orange)
+                Notice("\(risky.count) picked branch\(risky.count == 1 ? " has" : "es have") commits on no remote. Those commits will be lost.")
             }
-            HStack {
-                if working { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Delete \(picked.count)") { confirm = true }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(picked.isEmpty || working)
-            }
+        } footer: {
+            if working { ProgressView().controlSize(.small) }
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Delete \(picked.count)") { confirm = true }
+                .buttonStyle(.borderedProminent).tint(.red)
+                .keyboardShortcut(.defaultAction)
+                .disabled(picked.isEmpty || working)
         }
-        .padding(20)
-        .frame(width: 520)
         .confirmAlert("Delete \(picked.count) branch\(picked.count == 1 ? "" : "es")?", isPresented: $confirm,
                       message: risky.isEmpty ? "Every commit is on a remote. Copies on the remote stay."
                                              : "\(risky.joined(separator: ", ")) \(risky.count == 1 ? "has" : "have") commits on no remote. Those commits will be lost.",

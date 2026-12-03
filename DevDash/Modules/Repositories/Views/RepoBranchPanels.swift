@@ -328,7 +328,7 @@ struct SidePanel<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
                 if let back {
-                    Button(action: back) { Image(systemName: "chevron.left") }.buttonStyle(.borderless).help("Back").padding(.top, 10)
+                    Button(action: back) { Image(systemName: "chevron.left") }.buttonStyle(.borderless).tip("Back").padding(.top, 10)
                 }
                 Image(systemName: icon)
                     .font(.title3)
@@ -340,7 +340,7 @@ struct SidePanel<Content: View>: View {
                     if let subtitle { Text(subtitle).font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
                 }
                 Spacer(minLength: 4)
-                Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).help("Close")
+                Button(action: close) { Image(systemName: "xmark") }.buttonStyle(.borderless).tip("Close")
             }
             .padding(.horizontal, 22).padding(.vertical, 18)
             Divider()
@@ -537,7 +537,7 @@ struct SearchBox: View {
                 }
             if !text.isEmpty {
                 Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundColor(.secondary) }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).tip("Clear search")
             } else if shortcut && !focused {
                 KeyHint("⌘F")
             }

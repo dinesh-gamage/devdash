@@ -108,7 +108,7 @@ struct RepoChangesView: View {
                     CheckBox(on: all, size: 16)
                         .contentShape(Rectangle())
                         .pointerStyle(.link).onTapGesture { included = all ? [] : Set(changes.map(\.path)) }
-                        .help("Include all in the commit")
+                        .tip("Include all in the commit")
                     Text(changes.isEmpty ? "No changes" : "\(changes.count) changed file\(changes.count == 1 ? "" : "s")")
                         .font(.callout.weight(.semibold))
                     Spacer()
@@ -224,7 +224,7 @@ struct RepoChangesView: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(included.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || busy != nil)
-                    .help("Commits only the ticked files (⌘Return)")
+                    .tip("Commits only the ticked files (⌘Return)")
             }
         }
         .padding(12)
@@ -303,7 +303,7 @@ struct StatusLetter: View {
         return Text(letter).font(.caption.monospaced().weight(.bold)).foregroundColor(color)
             .frame(width: 18, height: 18)
             .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-            .help(change.label)
+            .tip(change.label)
     }
 }
 

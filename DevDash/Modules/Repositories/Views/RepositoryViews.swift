@@ -413,7 +413,7 @@ struct RepositoryDetailView: View {
                     Text("Found").font(.caption.weight(.semibold)).foregroundColor(.secondary)
                     ForEach(found, id: \.self) { f in
                         HStack {
-                            Text((f as NSString).lastPathComponent).font(.system(.callout, design: .monospaced)).help(f)
+                            Text((f as NSString).lastPathComponent).font(.system(.callout, design: .monospaced)).tip(f)
                             Spacer()
                             Button("Link") { setWorkspace(f) }
                         }
@@ -467,10 +467,10 @@ struct RepositoryDetailView: View {
                         Badge(name, icon: "terminal", variant: .secondary)
                         Spacer()
                         Button { openInScripts(script) } label: { Image(systemName: "arrow.up.forward.square") }
-                            .buttonStyle(.plain).foregroundColor(.secondary).help("Open in Service Manager › Scripts")
+                            .buttonStyle(.plain).foregroundColor(.secondary).tip("Open in Service Manager › Scripts")
                         if repo.isCloned, let dir = repo.path {
                             Button { runScript(script, in: dir) } label: { Image(systemName: "play.fill") }
-                                .buttonStyle(.plain).foregroundColor(.accentColor).help("Run in Terminal, in the repository folder")
+                                .buttonStyle(.plain).foregroundColor(.accentColor).tip("Run in Terminal, in the repository folder")
                         }
                     }
                     codeBox(lib.text(of: script), placeholder: false, maxLines: 14)
@@ -481,7 +481,7 @@ struct RepositoryDetailView: View {
         } else {
             noteBlock(title, text, run: nil, inRepo: true) {
                 Button { makeScript(title: title, text: text) } label: { Image(systemName: "terminal") }
-                    .buttonStyle(.plain).foregroundColor(.secondary).help("Save as a script in Scripts and link it")
+                    .buttonStyle(.plain).foregroundColor(.secondary).tip("Save as a script in Scripts and link it")
             }
         }
     }
@@ -496,13 +496,13 @@ struct RepositoryDetailView: View {
                 if !text.isEmpty {
                     extra()
                     Button { copyToPasteboard(text) } label: { Image(systemName: "doc.on.doc") }
-                        .buttonStyle(.plain).foregroundColor(.secondary).help("Copy")
+                        .buttonStyle(.plain).foregroundColor(.secondary).tip("Copy")
                     if let run {
                         Button(action: run) { Image(systemName: "play.fill") }.buttonStyle(.plain).foregroundColor(.accentColor)
-                            .help("Run in Terminal")
+                            .tip("Run in Terminal")
                     } else if inRepo, repo.isCloned, let dir = repo.path {
                         Button { terminalInRepo("cd \(ShellCommand.quote(dir))\n\(text)") } label: { Image(systemName: "play.fill") }
-                            .buttonStyle(.plain).foregroundColor(.accentColor).help("Run in Terminal, in the repository folder")
+                            .buttonStyle(.plain).foregroundColor(.accentColor).tip("Run in Terminal, in the repository folder")
                     }
                 }
             }
@@ -772,15 +772,18 @@ struct ScanRootsEditor: View {
     @ObservedObject private var state = RepositoriesState.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Folders to scan").font(.headline)
-            Text("Scan looks for git folders inside these, up to 20 levels deep. It skips hidden folders, node_modules and links.")
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            ForEach(Array(state.manager.roots.enumerated()), id: \.offset) { i, root in
-                HStack {
-                    Text(root).font(.system(.callout, design: .monospaced))
-                    Spacer()
-                    RemoveRowButton { state.manager.roots.remove(at: i) }
+        SheetForm("Folders to Scan", subtitle: "Scan looks for git folders inside these, up to 20 levels deep. It skips hidden folders, node_modules and links.", width: 640) {
+            InfoBox {
+                if state.manager.roots.isEmpty { Text("No folders yet").foregroundColor(.secondary).padding(14) }
+                ForEach(Array(state.manager.roots.enumerated()), id: \.offset) { i, root in
+                    if i > 0 { Divider() }
+                    HStack(spacing: 10) {
+                        Image(systemName: "folder").foregroundColor(.secondary)
+                        Text(root).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        RemoveRowButton { state.manager.roots.remove(at: i) }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 8)
                 }
             }
             Button {
@@ -789,16 +792,12 @@ struct ScanRootsEditor: View {
                 p.canChooseDirectories = true
                 p.allowsMultipleSelection = true
                 if p.runModal() == .OK { state.manager.roots += p.urls.map(\.path).filter { !state.manager.roots.contains($0) } }
-            } label: { Label("Add Folder", systemImage: "plus.circle") }
-            .buttonStyle(.plain).foregroundColor(.accentColor)
-            HStack {
-                Spacer()
-                Button("Scan Now") { dismiss(); state.scan() }
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
+            } label: { Label("Add Folder", systemImage: "plus") }
+        } footer: {
+            Spacer()
+            Button("Scan Now") { dismiss(); state.scan() }
+            Button("Done") { dismiss() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         }
-        .padding(20)
-        .frame(width: 480)
     }
 }
 
@@ -816,28 +815,31 @@ struct EnvFileSheet: View {
     var body: some View {
         let env = manager.environment(for: repo)
         let text = RepositoryManager.dotenv(env.values, mask: reveal ? [] : Set(repo.secretEnv.keys))
-        VStack(alignment: .leading, spacing: 12) {
-            Text(".env for \(repo.name)").font(.headline)
-            Text(text)
-                .font(.system(.callout, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(10)
-                .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
-            if !env.missing.isEmpty {
-                Text("Not found in Credentials: \(env.missing.joined(separator: ", "))").font(.caption).foregroundColor(.orange)
+        SheetForm(".env File", subtitle: "Variables of \(repo.name). Secrets stay hidden until you reveal them.", width: 720) {
+            ScrollView([.vertical, .horizontal]) {
+                Text(text.isEmpty ? "No variables" : text)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
             }
-            if let note { Text(note).font(.caption).foregroundColor(.secondary) }
-            HStack {
-                Toggle("Reveal secrets", isOn: $reveal).toggleStyle(.checkbox).disabled(repo.secretEnv.isEmpty)
-                Spacer()
-                Button("Copy") { copyToPasteboard(RepositoryManager.dotenv(env.values, mask: reveal ? [] : Set(repo.secretEnv.keys))) }
-                Button("Save .env") { Task { await save(env.values) } }
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            .frame(minHeight: 120, maxHeight: 320)
+            .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            if !env.missing.isEmpty { Notice("Not found in Credentials: \(env.missing.joined(separator: ", "))") }
+            if let note { Notice(note, color: .green, icon: "checkmark.circle.fill") }
+        } footer: {
+            HStack(spacing: 10) {
+                CheckBox(on: reveal, size: 18)
+                Text("Reveal secrets")
             }
+            .contentShape(Rectangle())
+            .pointerStyle(.link).onTapGesture { if !repo.secretEnv.isEmpty { reveal.toggle() } }
+            .opacity(repo.secretEnv.isEmpty ? 0.4 : 1)
+            Spacer()
+            Button("Copy") { copyToPasteboard(text) }
+            Button("Save .env") { Task { await save(env.values) } }
+            Button("Done") { dismiss() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         }
-        .padding(20)
-        .frame(width: 560)
     }
 
     /// Writes the real values (0600). Warns when the file would not be ignored by git.

@@ -212,7 +212,7 @@ private struct CommitRowView: View {
                 Text(row.commit.author).font(.caption).foregroundColor(.secondary).lineLimit(1).frame(width: 140, alignment: .trailing)
                 Text(row.commit.date.formatted(.relative(presentation: .numeric, unitsStyle: .abbreviated)))
                     .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 90, alignment: .trailing)
-                    .help(row.commit.date.formatted(date: .abbreviated, time: .shortened))
+                    .tip(row.commit.date.formatted(date: .abbreviated, time: .shortened))
                 Text(row.commit.hash.prefix(8)).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary.opacity(0.7))
                     .frame(width: 70, alignment: .trailing)
             }
@@ -592,26 +592,24 @@ private struct CommitBranchSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("New branch at \(hash.prefix(8))").font(.headline)
-            InputField("feature/LPVR-1234-short-name", text: $name, mono: true)
-            Toggle("Check it out after creating", isOn: $checkout).toggleStyle(.checkbox)
-            if let error { Text(error).font(.caption).foregroundColor(.red) }
-            HStack(spacing: 12) {
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create") {
-                    let n = name.trimmingCharacters(in: .whitespaces)
-                    Task {
-                        do { try await GitService.createBranch(repo.path ?? "", name: n, from: hash, checkout: checkout); done(n); dismiss() }
-                        catch { self.error = error.localizedDescription }
-                    }
-                }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+        SheetForm("New Branch", subtitle: "Starts at commit \(hash.prefix(8)).", width: 600) {
+            FormField(label: "Name") { InputField("feature/LPVR-1234-short-name", text: $name, mono: true) }
+            InfoBox {
+                CheckRow(on: checkout, toggle: { checkout.toggle() }) { Text("Check it out after creating"); Spacer(minLength: 0) }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            if let error { Notice(error, color: .red) }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Create") {
+                let n = name.trimmingCharacters(in: .whitespaces)
+                Task {
+                    do { try await GitService.createBranch(repo.path ?? "", name: n, from: hash, checkout: checkout); done(n); dismiss() }
+                    catch { self.error = error.localizedDescription }
+                }
+            }
+            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .padding(22)
-        .frame(width: 420)
     }
 }

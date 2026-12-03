@@ -166,7 +166,7 @@ struct VariantButton: View {
                 }
             }
             .buttonStyle(.plain)
-            .help(tooltip ?? "")
+            .tip(tooltip)
             .disabled(isLoading)
             .onHover { hovering in
                 isHovered = hovering

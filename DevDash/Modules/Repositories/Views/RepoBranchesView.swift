@@ -64,7 +64,7 @@ struct IconAction: View {
         .buttonStyle(.borderless)
         .foregroundColor(disabled ? .secondary.opacity(0.35) : (tint ?? .secondary))
         .disabled(disabled)
-        .help(help)
+        .tip(help)
     }
 }
 
@@ -80,28 +80,25 @@ struct AddRemoteSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Add Remote").font(.headline)
+        SheetForm("Add Remote", subtitle: "Only adds the name and URL here. Nothing is sent.", width: 600) {
             FormField(label: "Name") { TextField("upstream", text: $name).textFieldStyle(.app) }
             FormField(label: "URL") { TextField("git@github.com:org/repo.git", text: $url).textFieldStyle(.app) }
-            if let error { Text(error).font(.caption).foregroundColor(.red) }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Add") {
-                    Task {
-                        do {
-                            _ = try await GitService.check(path, ["remote", "add", "--", name.trimmingCharacters(in: .whitespaces), url.trimmingCharacters(in: .whitespaces)])
-                            onDone(); dismiss()
-                        } catch { self.error = error.localizedDescription }
-                    }
+            if let error { Notice(error, color: .red) }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Add") {
+                Task {
+                    do {
+                        _ = try await GitService.check(path, ["remote", "add", "--", name.trimmingCharacters(in: .whitespaces), url.trimmingCharacters(in: .whitespaces)])
+                        onDone(); dismiss()
+                    } catch { self.error = error.localizedDescription }
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || url.trimmingCharacters(in: .whitespaces).isEmpty)
             }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || url.trimmingCharacters(in: .whitespaces).isEmpty)
         }
-        .padding(20)
-        .frame(width: 440)
     }
 }
 
@@ -119,38 +116,40 @@ struct VPNSettingsSheet: View {
     @State private var checking = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("VPN for private git hosts").font(.headline)
-            Text("Before fetch, pull, push or clone on these hosts, DevDash checks the VPN service. If it is not running, DevDash starts it and waits while you type the VPN password.")
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            Picker("VPN service", selection: $serviceID) {
-                Text("None").tag(UUID?.none)
-                ForEach(services.servicesList) { Text($0.name).tag(Optional($0.id)) }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Hosts behind the VPN, one per line. Subdomains count too.").font(.caption).foregroundColor(.secondary)
-                CodeEditor(text: $hosts, highlighter: { _ in })
-                    .frame(height: 90)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.primary.opacity(0.15)))
-            }
-            HStack(spacing: 8) {
-                Button("Check Now") { Task { await check() } }.disabled(serviceID == nil || checking)
-                if checking { ProgressView().controlSize(.small) }
-                if let status { Text(status).font(.caption).foregroundColor(.secondary) }
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    manager.vpnServiceID = serviceID
-                    manager.vpnHosts = hosts.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
-                    dismiss()
+        SheetForm("VPN for Private Git Hosts",
+                  subtitle: "Before fetch, pull, push or clone on these hosts, DevDash checks the VPN service. If it is not running, DevDash starts it and waits while you type the VPN password.",
+                  width: 660) {
+            FormField(label: "VPN service") {
+                HStack(spacing: 12) {
+                    Picker(selection: $serviceID) {
+                        Text("None").tag(UUID?.none)
+                        ForEach(services.servicesList) { Text($0.name).tag(Optional($0.id)) }
+                    } label: { EmptyView() }
+                    .labelsHidden().fixedSize()
+                    Button("Check Now") { Task { await check() } }.disabled(serviceID == nil || checking)
+                    if checking { ProgressView().controlSize(.small) }
+                    Spacer(minLength: 0)
                 }
-                .keyboardShortcut(.defaultAction)
             }
+            if let status { Notice(status, color: .secondary, icon: "info.circle") }
+            FormField(label: "Hosts behind the VPN", hint: "One per line. Subdomains count too.") {
+                CodeEditor(text: $hosts, highlighter: { _ in })
+                    .frame(height: 110)
+                    .padding(4)
+                    .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.18)))
+            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") {
+                manager.vpnServiceID = serviceID
+                manager.vpnHosts = hosts.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
         }
-        .padding(20)
-        .frame(width: 460)
         .onAppear {
             serviceID = manager.vpnServiceID ?? VPN.service?.id
             hosts = manager.vpnHosts.joined(separator: "\n")

@@ -24,6 +24,6 @@ struct RemoveRowButton: View {
         .buttonStyle(.plain)
         .pointerStyle(.link)
         .onHover { hover = $0 }
-        .help(help)
+        .tip(help)
     }
 }

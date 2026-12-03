@@ -271,11 +271,13 @@ struct ModuleSidebarList<Item: Identifiable, HeaderContent: View>: View {
 
             // Search bar (optional)
             if searchEnabled {
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15))
                         .foregroundColor(.secondary)
                     TextField(searchPlaceholder, text: $searchText)
                         .textFieldStyle(.plain)
+                        .font(.system(size: 15))
 
                     if !searchText.isEmpty {
                         Button(action: { searchText = "" }) {
@@ -285,8 +287,11 @@ struct ModuleSidebarList<Item: Identifiable, HeaderContent: View>: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(8)
-                .background(Color(NSColor.controlBackgroundColor))
+                .padding(.horizontal, 12)
+                .frame(height: 40)
+                .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color.primary.opacity(0.15)))
+                .padding(.horizontal, 10).padding(.vertical, 8)
 
                 Divider()
             }
