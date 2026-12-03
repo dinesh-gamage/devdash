@@ -634,8 +634,18 @@ struct RepositoryEditor: View {
     @State private var secretVars: [SecretVar] = []
 
     var body: some View {
-        ScrollView { form }.frame(width: 640).frame(minHeight: 420, idealHeight: 640)
-            .controlSize(.extraLarge)
+        VStack(spacing: 0) {
+            Text(RepositoriesState.shared.manager.repo(repo.id) == nil ? "Add Repository" : "Edit Repository")
+                .font(.title3.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+            Divider()
+            ScrollView { form }
+            Divider()
+            footer
+        }
+        .frame(width: 640).frame(minHeight: 420, idealHeight: 680)
+        .controlSize(.extraLarge)
     }
 
     private var hasSteps: Bool {
@@ -645,7 +655,6 @@ struct RepositoryEditor: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text(RepositoriesState.shared.manager.repo(repo.id) == nil ? "Add Repository" : "Edit Repository").font(.title3.weight(.semibold))
             FormField(label: "Name") { TextField("my-service", text: $repo.name).textFieldStyle(.app) }
             FormField(label: "Origin") { TextField("git@github.com:org/repo.git", text: $repo.origin).textFieldStyle(.app) }
             FormField(label: "Local folder", hint: "Empty if not cloned. A scan fills it in.") {
@@ -691,24 +700,6 @@ struct RepositoryEditor: View {
                 }
                 .padding(18)
             }
-            HStack(spacing: 10) {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") {
-                    let p = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
-                    repo.path = p.isEmpty ? nil : p
-                    repo.name = repo.name.trimmingCharacters(in: .whitespaces)
-                    repo.env = Dictionary(envVars.filter { !$0.key.isEmpty }.map { ($0.key, $0.value) }) { _, b in b }
-                    repo.secretEnv = Dictionary(secretVars.filter { !$0.name.isEmpty && !$0.ref.title.isEmpty }.map { ($0.name, $0.ref) }) { _, b in b }
-                    RepositoriesState.shared.manager.upsert(repo)
-                    RepositoriesState.shared.selectedID = repo.id
-                    dismiss()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .disabled(repo.name.trimmingCharacters(in: .whitespaces).isEmpty || (repo.origin.isEmpty && path.isEmpty))
-            }
-            .padding(.top, 4)
         }
         .padding(24)
         .frame(width: 640)
@@ -717,6 +708,27 @@ struct RepositoryEditor: View {
             envVars = repo.env.keys.sorted().map { EnvVar(key: $0, value: repo.env[$0]!) }
             secretVars = repo.secretEnv.keys.sorted().map { SecretVar(name: $0, ref: repo.secretEnv[$0]!) }
         }
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") {
+                let p = (path.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
+                repo.path = p.isEmpty ? nil : p
+                repo.name = repo.name.trimmingCharacters(in: .whitespaces)
+                repo.env = Dictionary(envVars.filter { !$0.key.isEmpty }.map { ($0.key, $0.value) }) { _, b in b }
+                repo.secretEnv = Dictionary(secretVars.filter { !$0.name.isEmpty && !$0.ref.title.isEmpty }.map { ($0.name, $0.ref) }) { _, b in b }
+                RepositoriesState.shared.manager.upsert(repo)
+                RepositoriesState.shared.selectedID = repo.id
+                dismiss()
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(repo.name.trimmingCharacters(in: .whitespaces).isEmpty || (repo.origin.isEmpty && path.isEmpty))
+        }
+        .padding(.horizontal, 24).padding(.vertical, 14)
     }
 
     private func varHeader(_ title: String, _ hint: String) -> some View {

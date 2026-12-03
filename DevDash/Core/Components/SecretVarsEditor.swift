@@ -20,6 +20,9 @@ struct SecretVarsEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !compact && all.isEmpty {
+                Notice("No credentials saved yet. Add one in Credentials first, then pick it here.", color: .secondary, icon: "info.circle")
+            }
             if !compact { HStack(spacing: 4) {
                 Image(systemName: "lock.fill").foregroundColor(.secondary).font(.caption)
                 Text("Filled from Credentials each time it runs. The value is never saved here.")
