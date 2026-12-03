@@ -12,20 +12,32 @@ struct DBBrowserView: View {
     @AppStorage("dbExplorer.treeWidth") private var treeWidth = 280.0
 
     var body: some View {
-        HStack(spacing: 0) {
-            DBTreeView(model: model)
-                .frame(width: treeWidth)
-            DragDivider(axis: .vertical, value: $treeWidth, range: 200...700)
-            VStack(spacing: 0) {
-                DBTabBar(model: model)
-                Divider()
-                if let tab = model.selectedTab {
-                    DBQueryTabView(model: model, tab: tab).id(tab.id)
-                } else {
-                    Spacer()
+        VStack(spacing: 0) {
+            DBConnectionHeader(model: model)
+                .padding(.horizontal, 24).padding(.vertical, 16)
+            Divider()
+            HStack(spacing: 0) {
+                DBTreeView(model: model)
+                    .frame(width: treeWidth)
+                DragDivider(axis: .vertical, value: $treeWidth, range: 200...700)
+                VStack(spacing: 0) {
+                    DBTabBar(model: model)
+                    Divider()
+                    if let tab = model.selectedTab {
+                        DBQueryTabView(model: model, tab: tab).id(tab.id)
+                    } else {
+                        Spacer()
+                    }
+                }
+                .frame(minWidth: 400)
+                if model.showingQuickOpen {
+                    Divider()
+                    DBSavedQueriesPanel(model: model)
+                        .frame(width: 460)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
-            .frame(minWidth: 400)
+            .animation(.easeOut(duration: 0.15), value: model.showingQuickOpen)
         }
         .task { if model.databases.isEmpty { await model.load() } }
         .alert("Run a statement that changes data?", isPresented: Binding(get: { model.pendingRun != nil }, set: { if !$0 { model.pendingRun = nil } })) {
@@ -34,27 +46,151 @@ struct DBBrowserView: View {
         } message: {
             Text("This SQL contains INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE or EXEC, and runs against \(model.pendingRun?.database ?? "") on \(model.connection.address).")
         }
-        .alert("Save Query", isPresented: Binding(get: { model.savingTab != nil }, set: { if !$0 { model.savingTab = nil } })) {
-            SaveNameField(model: model)
-        } message: {
-            Text("Saved as a .sql file in DevDash's Queries folder.")
-        }
+        .sheet(item: $model.savingTab) { tab in DBSaveQuerySheet(model: model, tab: tab) }
         .alert(model.notice ?? "", isPresented: Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
             Button("OK", role: .cancel) {}
         }
-        .sheet(isPresented: $model.showingQuickOpen) { DBQuickOpen(model: model) }
     }
 }
 
-/// The name field and buttons of the Save alert.
-private struct SaveNameField: View {
+// MARK: - Connection header
+
+/// Summary of the connection on the left, labelled tiles on the right, details folded below.
+struct DBConnectionHeader: View {
     @ObservedObject var model: DBBrowserModel
-    @State private var name = ""
+
+    private var connection: DBConnection { model.connection }
 
     var body: some View {
-        TextField("Name", text: $name)
-        Button("Cancel", role: .cancel) {}
-        Button("Save") { if let tab = model.savingTab { model.save(tab, as: name) } }
+        VStack(alignment: .leading, spacing: 14) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 24) {
+                    summary.fixedSize()
+                    Spacer(minLength: 16)
+                    HStack(spacing: 10) { tiles }
+                }
+                VStack(alignment: .leading, spacing: 14) {
+                    summary
+                    FlowLayout(spacing: 10) { tiles }
+                }
+            }
+            if let error = model.loadError {
+                Notice(error, color: .red, icon: "xmark.octagon.fill")
+            }
+            details
+        }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(connection.name).font(.title2.weight(.semibold)).lineLimit(1)
+            ChipRow(chips: chips)
+            Text("\(connection.user)@\(connection.address)" + (connection.database.isEmpty ? "" : " · opens in \(connection.database)"))
+                .font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
+                .lineLimit(1).truncationMode(.middle)
+        }
+    }
+
+    private var chips: [(String, Color)] {
+        var c: [(String, Color)] = []
+        if model.loading.contains("") {
+            c.append(("Connecting", .orange))
+        } else if model.loadError != nil {
+            c.append(("Cannot connect", .red))
+        } else if !model.databases.isEmpty {
+            c.append(("Connected", .green))
+        } else {
+            c.append(("Not connected", .secondary))
+        }
+        c.append((connection.kind.label, .secondary))
+        if !model.databases.isEmpty {
+            c.append(("\(model.databases.count) database\(model.databases.count == 1 ? "" : "s")", .secondary))
+        }
+        let saved = SavedQueries.shared.all.count
+        if saved > 0 { c.append(("\(saved) saved quer\(saved == 1 ? "y" : "ies")", .secondary)) }
+        return c
+    }
+
+    @ViewBuilder
+    private var tiles: some View {
+        let connected = !model.databases.isEmpty
+        tile(connected ? "Reconnect" : "Connect", "arrow.clockwise", disabled: model.loading.contains("")) {
+            Task { await model.refresh() }
+        }
+        tile("New Query", "plus", disabled: !connected) { model.newTab() }
+        tile("Saved", "bookmark", on: model.showingQuickOpen) { model.showingQuickOpen.toggle() }
+        tile("Edit", "pencil") { DBExplorerState.shared.editing = connection }
+        tile("Delete", "trash", tint: .red) { DBExplorerState.shared.deleting = connection }
+    }
+
+    private func tile(_ title: String, _ icon: String, tint: Color? = nil, on: Bool = false, disabled: Bool = false,
+                      _ action: @escaping () -> Void) -> some View {
+        ActionTile(title, icon, tint: on ? .accentColor : tint, disabled: disabled, action: action)
+            .frame(width: 88)
+            .background(on ? Color.accentColor.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var details: some View {
+        FoldBox("Connection details", summary: connection.address, icon: "info.circle") {
+            Divider()
+            copyLine("Host", connection.host)
+            Divider()
+            infoLine("Port", String(connection.port), mono: true)
+            Divider()
+            copyLine("User", connection.user)
+            Divider()
+            infoLine("Default database", connection.database.isEmpty ? "Server default" : connection.database)
+            Divider()
+            infoLine("Server certificate", connection.trustServerCertificate ? "Trusted without checking" : "Checked")
+            if let version = model.tabs.lazy.compactMap({ $0.output?.serverVersion }).first {
+                Divider()
+                copyLine("Server version", version.components(separatedBy: "\n").first ?? version)
+            }
+        }
+    }
+
+    private func copyLine(_ label: String, _ value: String) -> some View {
+        infoRow(label) {
+            Text(value).font(.system(.callout, design: .monospaced)).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
+            Button { DBExport.copyText(value) } label: { Image(systemName: "doc.on.doc") }
+                .buttonStyle(.plain).foregroundColor(.secondary).pointerStyle(.link).tip("Copy")
+        }
+    }
+}
+
+// MARK: - Save sheet
+
+/// Asks for a name the first time a tab is saved.
+struct DBSaveQuerySheet: View {
+    @ObservedObject var model: DBBrowserModel
+    let tab: DBQueryTab
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+
+    private var valid: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var exists: Bool {
+        SavedQueries.shared.all.contains { $0.name.caseInsensitiveCompare(name.trimmingCharacters(in: .whitespaces)) == .orderedSame }
+    }
+
+    var body: some View {
+        SheetForm("Save Query", subtitle: "Saved as a .sql file in DevDash's Queries folder. Every connection can open it.") {
+            FormField(label: "Name") {
+                InputField("e.g. Active users", text: $name).onSubmit(save)
+            }
+            if exists {
+                Notice("A saved query with this name exists. Saving replaces it.")
+            }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save", action: save).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
+        }
+    }
+
+    private func save() {
+        guard valid else { return }
+        model.save(tab, as: name)
+        dismiss()
     }
 }
 
@@ -77,7 +213,7 @@ struct DBTabBar: View {
             Button { model.newTab() } label: { ShortcutLabel("New", icon: "plus", keys: "⌘T") }
                 .buttonStyle(.borderless)
                 .keyboardShortcut("t", modifiers: .command)
-                .help("New query tab (⌘T)")
+                .tip("New query tab (⌘T)")
                 .padding(.horizontal, 8)
         }
         .frame(height: 38)
@@ -105,14 +241,16 @@ private struct DBTabButton: View {
             }
             .buttonStyle(.plain)
             .onHover { closeHover = $0 }
-            .help("Close (⌘W)")
+            .tip("Close (⌘W)")
         }
         .font(.body)
         .padding(.leading, 12)
         .padding(.trailing, 4)
         .padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Color.accentColor.opacity(0.18) : Color.clear))
+        .frame(minHeight: 30)
         .contentShape(Rectangle())
+        .pointerStyle(.link)
         .onTapGesture(perform: select)
         .onHover { hovering = $0 }
     }
@@ -157,35 +295,42 @@ struct DBQueryTabView: View {
         }
     }
 
+    /// Database on the left with Run beside it; saving and opening on the right.
     private var toolbar: some View {
-        HStack(spacing: 8) {
-            Picker("Database", selection: $tab.database) {
+        HStack(spacing: 10) {
+            Image(systemName: "cylinder").foregroundColor(.secondary)
+            Picker(selection: $tab.database) {
                 ForEach(model.databases, id: \.self) { Text($0).tag($0) }
-            }
+            } label: { EmptyView() }
             .labelsHidden()
-            .frame(maxWidth: 220)
-            Spacer()
-            Button { model.save(tab) } label: { ShortcutLabel("Save", icon: "square.and.arrow.down", keys: "⌘S") }
-                .keyboardShortcut("s", modifiers: .command)
-                .help("Save query (⌘S)")
-            Button { model.showingQuickOpen = true } label: { ShortcutLabel("Open", icon: "folder", keys: "⌘O") }
-                .keyboardShortcut("o", modifiers: .command)
-                .help("Open a saved query (⌘O)")
+            .fixedSize()
+            .tip("Database this tab runs in")
             if tab.running {
                 Button { model.cancel(tab) } label: { ShortcutLabel("Cancel", icon: "stop.fill", keys: "⌘.") }
                     .buttonStyle(.bordered)
-                    .help("Cancel (⌘.)")
+                    .tint(.red)
+                    .keyboardShortcut(".", modifiers: .command)
             } else {
                 Button { model.run(tab) } label: { ShortcutLabel("Run", icon: "play.fill", keys: "⌘↩") }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(tab.sql.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .help("Run the selection, or everything (⌘↩ or F5)")
+                    .tip("Runs the selection, or everything (⌘↩ or F5)")
             }
+            Spacer(minLength: 12)
+            Text("Up to \(DBManager.maxRows.formatted()) rows")
+                .font(.caption).foregroundColor(.secondary)
+                .lineLimit(1).fixedSize()
+                .tip("Rows kept per result set. The total is still counted.")
+            Button { model.save(tab) } label: { ShortcutLabel("Save", icon: "square.and.arrow.down", keys: "⌘S") }
+                .buttonStyle(.bordered)
+                .keyboardShortcut("s", modifiers: .command)
+            Button { model.showingQuickOpen.toggle() } label: { ShortcutLabel("Open", icon: "bookmark", keys: "⌘O") }
+                .buttonStyle(.bordered)
+                .keyboardShortcut("o", modifiers: .command)
         }
-        .labelStyle(.titleAndIcon)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 }
 
@@ -218,49 +363,159 @@ struct DragDivider: View {
     }
 }
 
-// MARK: - Quick open
+// MARK: - Saved queries panel
 
-struct DBQuickOpen: View {
+/// Saved queries in a right side panel: search and pick on top; a picked query shows its SQL and actions.
+/// ⌘O opens it with the search focused. Up/Down move, Return opens in the editor, Esc clears then closes.
+struct DBSavedQueriesPanel: View {
     @ObservedObject var model: DBBrowserModel
     @ObservedObject var saved = SavedQueries.shared
-    @Environment(\.dismiss) private var dismiss
     @State private var filter = ""
+    @State private var cursor: Int?
+    @State private var picked: SavedQuery?
+    @State private var newName = ""
+    @State private var confirmDelete = false
+    @State private var error: String?
 
     private var matches: [SavedQuery] {
         filter.isEmpty ? saved.all : saved.all.filter { $0.name.localizedCaseInsensitiveContains(filter) }
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                TextField("Open saved query", text: $filter)
-                    .textFieldStyle(.app)
-                    .onSubmit { if let first = matches.first { open(first) } }
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .bold)).foregroundColor(.secondary)
-                        .frame(width: 26, height: 26).contentShape(Rectangle())
-                }
-                    .buttonStyle(.plain)
-                    .keyboardShortcut(.cancelAction)
-                    .help("Close (Esc)")
-            }
-            .padding(12)
-            Divider()
-            List(matches) { query in
-                Label(query.name, systemImage: "doc.text")
-                    .contentShape(Rectangle())
-                    .onTapGesture { open(query) }
-            }
-            .overlay { if matches.isEmpty { Text("No saved queries").foregroundColor(.secondary) } }
+        Group {
+            if let picked, saved.all.contains(picked) { detail(picked) } else { list }
         }
-        .frame(width: 460, height: 360)
-        .onExitCommand { dismiss() }
+        .confirmAlert("Delete Saved Query", isPresented: $confirmDelete,
+                      message: "Move '\(picked?.name ?? "")' to the Trash? Open tabs keep their text.",
+                      word: "delete", action: "Move to Trash") {
+            guard let query = picked else { return }
+            do {
+                try saved.delete(query)
+                self.picked = nil
+            } catch {
+                self.error = "Could not move it to the Trash: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    // MARK: List
+
+    private var list: some View {
+        SidePanel(icon: "bookmark", title: "Saved Queries",
+                  subtitle: "Plain .sql files shared by every connection.", close: close) {
+            SearchBox(text: $filter, prompt: "Search saved queries", autoFocus: true,
+                      onMove: { cursor = stepIndex(cursor, by: $0, count: matches.count) },
+                      onSubmit: { if let q = matches[safe: cursor ?? 0] { open(q) } },
+                      onEscape: close)
+                .onChange(of: filter) { cursor = matches.isEmpty ? nil : 0 }
+            if matches.isEmpty {
+                Text(saved.all.isEmpty ? "No saved queries yet. Save a tab with ⌘S." : "No saved query matches '\(filter)'.")
+                    .font(.callout).foregroundColor(.secondary)
+            } else {
+                InfoBox {
+                    ForEach(Array(matches.enumerated()), id: \.element.id) { i, query in
+                        if i > 0 { Divider() }
+                        row(query, isCursor: i == cursor)
+                    }
+                }
+                .controlSize(.regular)
+            }
+            Button { NSWorkspace.shared.open(saved.folder) } label: { Label("Show Queries Folder", systemImage: "folder") }
+                .buttonStyle(.bordered)
+        }
+    }
+
+    private func row(_ query: SavedQuery, isCursor: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.text").foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(query.name).lineLimit(1)
+                if let first = firstLine(of: query) {
+                    Text(first).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary).lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            Button("Open") { open(query) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .background(isCursor ? Color.accentColor.opacity(0.15) : .clear)
+        .contentShape(Rectangle())
+        .pointerStyle(.link)
+        .onTapGesture { show(query) }
+    }
+
+    // MARK: Detail
+
+    private func detail(_ query: SavedQuery) -> some View {
+        SidePanel(icon: "doc.text", title: query.name, subtitle: "Saved query", back: { picked = nil; error = nil }, close: close) {
+            ActionTiles {
+                ActionTile("Open", "arrow.up.forward.square") { open(query) }
+                ActionTile("Reveal", "folder") { saved.reveal(query) }
+                ActionTile("Delete", "trash", tint: .red) { confirmDelete = true }
+            }
+            if let error { Notice(error, color: .red, icon: "xmark.octagon.fill") }
+            PanelSection("Name") {
+                HStack(spacing: 10) {
+                    InputField("Name", text: $newName).onSubmit { rename(query) }
+                    Button("Rename") { rename(query) }
+                        .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || newName == query.name)
+                }
+            }
+            PanelSection("SQL") {
+                Text(preview(of: query))
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            }
+            InfoBox {
+                infoLine("File", query.url.path, mono: true)
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func show(_ query: SavedQuery) {
+        newName = query.name
+        error = nil
+        picked = query
     }
 
     private func open(_ query: SavedQuery) {
         model.open(query)
-        dismiss()
+        close()
     }
+
+    private func close() { model.showingQuickOpen = false }
+
+    private func rename(_ query: SavedQuery) {
+        let name = newName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, name != query.name else { return }
+        do {
+            let url = try saved.rename(query, to: name)
+            model.renamed(from: query.url, to: url)
+            show(SavedQuery(url: url))
+        } catch {
+            self.error = "Could not rename: \(error.localizedDescription)"
+        }
+    }
+
+    private func firstLine(of query: SavedQuery) -> String? {
+        saved.text(of: query)?.split(separator: "\n").lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty && !$0.hasPrefix("--") }
+    }
+
+    private func preview(of query: SavedQuery) -> String {
+        let lines = (saved.text(of: query) ?? "").components(separatedBy: "\n")
+        return lines.prefix(60).joined(separator: "\n") + (lines.count > 60 ? "\n…" : "")
+    }
+}
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
 
 /// A button label that shows its keyboard shortcut, e.g. "Run ⌘↩".

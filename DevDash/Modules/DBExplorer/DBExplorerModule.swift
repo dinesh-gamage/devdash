@@ -117,19 +117,17 @@ struct DBExplorerSidebarView: View {
         }) { connection in
             DBConnectionFormView(manager: state.manager, existing: connection)
         }
-        .alert("Delete Connection", isPresented: Binding(get: { state.deleting != nil }, set: { if !$0 { state.deleting = nil } })) {
-            Button("Cancel", role: .cancel) { state.deleting = nil }
-            Button("Delete", role: .destructive) {
-                if let connection = state.deleting {
-                    state.manager.delete(connection)
-                    state.forget(connection)
-                    if state.selected?.id == connection.id { state.selected = nil }
-                    state.toastQueue.enqueue(message: "'\(connection.name)' deleted")
-                }
-                state.deleting = nil
+        .confirmAlert("Delete Connection",
+                      isPresented: Binding(get: { state.deleting != nil }, set: { if !$0 { state.deleting = nil } }),
+                      message: "Remove '\(state.deleting?.name ?? "")' and its saved password from DevDash? The database is not touched.",
+                      word: "delete", action: "Delete") {
+            if let connection = state.deleting {
+                state.manager.delete(connection)
+                state.forget(connection)
+                if state.selected?.id == connection.id { state.selected = nil }
+                state.toastQueue.enqueue(message: "'\(connection.name)' deleted")
             }
-        } message: {
-            Text("Remove '\(state.deleting?.name ?? "")' and its saved password from DevDash? The database is not touched.")
+            state.deleting = nil
         }
         .alertQueue(state.alertQueue)
         .onAppear { AppTheme.AccentColor.shared.set(.teal) }
@@ -146,18 +144,16 @@ struct DBExplorerDetailView: View {
             DBBrowserView(model: state.browser(for: connection))
                 .id(connection.id)
         } else {
-            VStack(spacing: 16) {
-                Image(systemName: "cylinder.split.1x2")
-                    .font(.system(size: 64))
-                    .foregroundColor(.secondary)
-                Text("Select a Connection")
-                    .font(.title2)
-                    .foregroundColor(.secondary)
-                Text("Choose a connection from the sidebar to browse and query it")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("No connection selected").font(.title2.weight(.semibold))
+                Text("Pick a connection in the sidebar to browse and query it, or add a new one.")
+                    .font(.callout).foregroundColor(.secondary)
+                Button { state.showingAdd = true } label: { Label("Add Connection", systemImage: "plus") }
+                    .buttonStyle(.bordered)
+                    .padding(.top, 6)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, 24).padding(.vertical, 20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
 }
