@@ -84,14 +84,12 @@ struct RepoBranchesView: View {
         let current = items.first(where: \.isCurrent)?.name
         return HStack(alignment: .top, spacing: 24) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Text("\(localAll.count) local branch\(localAll.count == 1 ? "" : "es")").font(.title3.weight(.semibold))
-                    ChipRow(chips: [
+                Text("\(localAll.count) local branch\(localAll.count == 1 ? "" : "es")").font(.title3.weight(.semibold))
+                ChipRow(chips: [
                         merged > 0 ? ("\(merged) merged", .green) : nil,
                         gone > 0 ? ("\(gone) gone on remote", .orange) : nil,
                         prot > 0 ? ("\(prot) protected", .secondary) : nil,
                     ].compactMap { $0 })
-                }
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.triangle.branch").font(.caption)
                     Text([current.map { "On \($0)" }, base.map { "base \($0)" },

@@ -133,26 +133,16 @@ struct RepositoryDetailView: View {
             : s.ahead > 0 ? ("\(s.ahead) to push", .accentColor)
             : s.behind > 0 ? ("\(s.behind) to pull", .orange)
             : ("In sync", .green)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.title3, design: .monospaced).weight(.semibold))
-                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-                ChipRow(chips: [
-                    sync,
-                    s.changed + s.untracked > 0 ? ("\(s.changed + s.untracked) changes", .orange) : ("Clean", .secondary),
-                    s.stashes > 0 ? ("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", .secondary) : nil,
-                ].compactMap { $0 })
-            }
-            if let last {
-                HStack(spacing: 6) {
-                    Image(systemName: "clock").font(.caption)
-                    Text(last.subject).lineLimit(1).truncationMode(.tail)
-                    Text("· \(last.author) · \(last.date.formatted(.relative(presentation: .named)))").lineLimit(1).layoutPriority(1)
-                }
-                .font(.callout).foregroundColor(.secondary)
-            }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(s.detached ? "Detached HEAD" : s.branch).font(.system(.title3, design: .monospaced).weight(.semibold))
+                .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+            ChipRow(chips: [
+                sync,
+                s.changed + s.untracked > 0 ? ("\(s.changed + s.untracked) changes", .orange) : ("Clean", .secondary),
+                s.stashes > 0 ? ("\(s.stashes) stash\(s.stashes == 1 ? "" : "es")", .secondary) : nil,
+            ].compactMap { $0 })
         }
-        .frame(minHeight: 64)
+        .frame(minHeight: 64, alignment: .top)
     }
 
     private var quickActions: some View {
