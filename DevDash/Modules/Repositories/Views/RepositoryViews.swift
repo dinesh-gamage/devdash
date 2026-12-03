@@ -670,25 +670,27 @@ struct RepositoryEditor: View {
             }
             FoldBox("Variables", count: envVars.count + secretVars.count, startOpen: !envVars.isEmpty || !secretVars.isEmpty) {
                 Divider()
-                VStack(alignment: .leading, spacing: 18) {
-                    FormField(label: "Plain values", hint: "Used by setup and run.") {
-                        VStack(alignment: .leading, spacing: 8) {
-                            ForEach($envVars) { $v in
-                                HStack(spacing: 8) {
-                                    TextField("KEY", text: $v.key).textFieldStyle(.app).font(.system(.body, design: .monospaced)).frame(maxWidth: 180)
-                                    TextField("value", text: $v.value).textFieldStyle(.app)
-                                    Button { envVars.removeAll { $0.id == v.id } } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
-                                        .buttonStyle(.plain)
-                                }
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        varHeader("Plain values", "Used by setup and run.")
+                        ForEach($envVars) { $v in
+                            HStack(spacing: 10) {
+                                TextField("KEY", text: $v.key).textFieldStyle(.app).font(.system(.body, design: .monospaced)).frame(maxWidth: 200)
+                                TextField("value", text: $v.value).textFieldStyle(.app)
+                                Button { envVars.removeAll { $0.id == v.id } } label: { Image(systemName: "minus.circle.fill").foregroundColor(.red) }
+                                    .buttonStyle(.plain)
                             }
-                            Button { envVars.append(EnvVar(key: "", value: "")) } label: { Label("Add Variable", systemImage: "plus") }
                         }
+                        Button { envVars.append(EnvVar(key: "", value: "")) } label: { Label("Add Variable", systemImage: "plus") }
+                            .padding(.top, 2)
                     }
-                    FormField(label: "Secret values", hint: "Passwords and tokens stay in Credentials. Read when used.") {
+                    Divider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Secret values").font(.callout.weight(.medium))
                         SecretVarsEditor(vars: $secretVars)
                     }
                 }
-                .padding(14)
+                .padding(18)
             }
             HStack(spacing: 10) {
                 Spacer()
@@ -715,6 +717,13 @@ struct RepositoryEditor: View {
             path = repo.path ?? ""
             envVars = repo.env.keys.sorted().map { EnvVar(key: $0, value: repo.env[$0]!) }
             secretVars = repo.secretEnv.keys.sorted().map { SecretVar(name: $0, ref: repo.secretEnv[$0]!) }
+        }
+    }
+
+    private func varHeader(_ title: String, _ hint: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.callout.weight(.medium))
+            Text(hint).font(.caption).foregroundColor(.secondary)
         }
     }
 

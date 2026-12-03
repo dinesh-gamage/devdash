@@ -19,14 +19,14 @@ struct SecretVarsEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 10) {
             if !compact { HStack(spacing: 4) {
                 Image(systemName: "lock.fill").foregroundColor(.secondary).font(.caption)
                 Text("Filled from Credentials each time it runs. The value is never saved here.")
                     .font(.caption).foregroundColor(.secondary)
             } }
             ForEach($vars) { $v in
-                HStack(spacing: 8) {
+                HStack(spacing: 10) {
                     if !compact {
                         TextField("ENV_NAME", text: $v.name)
                             .textFieldStyle(.app)
@@ -57,10 +57,9 @@ struct SecretVarsEditor: View {
             }
             if !compact {
                 Button { vars.append(SecretVar(name: "", ref: SecretRef(title: ""))) } label: {
-                    Label("Add Secret Variable", systemImage: "plus.circle").font(.callout)
+                    Label("Add Secret Variable", systemImage: "plus")
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
+                .padding(.top, 2)
             }
         }
     }
