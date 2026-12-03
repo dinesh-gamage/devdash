@@ -69,6 +69,22 @@ struct ServiceDetailView: View {
                     VariantButton(icon: "arrow.clockwise", variant: .secondary, tooltip: "Check service status") {
                         Task { await service.checkStatus() }
                     }
+
+                    let pinned = service.config.pinned == true
+                    VariantButton(icon: pinned ? "pin.slash" : "pin", variant: .secondary,
+                                  tooltip: pinned ? "Unpin from Controls" : "Pin to Controls (menu bar panel)") {
+                        ServiceManagerState.shared.manager.setPinned(id: service.id, !pinned)
+                    }
+                    VariantButton(icon: "pencil", variant: .secondary, tooltip: "Edit") {
+                        let state = ServiceManagerState.shared
+                        state.serviceToEdit = service
+                        state.showingEditService = true
+                    }
+                    VariantButton(icon: "trash", variant: .danger, tooltip: "Delete") {
+                        let state = ServiceManagerState.shared
+                        state.serviceToDelete = service
+                        state.showingDeleteConfirmation = true
+                    }
                 }
             },
             statusContent: {

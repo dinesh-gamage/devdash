@@ -41,78 +41,67 @@ struct StackActionButtons: View {
     }
 }
 
-// MARK: - Sidebar section
+// MARK: - Sidebar list
 
-struct StacksSidebarSection: View {
+/// Stacks tab: same list, hover actions and drag order as the services list.
+struct StacksSidebarList: View {
     @ObservedObject private var manager = StackManager.shared
     @ObservedObject private var state = ServiceManagerState.shared
-    @State private var expanded = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button { expanded.toggle() } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.right").rotationEffect(.degrees(expanded ? 90 : 0)).font(.caption2)
-                        Text("Stacks").font(.caption.weight(.semibold)).foregroundColor(.secondary)
-                    }
-                }
-                .buttonStyle(.plain)
-                Spacer()
-                VariantButton(icon: "plus", variant: .secondary, tooltip: "New Stack") {
-                    state.stackToEdit = Stack(name: "")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 6)
-            if expanded {
-                if manager.infos.isEmpty {
-                    Text("Group services to start and stop them together.")
-                        .font(.caption).foregroundColor(.secondary)
-                        .padding(.horizontal, 12).padding(.bottom, 8)
-                }
-                ForEach(manager.infos) { info in
-                    StackRow(info: info, isSelected: state.selectedStackID == info.id) {
-                        state.selectedService = nil
-                        state.selectedStackID = info.id
-                    }
-                }
-            }
-            Divider().padding(.top, 4)
+        ModuleSidebarList(
+            toolbarButtons: [
+                ToolbarButtonConfig(icon: "plus.circle", help: "New Stack") { state.stackToEdit = Stack(name: "") }
+            ],
+            items: manager.infos,
+            emptyState: EmptyStateConfig(
+                icon: "square.stack.3d.up",
+                title: "No Stacks",
+                subtitle: "Group services to start and stop them together",
+                buttonText: "New Stack",
+                buttonIcon: "plus",
+                buttonAction: { state.stackToEdit = Stack(name: "") }
+            ),
+            selectedItem: Binding(
+                get: { manager.infos.first { $0.id == state.selectedStackID } },
+                set: { state.selectedStackID = $0?.id }
+            ),
+            searchEnabled: true,
+            searchPlaceholder: "Search stacks...",
+            searchFilter: { info, text in info.name.localizedCaseInsensitiveContains(text) },
+            headerContent: { ServiceSidebarTabsView() },
+            orderKey: "stacks",
+            orderGroup: { $0.isPinned ? 0 : 1 }
+        ) { info, isSelected in
+            ModuleSidebarListItem(
+                icon: .image(systemName: "square.stack.3d.up.fill", color: info.status.color),
+                title: info.name,
+                subtitle: info.status.isWorking ? info.status.label : "\(info.running)/\(info.total) running",
+                badge: info.isPinned ? Badge("Pinned", icon: "pin.fill", variant: .secondary) : nil,
+                actions: actions(info),
+                isSelected: isSelected,
+                onTap: { state.selectedStackID = info.id }
+            )
         }
     }
-}
 
-private struct StackRow: View {
-    let info: StackInfo
-    let isSelected: Bool
-    let onTap: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "square.stack.3d.up.fill").foregroundColor(info.status.color).frame(width: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(info.name).font(AppTheme.h3).lineLimit(1)
-                Text(info.status.isWorking ? info.status.label : "\(info.running)/\(info.total) running")
-                    .font(.caption).foregroundColor(.secondary).lineLimit(1)
-            }
-            Spacer()
-            if info.isPinned && !hovering { Image(systemName: "pin.fill").font(.caption).foregroundColor(.secondary) }
-        }
-        .overlay(alignment: .trailing) {
-            if hovering || info.status.isWorking {
-                HStack(spacing: AppTheme.actionButtonSpacing) { StackActionButtons(info: info) }
-                    .padding(.leading, 20)
-                    .background(Color(NSColor.controlBackgroundColor))
+    private func actions(_ info: StackInfo) -> [ListItemAction] {
+        guard !info.status.isWorking else { return [] }
+        var a: [ListItemAction] = []
+        if info.status == .down {
+            a.append(ListItemAction(icon: "play.fill", tooltip: "Start stack") { Task { await manager.up(info.id) } })
+        } else {
+            a.append(ListItemAction(icon: "stop.fill", variant: .danger, tooltip: "Stop stack") { Task { await manager.down(info.id) } })
+            a.append(ListItemAction(icon: "arrow.clockwise", tooltip: "Restart stack") { Task { await manager.restart(info.id) } })
+            if info.status == .partial {
+                a.append(ListItemAction(icon: "play.fill", tooltip: "Start the members that are stopped") { Task { await manager.up(info.id) } })
             }
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 12)
-        .background((isSelected || hovering) ? AppTheme.AccentColor.shared.current.opacity(AppTheme.itemSelectedBackground) : .clear)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .onTapGesture(perform: onTap)
+        a.append(ListItemAction(icon: info.isPinned ? "pin.slash" : "pin",
+                                tooltip: info.isPinned ? "Unpin from Controls" : "Pin to Controls (menu bar panel)") {
+            manager.setPinned(info.id, !info.isPinned)
+        })
+        return a
     }
 }
 
@@ -203,8 +192,8 @@ struct StackDetailView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             if case .service(let id) = m, let rt = ServiceManagerState.shared.manager.getRuntime(id: id) {
-                state.selectedStackID = nil
                 state.selectedService = rt
+                state.sidebarTab = .services
             }
         }
     }
