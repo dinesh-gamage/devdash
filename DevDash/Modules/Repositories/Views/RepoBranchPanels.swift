@@ -1282,10 +1282,57 @@ struct BranchSelector: View {
     let branches: [GitBranch]
     @Binding var selection: String
     @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "arrow.triangle.branch").foregroundColor(.secondary)
+                Text(selection).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
+            .overlay(RoundedRectangle(cornerRadius: 7).stroke(open ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: open ? 1.5 : 1))
+            .contentShape(Rectangle())
+            .pointerStyle(.link)
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            BranchPickerList(branches: branches, selection: $selection) { open = false }
+        }
+    }
+}
+
+/// The branch list used in every branch popover: scope tabs (All, Local, each remote) with counts, search,
+/// newest first, keys (Up/Down, Return picks, Esc closes). Pick one, or several with check boxes.
+struct BranchPickerList: View {
+    let branches: [GitBranch]
+    @Binding var picked: Set<String>
+    let multi: Bool
+    let close: () -> Void
+    var onChange: () -> Void = {}
     @State private var search = ""
     /// "All", "Local" or a remote name.
     @State private var scope = "All"
     @State private var cursor = 0
+
+    /// Pick one branch; closes on pick.
+    init(branches: [GitBranch], selection: Binding<String>, close: @escaping () -> Void) {
+        self.branches = branches
+        _picked = Binding(get: { [selection.wrappedValue] }, set: { if let n = $0.first { selection.wrappedValue = n } })
+        self.multi = false
+        self.close = close
+    }
+
+    /// Pick any number of branches; stays open.
+    init(branches: [GitBranch], picked: Binding<Set<String>>, close: @escaping () -> Void, onChange: @escaping () -> Void) {
+        self.branches = branches
+        _picked = picked
+        self.multi = true
+        self.close = close
+        self.onChange = onChange
+    }
 
     private var remoteNames: [String] { Set(branches.compactMap(\.remote)).sorted() }
     private var scopes: [String] { ["All", "Local"] + remoteNames }
@@ -1310,31 +1357,6 @@ struct BranchSelector: View {
     private var flat: [GitBranch] { groups.flatMap(\.1) }
 
     var body: some View {
-        Button { open.toggle() } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "arrow.triangle.branch").foregroundColor(.secondary)
-                Text(selection).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                Spacer()
-                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundColor(.secondary)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Color(NSColor.textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(open ? Color.accentColor : Color.primary.opacity(0.18), lineWidth: open ? 1.5 : 1))
-            .contentShape(Rectangle())
-            .pointerStyle(.link)
-        }
-        .buttonStyle(.plain)
-        .onChange(of: open) { _, isOpen in
-            // Start in the scope of the current pick, on the current pick.
-            guard isOpen else { return }
-            search = ""
-            if let b = branches.first(where: { $0.name == selection }) { scope = b.remote ?? "Local" }
-            cursor = flat.firstIndex { $0.name == selection } ?? 0
-        }
-        .popover(isPresented: $open, arrowEdge: .bottom) { popover }
-    }
-
-    private var popover: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Picker("", selection: $scope) {
@@ -1344,7 +1366,18 @@ struct BranchSelector: View {
                 SearchBox(text: $search, prompt: "Search", autoFocus: true,
                           onMove: { cursor = stepIndex(cursor, by: $0, count: flat.count) ?? 0 },
                           onSubmit: pickCursor,
-                          onEscape: { open = false })
+                          onEscape: close)
+            }
+            if multi {
+                HStack(spacing: 10) {
+                    Text(picked.isEmpty ? "Showing all branches" : "\(picked.count) picked").font(.callout).foregroundColor(.secondary)
+                    Spacer()
+                    if !search.isEmpty || scope != "All" {
+                        Button("Pick \(flat.count) shown") { picked.formUnion(flat.map(\.name)); onChange() }.disabled(flat.isEmpty)
+                    }
+                    Button("Show All") { picked = []; onChange() }.disabled(picked.isEmpty)
+                }
+                .controlSize(.regular)
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -1370,15 +1403,27 @@ struct BranchSelector: View {
         }
         .padding(14)
         .frame(width: 560)
+        .onAppear {
+            // Single pick: start in the scope of the current pick, on it.
+            if !multi, let n = picked.first, let b = branches.first(where: { $0.name == n }) {
+                scope = b.remote ?? "Local"
+                cursor = flat.firstIndex { $0.name == n } ?? 0
+            }
+        }
         .onChange(of: search) { _, _ in cursor = 0 }
         .onChange(of: scope) { _, _ in cursor = 0 }
     }
 
     private func itemRow(_ b: GitBranch) -> some View {
         let isCursor = flat.indices.contains(cursor) && flat[cursor].name == b.name
+        let on = picked.contains(b.name)
         return HStack(spacing: 8) {
-            Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundColor(.accentColor)
-                .opacity(b.name == selection ? 1 : 0).frame(width: 14)
+            if multi {
+                CheckBox(on: on, size: 16)
+            } else {
+                Image(systemName: "checkmark").font(.caption.weight(.semibold)).foregroundColor(.accentColor)
+                    .opacity(on ? 1 : 0).frame(width: 14)
+            }
             Text(b.remote == nil ? b.name : b.shortName).font(.system(.callout, design: .monospaced))
                 .lineLimit(1).truncationMode(.middle)
             if b.isCurrent { ChipRow(chips: [("checked out", .accentColor)]) }
@@ -1390,13 +1435,22 @@ struct BranchSelector: View {
         .background(isCursor ? Color.accentColor.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onHover { if $0, let i = flat.firstIndex(where: { $0.name == b.name }) { cursor = i } }
-        .pointerStyle(.link).onTapGesture { selection = b.name; open = false }
+        .pointerStyle(.link).onTapGesture { pick(b) }
+    }
+
+    private func pick(_ b: GitBranch) {
+        if multi {
+            if picked.contains(b.name) { picked.remove(b.name) } else { picked.insert(b.name) }
+            onChange()
+        } else {
+            picked = [b.name]
+            close()
+        }
     }
 
     private func pickCursor() {
         guard flat.indices.contains(cursor) else { return }
-        selection = flat[cursor].name
-        open = false
+        pick(flat[cursor])
     }
 }
 

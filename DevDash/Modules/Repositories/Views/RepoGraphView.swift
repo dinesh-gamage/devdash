@@ -160,7 +160,7 @@ struct RepoGraphView: View {
                 .buttonStyle(.plain).pointerStyle(.link)
                 .tip("Pick which branches to show")
                 .popover(isPresented: $showPicker, arrowEdge: .bottom) {
-                    BranchPicker(branches: branches, picked: $picked) { reload() }
+                    BranchPickerList(branches: branches, picked: $picked, close: { showPicker = false }) { reload() }
                 }
                 groupDivider
                 HStack(spacing: 8) {
@@ -307,54 +307,6 @@ private struct RefBadge: View {
             .padding(.horizontal, 7).padding(.vertical, 2)
             .background(color.opacity(0.18), in: RoundedRectangle(cornerRadius: 5))
             .foregroundColor(color == .secondary ? .secondary : color)
-    }
-}
-
-/// Searchable branch list with checkboxes. Empty selection means all branches.
-private struct BranchPicker: View {
-    let branches: [GitBranch]
-    @Binding var picked: Set<String>
-    let onChange: () -> Void
-    @State private var search = ""
-
-    private var shown: [GitBranch] {
-        let list = branches.sorted { ($0.isRemote ? 1 : 0, $0.name) < ($1.isRemote ? 1 : 0, $1.name) }
-        return search.isEmpty ? list : list.filter { $0.name.localizedCaseInsensitiveContains(search) }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SearchBox(text: $search, prompt: "Search branches", autoFocus: true)
-            HStack {
-                Button("All branches") { picked = []; onChange() }.disabled(picked.isEmpty)
-                Spacer()
-                if !search.isEmpty {
-                    Button("Select \(shown.count) shown") { picked.formUnion(shown.map(\.name)); onChange() }.disabled(shown.isEmpty)
-                }
-            }
-            .buttonStyle(.link)
-            .font(.caption)
-            Divider()
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(shown) { b in
-                        let on = picked.contains(b.name)
-                        CheckRow(on: on, toggle: {
-                            if on { picked.remove(b.name) } else { picked.insert(b.name) }
-                            onChange()
-                        }) {
-                            Text(b.name).font(.system(.callout, design: .monospaced)).lineLimit(1).truncationMode(.middle)
-                            if b.isCurrent { ChipRow(chips: [("checked out", .accentColor)]) }
-                            Spacer(minLength: 0)
-                        }
-                    }
-                    if shown.isEmpty { Text("No branch matches").font(.caption).foregroundColor(.secondary) }
-                }
-            }
-            .frame(height: 320)
-        }
-        .padding(14)
-        .frame(width: 440)
     }
 }
 
