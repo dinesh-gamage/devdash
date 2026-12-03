@@ -531,7 +531,7 @@ private struct LocalBranchPanel: View {
     let reload: () -> Void
     let open: (BranchPanel) -> Void
     @State private var task = TaskState.idle
-    @State private var deleting: Bool?      // nil = not deleting, false = here, true = on remote
+    @State private var deleting = false
     @State private var unpushed: Int?
 
     private var path: String { repo.path ?? "" }
@@ -563,10 +563,10 @@ private struct LocalBranchPanel: View {
                 Divider()
                 infoLine("Last commit", item.date.formatted(.relative(presentation: .named)))
             }
-            if let remote = deleting {
-                DeleteBox(repo: repo, item: item, remote: remote, base: base,
-                          cancel: { deleting = nil },
-                          done: { msg in deleting = nil; task = .done(msg); reload() })
+            if deleting {
+                DeleteBox(repo: repo, item: item,
+                          cancel: { deleting = false },
+                          done: { msg in deleting = false; task = .done(msg); reload() })
             } else {
                 ActionTiles {
                     if !item.isCurrent {
@@ -583,10 +583,7 @@ private struct LocalBranchPanel: View {
                     ActionTile("Copy", "doc.on.doc") { copyToPasteboard(item.name); task = .done("Copied \(item.name)") }
                     ActionTile(prot ? "Unprotect" : "Protect", prot ? "lock.open" : "lock") { manager.setProtected(item.name, !prot, in: repo); reload() }
                     if !prot && !item.isCurrent {
-                        ActionTile("Delete", "trash", tint: .red) { deleting = false }
-                    }
-                    if !prot && !item.remotes.isEmpty {
-                        ActionTile("Delete Remote", "xmark.icloud", tint: .red) { deleting = true }
+                        ActionTile("Delete", "trash", tint: .red) { deleting = true }
                     }
                 }
             }
@@ -597,12 +594,11 @@ private struct LocalBranchPanel: View {
     }
 }
 
-/// Inline delete with the lost-work check. Typing the name is needed when commits would be lost.
+/// Inline delete of a local branch with the lost-work check. Typing the name is needed when commits would be lost.
+/// DevDash never deletes anything on a remote.
 struct DeleteBox: View {
     let repo: Repository
     let item: BranchItem
-    let remote: Bool
-    let base: String?
     let cancel: () -> Void
     let done: (String) -> Void
     @State private var lost: Int?
@@ -610,20 +606,16 @@ struct DeleteBox: View {
     @State private var task = TaskState.idle
 
     private var path: String { repo.path ?? "" }
-    private var remotes: String { item.remotes.compactMap(\.remote).joined(separator: ", ") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(remote ? "Delete on \(remotes)?" : "Delete on this Mac?").font(.callout.weight(.semibold))
-            Text(remote ? "Deletes \(item.name) on the server for everyone." : "The copy on the remote, if any, stays.")
-                .font(.caption).foregroundColor(.secondary)
+            Text("Delete on this Mac?").font(.callout.weight(.semibold))
+            Text("Only the local branch. Nothing on a remote changes.").font(.caption).foregroundColor(.secondary)
             if let lost {
                 if lost == 0 {
-                    Notice(remote ? "Its commits are also in other branches. Nothing is lost." : "All its commits are on a remote. Nothing is lost.",
-                           color: .green, icon: "checkmark.circle.fill")
+                    Notice("All its commits are on a remote. Nothing is lost.", color: .green, icon: "checkmark.circle.fill")
                 } else {
-                    Notice(remote ? "\(lost) commit\(lost == 1 ? " is" : "s are") only on this remote branch. They will be lost."
-                                  : "\(lost) commit\(lost == 1 ? " is" : "s are") on no remote. They will be lost.")
+                    Notice("\(lost) commit\(lost == 1 ? " is" : "s are") on no remote. They will be lost.")
                 }
             } else {
                 HStack { ProgressView().controlSize(.small); Text("Checking where its commits are…").font(.caption) }
@@ -631,7 +623,7 @@ struct DeleteBox: View {
             TaskStatusView(state: task)
             HStack(spacing: 12) {
                 Button("Cancel", action: cancel).disabled(task.isRunning)
-                Button(remote ? "Delete on Remote" : "Delete", role: .destructive) {
+                Button("Delete", role: .destructive) {
                     if (lost ?? 0) > 0 { confirm = true } else { Task { await run() } }
                 }
                 .buttonStyle(.borderedProminent).tint(.red)
@@ -642,25 +634,17 @@ struct DeleteBox: View {
         }
         .padding(16)
         .background(Color.red.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-        .confirmAlert("Delete \(item.name)\(remote ? " on \(remotes)" : "")?", isPresented: $confirm,
+        .confirmAlert("Delete \(item.name)?", isPresented: $confirm,
                       message: "\(lost ?? 0) commit\((lost ?? 0) == 1 ? "" : "s") will be lost.",
                       word: item.name, action: "Delete") { Task { await run() } }
-        .task {
-            if remote {
-                var n = 0
-                for b in item.remotes { n += await GitService.onlyHereCount(path, ref: b.ref) }
-                lost = n
-            } else {
-                lost = await GitService.unpushedCount(path, branch: item.name)
-            }
-        }
+        .task { lost = await GitService.unpushedCount(path, branch: item.name) }
     }
 
     private func run() async {
         guard !RepositoriesState.shared.manager.isProtected(item.name, in: repo) else { return }
-        task = .running(remote ? "Deleting on \(remotes)…" : "Deleting…")
-        let errs = remote ? await GitService.deleteRemote(path, item.remotes) : await GitService.deleteLocal(path, [item.name])
-        if errs.isEmpty { done("Deleted \(item.name)" + (remote ? " on \(remotes)" : "")) } else { task = .failed(errs.joined(separator: "\n")) }
+        task = .running("Deleting…")
+        let errs = await GitService.deleteLocal(path, [item.name])
+        if errs.isEmpty { done("Deleted \(item.name)") } else { task = .failed(errs.joined(separator: "\n")) }
     }
 }
 
@@ -722,7 +706,6 @@ private struct RemoteBranchPanel: View {
     let reload: () -> Void
     let open: (BranchPanel) -> Void
     @State private var task = TaskState.idle
-    @State private var deleting = false
 
     private var path: String { repo.path ?? "" }
     private var prot: Bool { RepositoriesState.shared.manager.isProtected(branch.shortName, in: repo) }
@@ -741,11 +724,7 @@ private struct RemoteBranchPanel: View {
                 Divider()
                 infoLine("Last commit", branch.date.formatted(.relative(presentation: .named)))
             }
-            if deleting {
-                DeleteBox(repo: repo, item: BranchItem(name: branch.shortName, local: nil, remotes: [branch]), remote: true, base: nil,
-                          cancel: { deleting = false }, done: { _ in deleting = false; reload(); back() })
-            } else {
-                ActionTiles {
+            ActionTiles {
                     ActionTile("Check Out", "arrow.right.circle", disabled: task.isRunning) {
                         Task { await runTask($task, "Checking out…") { try await GitService.checkout(path, branch); reload(); return "Checked out \(branch.shortName)" } }
                     }
@@ -759,9 +738,7 @@ private struct RemoteBranchPanel: View {
                     }
                     ActionTile("Branch", "arrow.triangle.branch") { open(.newBranch(branch.name)) }
                     ActionTile("Copy", "doc.on.doc") { copyToPasteboard(branch.name); task = .done("Copied \(branch.name)") }
-                    if !prot { ActionTile("Delete", "xmark.icloud", tint: .red) { deleting = true } }
                 }
-            }
             TaskStatusView(state: task)
             RecentCommits(path: path, ref: branch.ref)
         }

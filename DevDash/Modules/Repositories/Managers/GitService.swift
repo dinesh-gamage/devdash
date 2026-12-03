@@ -3,7 +3,7 @@
 //  DevDash
 //
 //  Read and change a local git repository: branches, commit graph, remotes, status, storage.
-//  Every call is `git -C <path> <args>` with an argument array (no shell). Network calls (fetch, push --delete)
+//  Every call is `git -C <path> <args>` with an argument array (no shell). Network calls (fetch, pull, push)
 //  only run from a button the user presses.
 //
 
@@ -250,16 +250,6 @@ enum GitService {
         var errors: [String] = []
         for n in names {
             do { _ = try await check(path, ["branch", "-D", "--", n]) } catch { errors.append("\(n): \(error.localizedDescription)") }
-        }
-        return errors
-    }
-
-    static func deleteRemote(_ path: String, _ branches: [GitBranch]) async -> [String] {
-        if let e = await VPN.ensure(path: path, remotes: branches.compactMap(\.remote)) { return [e] }
-        var errors: [String] = []
-        for b in branches {
-            guard let remote = b.remote else { continue }
-            do { _ = try await check(path, ["push", remote, "--delete", b.shortName]) } catch { errors.append("\(b.name): \(error.localizedDescription)") }
         }
         return errors
     }
@@ -615,12 +605,6 @@ enum GitService {
     /// Commits on a local branch that are on no remote branch. 0 = everything is pushed somewhere.
     static func unpushedCount(_ path: String, branch: String) async -> Int {
         Int(await git(path, ["rev-list", "--count", "refs/heads/" + branch, "--not", "--remotes"]).stdout
-            .trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-    }
-
-    /// Commits only reachable from this remote branch (in no other branch, local or remote, or tag).
-    static func onlyHereCount(_ path: String, ref: String) async -> Int {
-        Int(await git(path, ["rev-list", "--count", ref, "--not", "--exclude=" + ref, "--all"]).stdout
             .trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
 
