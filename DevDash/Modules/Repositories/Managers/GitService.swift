@@ -392,6 +392,52 @@ enum GitService {
         }.value
     }
 
+    struct CommitInfo {
+        let hash: String
+        let author: String
+        let email: String
+        let date: Date
+        let committer: String
+        let parents: [String]
+        let message: String
+        var files: [(code: String, path: String)] = []
+        var localBranches: [String] = []
+        var remoteBranches: [String] = []
+        var tags: [String] = []
+        var isPushed: Bool { !remoteBranches.isEmpty }
+    }
+
+    static func commitInfo(_ path: String, _ hash: String) async -> CommitInfo? {
+        let f = await git(path, ["show", "-s", "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%cn%x1f%P%x1f%B", hash]).stdout
+            .components(separatedBy: "\u{1f}")
+        guard f.count >= 7 else { return nil }
+        var info = CommitInfo(hash: f[0].trimmingCharacters(in: .whitespacesAndNewlines), author: f[1], email: f[2],
+                              date: Date(timeIntervalSince1970: Double(f[3]) ?? 0), committer: f[4],
+                              parents: f[5].split(separator: " ").map(String.init),
+                              message: f[6...].joined(separator: "\u{1f}").trimmingCharacters(in: .whitespacesAndNewlines))
+        // Files against the first parent (merges too), or against nothing for the first commit.
+        let diffArgs = info.parents.isEmpty ? ["diff-tree", "-r", "--name-status", "-M", "--root", hash]
+                                            : ["diff-tree", "-r", "--name-status", "-M", info.parents[0], hash]
+        info.files = await git(path, diffArgs).stdout.split(separator: "\n").compactMap { line in
+            let p = line.split(separator: "\t").map(String.init)
+            guard p.count >= 2 else { return nil }
+            return (String(p[0].prefix(1)), p.last!)
+        }
+        let refs = await git(path, ["for-each-ref", "--contains", hash, "--format=%(refname)", "refs/heads", "refs/remotes", "refs/tags"]).stdout
+            .split(separator: "\n").map(String.init)
+        info.localBranches = refs.filter { $0.hasPrefix("refs/heads/") }.map { String($0.dropFirst(11)) }
+        info.remoteBranches = refs.filter { $0.hasPrefix("refs/remotes/") && !$0.hasSuffix("/HEAD") }.map { String($0.dropFirst(13)) }
+        info.tags = refs.filter { $0.hasPrefix("refs/tags/") }.map { String($0.dropFirst(10)) }
+        return info
+    }
+
+    /// Diff of one file in a commit, against its first parent.
+    static func commitFileDiff(_ path: String, _ hash: String, parent: String?, file: String) async -> String {
+        let args = parent.map { ["diff", $0, hash, "--", file] } ?? ["show", "--format=", hash, "--", file]
+        let text = await git(path, args).stdout
+        return text.count > 300_000 ? String(text.prefix(300_000)) + "\n… cut" : text
+    }
+
     static func show(_ path: String, _ hash: String) async -> String {
         await git(path, ["show", "--stat", "--format=%H%nAuthor: %an <%ae>%nDate:   %ad%n%n%B", hash]).stdout
     }

@@ -70,7 +70,6 @@ struct RepoGraphView: View {
     @State private var search = ""
     @State private var loading = false
     @State private var selected: String?
-    @State private var details = ""
 
     private var path: String { repo.path ?? "" }
     static let rowHeight: CGFloat = 24
@@ -81,23 +80,25 @@ struct RepoGraphView: View {
         VStack(spacing: 0) {
             toolbar
             Divider()
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows) { r in
-                        CommitRowView(row: r, lanes: min(lanes, Self.maxDrawnLanes), remotes: remoteNames, selected: r.commit.hash == selected,
-                                      dimmed: !matches(r.commit))
-                            .onTapGesture { select(r.commit.hash) }
+            HStack(spacing: 0) {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { r in
+                            CommitRowView(row: r, lanes: min(lanes, Self.maxDrawnLanes), remotes: remoteNames, selected: r.commit.hash == selected,
+                                          dimmed: !matches(r.commit), compact: selected != nil)
+                                .onTapGesture { select(r.commit.hash) }
+                        }
                     }
                 }
-            }
-            .overlay { if loading && rows.isEmpty { ProgressView() } }
-            if selected != nil {
-                Divider()
-                ScrollView {
-                    Text(details).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+                .overlay { if loading && rows.isEmpty { ProgressView() } }
+                if let selected {
+                    Divider()
+                    CommitPanel(repo: repo, hash: selected, close: { withAnimation(.easeInOut(duration: 0.18)) { self.selected = nil } },
+                                reload: { Task { await load() } })
+                        .id(selected)
+                        .frame(width: 460)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
-                .frame(height: 200)
             }
         }
         .task { await load() }
@@ -153,10 +154,7 @@ struct RepoGraphView: View {
     }
 
     private func select(_ hash: String) {
-        if selected == hash { selected = nil; return }
-        selected = hash
-        details = ""
-        Task { details = await GitService.show(path, hash) }
+        withAnimation(.easeInOut(duration: 0.18)) { selected = selected == hash ? nil : hash }
     }
 }
 
@@ -166,6 +164,7 @@ private struct CommitRowView: View {
     let remotes: Set<String>
     let selected: Bool
     let dimmed: Bool
+    var compact = false
 
     static let palette: [Color] = [.blue, .orange, .green, .pink, .purple, .teal, .yellow, .red, .mint, .indigo, .cyan, .brown]
 
@@ -176,9 +175,11 @@ private struct CommitRowView: View {
             ForEach(row.commit.refs.prefix(4), id: \.self) { RefBadge(ref: $0, remotes: remotes) }
             Text(row.commit.subject).font(.callout).lineLimit(1)
             Spacer(minLength: 8)
-            Text(row.commit.author).font(.caption).foregroundColor(.secondary).lineLimit(1).frame(width: 130, alignment: .trailing)
-            Text(row.commit.date, format: .dateTime.day().month().year().hour().minute())
-                .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 130, alignment: .trailing)
+            if !compact {
+                Text(row.commit.author).font(.caption).foregroundColor(.secondary).lineLimit(1).frame(width: 130, alignment: .trailing)
+                Text(row.commit.date, format: .dateTime.day().month().year().hour().minute())
+                    .font(.caption.monospacedDigit()).foregroundColor(.secondary).frame(width: 130, alignment: .trailing)
+            }
             Text(row.commit.hash.prefix(8)).font(.system(.caption, design: .monospaced)).foregroundColor(.secondary)
         }
         .padding(.trailing, 16)
@@ -286,5 +287,148 @@ private struct BranchPicker: View {
         }
         .padding(12)
         .frame(width: 380)
+    }
+}
+
+// MARK: - Commit panel
+
+/// Details of one commit: message, who and when, pushed or not, branches that contain it, changed files with diffs.
+private struct CommitPanel: View {
+    let repo: Repository
+    let hash: String
+    let close: () -> Void
+    let reload: () -> Void
+    @State private var info: GitService.CommitInfo?
+    @State private var task = TaskState.idle
+    @State private var openFile: String?
+    @State private var diff = ""
+    @State private var showBranch = false
+    @State private var webBase: URL?
+
+    private var path: String { repo.path ?? "" }
+
+    var body: some View {
+        SidePanel(icon: "smallcircle.filled.circle", title: info.map { firstLine($0.message) } ?? String(hash.prefix(8)),
+                  subtitle: info.map { "\($0.author) · \($0.date.formatted(date: .abbreviated, time: .shortened))" }, close: close) {
+            if let info {
+                ChipRow(chips: [
+                    info.isPushed ? ("On a remote", .green) : ("Not pushed", .orange),
+                    info.parents.count > 1 ? ("Merge", .purple) : nil,
+                    (String(info.hash.prefix(8)), .secondary),
+                ].compactMap { $0 })
+                ActionTiles {
+                    ActionTile("Copy Hash", "number") { copyToPasteboard(info.hash); task = .done("Copied \(info.hash.prefix(8))") }
+                    ActionTile("Copy Message", "text.quote") { copyToPasteboard(info.message); task = .done("Copied the message") }
+                    ActionTile("Branch", "arrow.triangle.branch") { showBranch = true }
+                    ActionTile("Look Around", "eye", disabled: task.isRunning) {
+                        Task { await runTask($task, "Checking out…") { _ = try await GitService.check(path, ["switch", "--detach", info.hash]); reload(); return "Now on \(info.hash.prefix(8)) without a branch" } }
+                    }
+                    if let web = webBase, info.isPushed {
+                        ActionTile("Open Online", "safari") { NSWorkspace.shared.open(web.appendingPathComponent("commit").appendingPathComponent(info.hash)) }
+                    }
+                }
+                TaskStatusView(state: task)
+                if info.message.contains("\n") {
+                    Text(info.message).font(.callout).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+                section("Branches with this commit") {
+                    if info.localBranches.isEmpty && info.remoteBranches.isEmpty { Text("None").font(.callout).foregroundColor(.secondary) }
+                    if !info.localBranches.isEmpty { names("This Mac", info.localBranches) }
+                    if !info.remoteBranches.isEmpty { names("Remotes", info.remoteBranches) }
+                    if !info.tags.isEmpty { names("Tags", info.tags) }
+                }
+                section("\(info.files.count) file\(info.files.count == 1 ? "" : "s") changed" + (info.parents.count > 1 ? " (against the first parent)" : "")) {
+                    ForEach(info.files, id: \.path) { f in
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 8) {
+                                Text(f.code).font(.caption.monospaced().weight(.bold)).foregroundColor(color(f.code)).frame(width: 14)
+                                Text(f.path).font(.system(.caption, design: .monospaced)).lineLimit(1).truncationMode(.head)
+                                Spacer()
+                                Image(systemName: openFile == f.path ? "chevron.down" : "chevron.right").font(.caption2).foregroundColor(.secondary)
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                            .onTapGesture { toggle(f.path) }
+                            if openFile == f.path {
+                                DiffText(text: diff).frame(height: 260)
+                                    .background(.quaternary.opacity(0.3), in: RoundedRectangle(cornerRadius: 6))
+                            }
+                        }
+                    }
+                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        }
+        .sheet(isPresented: $showBranch) {
+            CommitBranchSheet(repo: repo, hash: hash) { name in task = .done("Created \(name)"); reload() }
+        }
+        .task {
+            info = await GitService.commitInfo(path, hash)
+            webBase = await GitService.remotes(path).first(where: { $0.name == "origin" })?.webURL
+        }
+    }
+
+    private func firstLine(_ s: String) -> String { s.components(separatedBy: "\n").first ?? s }
+
+    private func section<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.caption.weight(.semibold)).foregroundColor(.secondary)
+            content()
+        }
+    }
+
+    private func names(_ label: String, _ list: [String]) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).font(.caption).foregroundColor(.secondary).frame(width: 64, alignment: .leading)
+            Text(list.prefix(12).joined(separator: ", ") + (list.count > 12 ? " and \(list.count - 12) more" : ""))
+                .font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func color(_ code: String) -> Color {
+        switch code { case "A": .green; case "D": .red; case "R": .purple; default: .accentColor }
+    }
+
+    private func toggle(_ file: String) {
+        if openFile == file { openFile = nil; return }
+        openFile = file
+        diff = ""
+        Task { diff = await GitService.commitFileDiff(path, hash, parent: info?.parents.first, file: file) }
+    }
+}
+
+/// Name a new branch that starts at a commit.
+private struct CommitBranchSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let repo: Repository
+    let hash: String
+    let done: (String) -> Void
+    @State private var name = ""
+    @State private var checkout = true
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("New branch at \(hash.prefix(8))").font(.headline)
+            TextField("feature/LPVR-1234-short-name", text: $name).textFieldStyle(.roundedBorder)
+            Toggle("Check it out after creating", isOn: $checkout).toggleStyle(.checkbox)
+            if let error { Text(error).font(.caption).foregroundColor(.red) }
+            HStack(spacing: 12) {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create") {
+                    let n = name.trimmingCharacters(in: .whitespaces)
+                    Task {
+                        do { try await GitService.createBranch(repo.path ?? "", name: n, from: hash, checkout: checkout); done(n); dismiss() }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }
+                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .padding(22)
+        .frame(width: 420)
     }
 }

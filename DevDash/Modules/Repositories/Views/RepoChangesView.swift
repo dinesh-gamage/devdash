@@ -247,7 +247,7 @@ struct RepoChangesView: View {
 }
 
 /// Unified diff with added lines green, removed lines red, hunk headers blue.
-private struct DiffText: View {
+struct DiffText: View {
     let text: String
 
     var body: some View {
