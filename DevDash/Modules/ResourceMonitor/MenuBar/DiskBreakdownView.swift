@@ -125,16 +125,15 @@ final class DiskBreakdownModel: ObservableObject {
         addSystemRemainder()
 
         scanning = !toScan.isEmpty
-        await withTaskGroup(of: (URL, DiskSizes?).self) { group in
-            for url in toScan { group.addTask { (url, await Self.allocatedSize(url)) } }
-            for await (url, sizes) in group {
-                guard !Task.isCancelled, let sizes else { break }
-                Self.cache.store(sizes)
-                if let i = entries.firstIndex(where: { $0.url == url }) { entries[i].size = sizes[url.path] }
+        let jobs = toScan.map { ($0, Self.measure($0)) }
+        await withTaskGroup(of: (URL, Int64?).self) { group in
+            for (url, job) in jobs { group.addTask { (url, await job.value?[url.path]) } }
+            for await (url, size) in group {
+                guard !Task.isCancelled else { break }
+                if let i = entries.firstIndex(where: { $0.url == url }) { entries[i].size = size }
             }
         }
         guard !Task.isCancelled else { return }
-        if !toScan.isEmpty { Self.cache.save() }
         scanning = false
         addSystemRemainder()
     }
@@ -145,6 +144,26 @@ final class DiskBreakdownModel: ObservableObject {
         guard trail.isEmpty, volume.isBoot, entries.allSatisfy({ $0.size != nil || $0.denied }) else { return }
         let rest = volume.usedBytes - total
         if rest > 0 { entries.append(Entry(id: "system", url: nil, name: "System & other", size: rest, isFolder: false, denied: false)) }
+    }
+
+    /// Folders being measured now, so the page, the menu bar and the warm-up share one walk.
+    private static var running: [String: Task<DiskSizes?, Never>] = [:]
+
+    /// Measures a folder in the background. The walk keeps going when the page that asked is closed,
+    /// and its sizes are saved as soon as it ends.
+    private static func measure(_ url: URL) -> Task<DiskSizes?, Never> {
+        if let t = running[url.path] { return t }
+        let t = Task(priority: .utility) { () -> DiskSizes? in
+            let sizes = await allocatedSize(url)
+            running[url.path] = nil
+            if let sizes {
+                cache.store(sizes)
+                cache.save()
+            }
+            return sizes
+        }
+        running[url.path] = t
+        return t
     }
 
     /// How deep below a measured folder the sizes of its subfolders are kept, so opening them needs no new walk.
