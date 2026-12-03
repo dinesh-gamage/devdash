@@ -18,6 +18,8 @@ struct StatsPanelView: View {
     @State private var battery: BatteryInfo?
     @State private var volumes: [VolumeInfo] = []
     @State private var breakdown: VolumeInfo?
+    /// CPU or Memory drill-down: the top processes for that reading.
+    @State private var drill: ProcessSortOption?
     @AppStorage("menuBar.panelTab") private var tab: Tab = .readings
     private let tick = Timer.publish(every: 3, on: .main, in: .common).autoconnect()
 
@@ -27,6 +29,8 @@ struct StatsPanelView: View {
         Group {
             if let v = breakdown {
                 DiskBreakdownView(volume: v) { breakdown = nil }
+            } else if let d = drill {
+                processDrill(d)
             } else {
                 VStack(spacing: 0) {
                     HStack(spacing: 8) {
@@ -65,6 +69,7 @@ struct StatsPanelView: View {
                     card("CPU", icon: "cpu", value: percent(m.cpuUsagePercent), valueColor: loadColor(m.cpuUsagePercent)) {
                         spark(\.cpuUsagePercent, max: 100, color: .blue)
                         thermal
+                        drillLink("Top processes by CPU", .cpu)
                     }
                     card("Memory", icon: "memorychip", value: "\(gb(m.memoryUsedGB)) of \(gb(m.memoryTotalGB))") {
                         spark(\.memoryUsagePercent, max: 100, color: m.memoryPressure >= 2 ? pressureColor(m.memoryPressure) : .blue)
@@ -72,6 +77,7 @@ struct StatsPanelView: View {
                              dot: pressureColor(m.memoryPressure))
                         line("Wired", gb(m.memoryWiredGB))
                         line("Compressed", gb(m.memoryCompressedGB))
+                        drillLink("Top processes by memory", .memory)
                     }
                     if m.swapUsedGB >= 0.05 { swapCard(m) }
                     card("Network", icon: "network", value: "↓ \(rate(m.networkDownloadMBps))  ↑ \(rate(m.networkUploadMBps))") {
@@ -79,12 +85,6 @@ struct StatsPanelView: View {
                     }
                     if let battery { batteryCard(battery) }
                     disksCard(m)
-                }
-                card("Top CPU", icon: "gauge.with.dots.needle.67percent", value: "") {
-                    processRows(topCPU, amount: \.cpuPercent) { percent($0.cpuPercent) }
-                }
-                card("Top Memory", icon: "square.stack.3d.down.right", value: "") {
-                    processRows(topMemory, amount: \.memoryMB) { mb($0.memoryMB) }
                 }
                 card("Containers", icon: "shippingbox", value: "") {
                     ForEach(ContainerEngine.allCases) { e in
@@ -102,13 +102,66 @@ struct StatsPanelView: View {
         .onReceive(tick) { _ in refresh() }
     }
 
-    /// Process lists are the costly part, so they only refresh while the panel is open.
     private func refresh() {
         guard tab == .readings else { return }
         battery = BatteryInfo.read()
         volumes = VolumeInfo.all()
-        topCPU = monitor.getTopProcesses(sortBy: .cpu, limit: 5)
-        topMemory = monitor.getTopProcesses(sortBy: .memory, limit: 5)
+    }
+
+    /// Process lists are the costly part, so they are only read while a drill-down is open.
+    private func refreshProcesses() {
+        switch drill {
+        case .cpu: topCPU = monitor.getTopProcesses(sortBy: .cpu, limit: 10)
+        case .memory: topMemory = monitor.getTopProcesses(sortBy: .memory, limit: 10)
+        default: break
+        }
+    }
+
+    /// A "›" row at the bottom of a card that opens its drill-down.
+    private func drillLink(_ title: String, _ sort: ProcessSortOption) -> some View {
+        Button { drill = sort; refreshProcesses() } label: {
+            HStack(spacing: 6) {
+                Text(title).foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            }
+            .font(.subheadline)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+    }
+
+    private func processDrill(_ sort: ProcessSortOption) -> some View {
+        let isCPU = sort == .cpu
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Button { drill = nil } label: {
+                    Image(systemName: "chevron.left").font(.callout.weight(.semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .tip("Back to readings")
+                Image(systemName: isCPU ? "cpu" : "memorychip").font(.callout).foregroundStyle(.secondary)
+                Text(isCPU ? "Top processes by CPU" : "Top processes by memory").font(.callout.weight(.semibold))
+                Spacer()
+            }
+            ScrollView {
+                Group {
+                    if isCPU {
+                        processRows(topCPU, amount: \.cpuPercent) { percent($0.cpuPercent) }
+                    } else {
+                        processRows(topMemory, amount: \.memoryMB) { mb($0.memoryMB) }
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 10))
+            }
+            Text("Updates every 3 seconds while open.").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .onReceive(tick) { _ in refreshProcesses() }
     }
 
     private func card<C: View>(_ title: String, icon: String, value: String, valueColor: Color = .primary,
