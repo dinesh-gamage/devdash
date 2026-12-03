@@ -55,11 +55,16 @@ class ServiceManagerState: ObservableObject {
     @Published var serviceToEdit: ServiceRuntime?
     @Published var serviceToDelete: ServiceRuntime?
     @Published var showingDeleteConfirmation = false
+    @Published var selectedStackID: UUID?
+    @Published var stackToEdit: Stack?
 
     private var cancellables = Set<AnyCancellable>()
 
     private init() {
         self.manager = ServiceManager(alertQueue: alertQueue, toastQueue: toastQueue)
+        // Stacks need the service list, so they start after it.
+        let toasts = toastQueue, alerts = alertQueue
+        DispatchQueue.main.async { StackManager.shared.attach(toastQueue: toasts, alertQueue: alerts) }
 
         // Forward manager changes to state so sidebar updates
         manager.objectWillChange.sink { [weak self] _ in
@@ -111,6 +116,7 @@ struct ServiceManagerSidebarView: View {
                 },
                 set: { newValue in
                     if let serviceInfo = newValue {
+                        state.selectedStackID = nil
                         state.selectedService = state.manager.getRuntime(id: serviceInfo.id)
                     } else {
                         state.selectedService = nil
@@ -124,6 +130,7 @@ struct ServiceManagerSidebarView: View {
                 serviceInfo.command.localizedCaseInsensitiveContains(searchText) ||
                 serviceInfo.workingDirectory.localizedCaseInsensitiveContains(searchText)
             },
+            headerContent: { StacksSidebarSection() },
             orderKey: "services",
             orderGroup: { $0.isPinned ? 0 : 1 }
         ) { serviceInfo, isSelected in
@@ -182,6 +189,7 @@ struct ServiceManagerSidebarView: View {
                 actions: actions,
                 isSelected: isSelected,
                 onTap: {
+                    state.selectedStackID = nil
                     state.selectedService = state.manager.getRuntime(id: serviceInfo.id)
                 }
             )
@@ -193,6 +201,9 @@ struct ServiceManagerSidebarView: View {
             if let service = state.serviceToEdit {
                 EditServiceView(manager: state.manager, service: service)
             }
+        }
+        .sheet(item: $state.stackToEdit) { stack in
+            StackEditorView(stack: stack)
         }
         .sheet(isPresented: $state.showingJSONEditor) {
             JSONEditorView(manager: state.manager)
@@ -232,7 +243,9 @@ struct ServiceManagerDetailView: View {
     @ObservedObject var state = ServiceManagerState.shared
 
     var body: some View {
-        if let service = state.selectedService {
+        if let stackID = state.selectedStackID {
+            StackDetailView(stackID: stackID).id(stackID)
+        } else if let service = state.selectedService {
             ServiceDetailView(service: service)
                 .id(ObjectIdentifier(service))
         } else {

@@ -113,6 +113,18 @@ Key components in `Modules/ServiceManager/`:
 - **AddServiceView, EditServiceView**: Forms for service CRUD
 - **JSONEditorView**: Direct JSON editing with validation
 
+- **Secret variables** (`ServiceConfig.secretEnv`, `Core/Models/SecretRef.swift`): env name → credential title/project/field. `ServiceRuntime.runConfig` resolves them from Credentials at each start (also those of the library script it runs). Values are never stored with the service. Missing ones are written to the service log.
+- **Stacks** (`Models/StackModels.swift`, `Managers/StackManager.swift`, `Views/StackViews.swift`, UserDefaults `stacks`, `stacks.up`): ordered services and engines (Colima) started in order, each awaited, stopped in reverse. A member another running stack uses is left running. The engine stops when no container is left on it. Shown at the top of the sidebar; pinned stacks show in the Controls tab above pinned services.
+  - **Idle auto-stop**: per stack 15/30/60 min or never. A 5-minute timer runs only while a stack with an idle time is up (second allowed timer, see Resource Monitor). When the time is up the stack's activity script runs (library script, gets `$DEVDASH_IDLE_MIN`, `$DEVDASH_STACK`); exit 0 = still in use. Otherwise the stack stops with a notification. DB Explorer queries to localhost call `StackManager.noteActivity(port:)`.
+- **Quit prompt** (`Core/Utilities/QuitPrompt.swift`): on quit DevDash lists running services with checkboxes and stops the ticked ones (20 s max) before quitting.
+
+### Scripts Module (`Modules/Scripts/`)
+- Scripts live in `~/Library/Application Support/DevDash/Scripts/*.sh` (0700). `scripts.json` (0600) holds description, secret variables and `importedFrom` per script (`ScriptLibrary`).
+- Every run gets `$DEVDASH_SCRIPTS` (the folder) and runs in the folder it was imported from, else home.
+- Import rewrites `$(dirname "$0")` to the original folder and `source …/x.sh` to `source "$DEVDASH_SCRIPTS/x.sh"` when x is in the library.
+- `ScriptLibrary.findSecrets` flags hard-coded secrets. "Move to Credentials…" saves the value as a credential and puts `$NAME` in the script (optionally in every script with the value).
+- Service form: "Library" menu picks a library script. Run in the app (`ScriptRun`, live output + exit code) or in Terminal.
+
 ### EC2 Manager Module
 
 Key components in `Modules/EC2Manager/`:
@@ -181,7 +193,7 @@ Key components in `Modules/CredentialsManager/`:
 
 ### Resource Monitor Module (`Modules/ResourceMonitor/`)
 - **SystemMetricsMonitor**: reads CPU, memory, swap, network, disk via system APIs on a 1s timer
-  - This timer is the one allowed polling exception. It only publishes when values change (`shouldPublish`).
+  - This timer is an allowed polling exception (the other is the stack idle timer, 5 min, only while a stack with an idle time is up). It only publishes when values change (`shouldPublish`).
 - Two views: **Overall** (system) and **DevDash** (the app's own processes). Dashboard widgets reuse them.
 
 ### Storage Manager Module (`Modules/StorageManager/`)

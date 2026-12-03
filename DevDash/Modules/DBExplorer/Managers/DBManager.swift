@@ -149,9 +149,11 @@ final class DBManager: ObservableObject {
 
     nonisolated static func key(schema: String, name: String) -> String { "\(schema).\(name)".lowercased() }
 
-    /// Tells `dev idle` (~/.local/bin/dev) that the local SQL Server is in use.
+    /// Tells stacks with the local SQL Server (and, until it is removed, `dev idle`) that SQL is in use.
     private func markLocalSQLActive(_ c: DBConnection) {
-        guard c.port == 1433, ["127.0.0.1", "localhost"].contains(c.host.lowercased()) else { return }
+        guard ["127.0.0.1", "localhost"].contains(c.host.lowercased()) else { return }
+        StackManager.shared.noteActivity(port: c.port)
+        guard c.port == 1433 else { return }
         let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/dev/sql.active")
         guard FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path) else { return }
         FileManager.default.createFile(atPath: url.path, contents: nil)

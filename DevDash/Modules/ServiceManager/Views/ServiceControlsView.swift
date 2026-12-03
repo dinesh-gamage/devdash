@@ -28,18 +28,21 @@ struct ServiceControlsView: View {
 
 private struct PinnedServiceCards: View {
     @State private var pinned: [ServiceInfo] = []
+    @State private var stacks: [StackInfo] = []
     private var manager: ServiceManager { ServiceManagerState.shared.manager }
 
     var body: some View {
         Group {
-            if pinned.isEmpty {
-                note("pin", "No pinned services. Use the pin button in Service Manager.")
+            if pinned.isEmpty && stacks.isEmpty {
+                note("pin", "Nothing pinned. Use the pin button on a stack or service in Service Manager.")
             } else {
+                ForEach(stacks) { StackControlCard(stack: $0) }
                 ForEach(pinned) { ServiceControlCard(service: $0, manager: manager) }
             }
         }
-        // pinnedList only publishes when a pinned service changes, not on every log line.
+        // Both lists only publish when a pinned item changes, not on every log line.
         .onReceive(manager.$pinnedList) { pinned = $0 }
+        .onReceive(StackManager.shared.$pinnedInfos) { stacks = $0 }
         .onAppear(perform: checkStatus)
     }
 
@@ -50,6 +53,34 @@ private struct PinnedServiceCards: View {
                   runtime.config.checkCommand != nil || runtime.config.port != nil else { continue }
             Task { await runtime.checkStatus() }
         }
+    }
+}
+
+private struct StackControlCard: View {
+    let stack: StackInfo
+
+    private var running: Bool { stack.status == .up || stack.status == .partial }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "square.stack.3d.up.fill").foregroundColor(stack.status.color).frame(width: 14)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(stack.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(stack.status.isWorking ? stack.status.label : "\(stack.status.label) · \(stack.running)/\(stack.total)")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            StackActionButtons(info: stack)
+        }
+        .padding(10)
+        .background {
+            if running || stack.status.isWorking {
+                RoundedRectangle(cornerRadius: 10).fill(.regularMaterial)
+            } else {
+                RoundedRectangle(cornerRadius: 10).fill(.quaternary.opacity(0.3))
+            }
+        }
+        .opacity(running || stack.status.isWorking ? 1 : 0.6)
     }
 }
 

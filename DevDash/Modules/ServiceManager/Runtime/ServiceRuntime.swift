@@ -27,6 +27,11 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
     @Published var pendingPrompt: String?     // Output that looks like a question waiting for input
 
     private var process: Process?
+    /// The process DevDash started is still alive.
+    var hasLiveProcess: Bool { process?.isRunning == true }
+    /// Set when the started process ended and the check afterwards found the service stopped. Stacks use it
+    /// to stop waiting for a member that failed. Cleared on each start.
+    private(set) var startFailed = false
     private var pipe: Pipe?
     private var inputPipe: Pipe?              // stdin of the started process
     private var promptTask: Task<Void, Never>?
@@ -265,6 +270,7 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
 
     // Core service start logic (shared by start() and restart())
     private func startServiceProcess() {
+        startFailed = false
         logs = ""
         logLines = []
         errors = []
@@ -451,9 +457,13 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
                     // (scripts that start it in the background).
                     self.process = nil
                     if self.config.checkCommand != nil || self.config.port != nil {
-                        Task { await self.checkStatus() }
+                        Task {
+                            await self.checkStatus()
+                            if !self.isRunning { self.startFailed = true }
+                        }
                     } else {
                         self.isRunning = false
+                        self.startFailed = true
                     }
                     // Only clear processingAction if this is an unexpected termination
                     // If we're in a controlled stop/restart, verification will clear it
