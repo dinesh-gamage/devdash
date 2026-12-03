@@ -530,7 +530,7 @@ struct DeleteBox: View {
                 .buttonStyle(.borderedProminent).tint(.red)
                 .disabled(lost == nil || task.isRunning)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.top, 4)
         }
         .padding(16)
@@ -704,7 +704,7 @@ private struct NewBranchPanel: View {
                     if case .done = task { done(trimmed) }
                 }
             } label: { Label("Create Branch", systemImage: "plus") }
-            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, alignment: .trailing)
             .disabled(trimmed.isEmpty || exists || task.isRunning)
         }
     }
@@ -745,8 +745,15 @@ struct PullPanel: View {
                 infoLine("From", upstream ?? "No upstream", mono: true)
                 if let stateText { infoLine("State", stateText) }
             }
-            Text("Gets new commits from the upstream branch. Fast-forward only: if both sides have new commits, it stops and changes nothing, so no merge commit is made.")
-                .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            if branch != nil && upstream == nil {
+                Label("Can't pull: this branch isn't published yet. Push it first.", systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout.weight(.medium)).foregroundColor(.orange)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            } else {
+                Text("Gets new commits from the upstream branch. Fast-forward only: if both sides have new commits, it stops and changes nothing, so no merge commit is made.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             Button {
                 log = "Checking VPN…\n$ git pull --ff-only\n"
                 Task {
@@ -760,7 +767,7 @@ struct PullPanel: View {
                     }
                 }
             } label: { Label("Pull", systemImage: "arrow.down") }
-            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, alignment: .trailing)
             .disabled(upstream == nil || task.isRunning)
             TaskStatusView(state: task)
             OutputLog(text: log)
@@ -805,7 +812,7 @@ struct PushPanel: View {
                     }
                 }
             } label: { Label("Push", systemImage: "arrow.up") }
-            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, alignment: .trailing)
             .disabled(branch == nil || remote.isEmpty || task.isRunning)
             TaskStatusView(state: task)
             OutputLog(text: log)
@@ -858,7 +865,7 @@ struct FetchPanel: View {
                     }
                 }
             } label: { Label("Fetch \(picked.count == remotes.count ? "All" : "\(picked.count)")", systemImage: "arrow.down.circle") }
-            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity, alignment: .trailing)
             .disabled(picked.isEmpty || task.isRunning)
             TaskStatusView(state: task)
             OutputLog(text: log)
@@ -912,11 +919,11 @@ private struct TidyUpPanel: View {
                 }
                 TaskStatusView(state: task)
                 Button(role: .destructive) { confirm = true } label: { Label("Delete \(picked.count) Branch\(picked.count == 1 ? "" : "es")", systemImage: "trash") }
-                .buttonStyle(.borderedProminent).tint(.red).frame(maxWidth: .infinity)
+                .buttonStyle(.borderedProminent).tint(.red).frame(maxWidth: .infinity, alignment: .trailing)
                 .disabled(picked.isEmpty || task.isRunning)
                 if case .done = task {
                     Button("Compact in Storage to Get the Space Back") { RepositoriesState.shared.openTab = "Storage" }
-                        .buttonStyle(.link).frame(maxWidth: .infinity)
+                        .buttonStyle(.link).frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }
@@ -966,7 +973,7 @@ private struct ProtectedPanel: View {
                     reload()
                 }
                 .buttonStyle(.borderedProminent)
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.top, 8)
             }
             TaskStatusView(state: task)

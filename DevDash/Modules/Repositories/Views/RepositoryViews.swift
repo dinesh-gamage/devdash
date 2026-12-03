@@ -303,7 +303,7 @@ struct RepositoryDetailView: View {
                 if remotes.isEmpty { Text("None. This repository is local only.").foregroundColor(.secondary) }
                 TaskStatusView(state: ovTask)
                 Button { showAddRemote = true } label: { Label("Add Remote", systemImage: "plus") }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         case .location:
             SidePanel(icon: "folder", title: "Location", subtitle: repo.path ?? "Not cloned", close: close) {
@@ -415,7 +415,7 @@ struct RepositoryDetailView: View {
             }
             if repo.workspace == nil {
                 Button { chooseWorkspace() } label: { Label("Choose Workspace File…", systemImage: "folder") }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
     }

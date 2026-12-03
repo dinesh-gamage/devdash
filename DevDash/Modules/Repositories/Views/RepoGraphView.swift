@@ -429,7 +429,7 @@ private struct CommitBranchSheet: View {
                 .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(22)
         .frame(width: 420)
