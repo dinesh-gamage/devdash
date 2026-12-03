@@ -344,12 +344,16 @@ struct InstanceGroupDetailView: View {
                 ActionTile("SSH", "terminal.fill", disabled: !canSSH) {
                     manager.openSSHTerminal(instance: instance, group: group)
                 }
-                ActionTile("Health", "stethoscope", disabled: checking) {
+                if checking {
+                    ActionTile("Stop Check", "stop.circle", tint: .red) { manager.stopHealthCheck(instance.id) }
+                } else {
+                ActionTile("Health", "stethoscope") {
                     state.healthCheckInstance = instance
                     manager.checkInstanceHealth(group: group, instance: instance) { healthData in
                         state.healthCheckData = healthData
                         state.showingHealthCheckResults = true
                     }
+                }
                 }
                 if manager.instanceHealthData[instance.id] != nil {
                     ActionTile("Last Health", "chart.bar.doc.horizontal") {

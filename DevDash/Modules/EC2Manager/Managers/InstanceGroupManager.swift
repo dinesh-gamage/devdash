@@ -316,110 +316,79 @@ class InstanceGroupManager: ObservableObject {
         restartTasks[instance.id] = task
     }
 
+    /// Longest a health check may take before it is stopped and reported as timed out.
+    static let healthCheckLimit: Duration = .seconds(90)
+
     func checkInstanceHealth(group: InstanceGroup, instance: EC2Instance, completion: @escaping ([String: Any]?) -> Void) {
         // Cancel existing health check task for this instance
         healthCheckTasks[instance.id]?.cancel()
 
         isCheckingHealth[instance.id] = true
 
-        // Create or get output view model for this instance
         let outputViewModel = instanceOutputs[instance.id] ?? CommandOutputViewModel()
         if instanceOutputs[instance.id] == nil {
             instanceOutputs[instance.id] = outputViewModel
         }
-
-        let task = Task.detached(priority: .userInitiated) {
-            // Get AWS environment with credentials from vault session
-            let environment = await ProcessEnvironment.shared.getEnvironment(withAWSProfile: group.awsProfile, region: group.region)
-
-            let command = "aws ec2 describe-instance-status --instance-ids \(instance.instanceId) --region \(group.region) --include-all-instances"
-
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            process.arguments = ["-c", command]
-            process.environment = environment
-
-            let outputPipe = Pipe()
-            let errorPipe = Pipe()
-            process.standardOutput = outputPipe
-            process.standardError = errorPipe
-
-            do {
-                try process.run()
-                process.waitUntilExit()
-
-                // Check if task was cancelled
-                guard !Task.isCancelled else {
-                    await MainActor.run {
-                        self.isCheckingHealth[instance.id] = false
-                        self.healthCheckTasks.removeValue(forKey: instance.id)
-                        completion(nil)
-                    }
-                    return
-                }
-
-                let outputData = outputPipe.fileHandleForReading.readDataToEndOfFile()
-                let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-
-                let output = String(data: outputData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let errorOutput = String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-                let exitCode = process.terminationStatus
-
-                // Build full output log
-                var fullLog = "[Health Check] \(instance.name)\n"
-                fullLog += "[Command] \(command)\n\n"
-                fullLog += "[Exit Code] \(exitCode)\n\n"
-                if !output.isEmpty {
-                    fullLog += "[STDOUT]\n\(output)\n\n"
-                }
-                if !errorOutput.isEmpty {
-                    fullLog += "[STDERR]\n\(errorOutput)\n"
-                }
-
-                let sshTarget = await MainActor.run { () -> (host: String, config: SSHConfig)? in
-                    guard let ip = instance.lastKnownIP, let cfg = self.resolveSSHConfig(instance: instance, group: group) else { return nil }
-                    return (ip, cfg)
-                }
-                let (diagnostics, diagLog) = await HealthDiagnostics.gather(instanceId: instance.instanceId, region: group.region,
-                                                                            env: environment, ssh: sshTarget)
-                fullLog += "\n" + diagLog
-
-                // Parse JSON response
-                var parsedData: [String: Any]? = nil
-                if exitCode == 0 && !output.isEmpty {
-                    if let jsonData = output.data(using: .utf8),
-                       let json = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any] {
-                        parsedData = json
-                    }
-                }
-
-                await MainActor.run {
-                    outputViewModel.setLogs(fullLog)
-                    self.isCheckingHealth[instance.id] = false
-                    self.healthCheckTasks.removeValue(forKey: instance.id)
-
-                    self.instanceDiagnostics[instance.id] = diagnostics
-                    // Store health data temporarily (session only)
-                    if let parsedData = parsedData {
-                        self.instanceHealthData[instance.id] = parsedData
-                    }
-
-                    completion(parsedData)
-                }
-            } catch {
-                let errorLog = "[Health Check] \(instance.name)\n[Command] \(command)\n\n[Error] \(error.localizedDescription)\n"
-                await MainActor.run {
-                    outputViewModel.setLogs(errorLog)
-                    self.isCheckingHealth[instance.id] = false
-                    self.healthCheckTasks.removeValue(forKey: instance.id)
-                    completion(nil)
-                }
-            }
+        outputViewModel.setLogs("[Health Check] \(instance.name)\n")
+        // Each step is written to Output as it starts, so a slow or stuck step is visible.
+        let step: @Sendable (String) async -> Void = { line in
+            await MainActor.run { outputViewModel.appendLog("[\(Date().formatted(date: .omitted, time: .standard))] \(line)\n") }
         }
 
-        // Store task for cancellation
+        let task = Task.detached(priority: .userInitiated) {
+            await step("Getting AWS credentials for \(group.awsProfile)")
+            let environment = await ProcessEnvironment.shared.getEnvironment(withAWSProfile: group.awsProfile, region: group.region)
+            guard !Task.isCancelled else { return }
+
+            await step("Asking AWS for the instance status")
+            let args = ["ec2", "describe-instance-status", "--instance-ids", instance.instanceId, "--region", group.region, "--include-all-instances"]
+            let r = await ShellCommand.run("aws", args, env: environment)
+            guard !Task.isCancelled else { return }
+            var fullLog = ShellCommand.log("aws", args, r)
+
+            let sshTarget = await MainActor.run { () -> (host: String, config: SSHConfig)? in
+                guard let ip = instance.lastKnownIP, let cfg = self.resolveSSHConfig(instance: instance, group: group) else { return nil }
+                return (ip, cfg)
+            }
+            await step("Reading the console log, disks and CloudWatch" + (sshTarget == nil ? "" : ", then live numbers over SSH"))
+            let (diagnostics, diagLog) = await HealthDiagnostics.gather(instanceId: instance.instanceId, region: group.region,
+                                                                        env: environment, ssh: sshTarget)
+            guard !Task.isCancelled else { return }
+            fullLog += "\n" + diagLog
+
+            var parsedData: [String: Any]? = nil
+            if r.exitCode == 0, let data = r.stdout.data(using: .utf8),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                parsedData = json
+            }
+
+            await MainActor.run {
+                outputViewModel.appendLog("\n" + fullLog)
+                self.isCheckingHealth[instance.id] = false
+                self.healthCheckTasks.removeValue(forKey: instance.id)
+                self.instanceDiagnostics[instance.id] = diagnostics
+                if let parsedData { self.instanceHealthData[instance.id] = parsedData }
+                completion(parsedData)
+            }
+        }
         healthCheckTasks[instance.id] = task
+
+        // Watchdog: a step that never returns (a hung command or credentials prompt) must not leave it "Checking" forever.
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.healthCheckLimit)
+            guard let self, self.healthCheckTasks[instance.id] == task else { return }
+            self.stopHealthCheck(instance.id, reason: "Stopped after 90 seconds without an answer. See the steps above for where it stopped.")
+            completion(nil)
+        }
+    }
+
+    /// Stops a running health check and clears its state. Running commands are ended.
+    func stopHealthCheck(_ instanceId: UUID, reason: String = "Stopped") {
+        guard let task = healthCheckTasks.removeValue(forKey: instanceId) else { return }
+        task.cancel()
+        isCheckingHealth[instanceId] = false
+        instanceOutputs[instanceId]?.appendLog("\n[Health Check] \(reason)\n")
+        toastQueue?.enqueue(message: "Health check: \(reason.components(separatedBy: ".").first ?? reason)")
     }
 
     // MARK: - Group CRUD
