@@ -12,12 +12,12 @@ struct DashboardView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 20) {
                 // Header
                 DashboardHeader()
 
                 // Dashboard Grid
-                DashboardGrid(totalColumns: 12, spacing: 16) {
+                DashboardGrid(totalColumns: 12, spacing: 14) {
                     // Row 1: Count Widgets (6 items @ 2 columns each)
                     DashboardGridRow {
                         DashboardGridItem(columnSpan: 2, minHeight: 85) {
@@ -84,9 +84,10 @@ struct DashboardView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 20)
             }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(NSColor.windowBackgroundColor))
@@ -106,10 +107,9 @@ struct DashboardHeader: View {
             Text("Welcome back, \(NSFullUserName())")
                 .font(.title3)
                 .foregroundColor(.secondary)
+                .lineLimit(1)
 
             Spacer()
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 20)
     }
 }

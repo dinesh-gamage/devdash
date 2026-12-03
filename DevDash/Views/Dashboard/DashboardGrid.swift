@@ -43,25 +43,27 @@ private struct DashboardGridRowView: View {
     let spacing: CGFloat
 
     var body: some View {
+        let rowHeight = calculateRowHeight()
         GeometryReader { geometry in
-            HStack(spacing: spacing) {
+            HStack(alignment: .top, spacing: spacing) {
                 ForEach(row.items) { item in
                     item.content
-                        .frame(width: calculateWidth(
-                            for: item.columnSpan,
-                            totalWidth: geometry.size.width
-                        ))
-                        .frame(minHeight: item.minHeight)
+                        .frame(
+                            width: calculateWidth(for: item.columnSpan, totalWidth: geometry.size.width),
+                            height: rowHeight,
+                            alignment: .topLeading
+                        )
                 }
             }
+            .frame(width: geometry.size.width, alignment: .leading)
         }
-        .frame(height: calculateRowHeight())
+        .frame(height: rowHeight)
     }
 
     /// Calculate width for an item based on its column span
     private func calculateWidth(for columnSpan: Int, totalWidth: CGFloat) -> CGFloat {
         // Total spacing = (number of items - 1) * spacing
-        let totalSpacing = CGFloat(row.items.count - 1) * spacing
+        let totalSpacing = CGFloat(max(row.items.count - 1, 0)) * spacing
 
         // Available width after accounting for spacing
         let availableWidth = totalWidth - totalSpacing
@@ -70,10 +72,10 @@ private struct DashboardGridRowView: View {
         let totalColumnsUsed = row.items.reduce(0) { $0 + $1.columnSpan }
 
         // Width per column
-        let widthPerColumn = availableWidth / CGFloat(totalColumnsUsed)
+        let widthPerColumn = availableWidth / CGFloat(max(totalColumnsUsed, 1))
 
-        // Width for this item
-        return widthPerColumn * CGFloat(columnSpan)
+        // Whole points keep the gaps between widgets even
+        return max(0, (widthPerColumn * CGFloat(columnSpan)).rounded(.down))
     }
 
     /// Calculate height for the row (uses the maximum minHeight if specified)

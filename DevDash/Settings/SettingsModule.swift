@@ -136,119 +136,126 @@ struct SettingsDetailView: View {
     }
 }
 
-// MARK: - About Detail View
+// MARK: - Shared Page Layout
 
-struct AboutDetailView: View {
-    @ObservedObject private var accentColor = AppTheme.AccentColor.shared
+/// A settings page: summary (title, chips, one grey line) on the left, labelled tiles on the right, then sections.
+struct SettingsPage<Tiles: View, Content: View>: View {
+    let title: String
+    var icon: String?
+    var logo: String?
+    var chips: [(String, Color)] = []
+    var line: String?
+    @ViewBuilder let tiles: () -> Tiles
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, icon: String? = nil, logo: String? = nil, chips: [(String, Color)] = [], line: String? = nil,
+         @ViewBuilder tiles: @escaping () -> Tiles, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.icon = icon; self.logo = logo; self.chips = chips; self.line = line
+        self.tiles = tiles; self.content = content
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // Header
-            HStack {
-                Text("About DevDash")
-                    .font(AppTheme.h1)
-
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
-            .background(Color(NSColor.controlBackgroundColor))
-
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    // App Icon and Name
-                    HStack(spacing: 60) {
-                        Image("DevDashLogo")
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 60, height: 60)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("DevDash")
-                                .font(.system(size: 32, weight: .bold))
-
-                            Text("Local Development Workflow Manager")
-                                .font(.title3)
-                                .foregroundColor(.secondary)
-
-                            Text("Version 1.0.0")
-                                .font(.callout)
-                                .foregroundColor(.secondary)
-                        }
-
-                        Spacer()
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 24) {
+                        summary.fixedSize()
+                        Spacer(minLength: 16)
+                        HStack(spacing: 10) { tiles() }
                     }
-
-                    Divider()
-
-                    // Description
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("What is DevDash?")
-                            .font(.headline)
-
-                        Text("DevDash is a native macOS application designed to streamline your local development workflows. It provides a centralized interface to manage development services, track AWS resources, and securely store credentials.")
-                            .font(.body)
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 18) {
+                        summary
+                        FlowLayout(spacing: 10) { tiles() }
                     }
-
-                    // Features
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("Key Features")
-                            .font(.headline)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            FeatureRow(
-                                icon: "play.circle.fill",
-                                title: "Service Management",
-                                description: "Start, stop, and monitor local development services with real-time logs and error tracking"
-                            )
-
-                            FeatureRow(
-                                icon: "cloud.fill",
-                                title: "EC2 Instance Tracking",
-                                description: "Fetch and cache public IPs for AWS EC2 instances across regions"
-                            )
-
-                            FeatureRow(
-                                icon: "key.fill",
-                                title: "Credentials Manager",
-                                description: "Securely store credentials using Apple Keychain with biometric authentication"
-                            )
-
-                            FeatureRow(
-                                icon: "lock.shield.fill",
-                                title: "Encrypted Backups",
-                                description: "Backup your data to AWS S3 with AES-256-GCM encryption"
-                            )
-                        }
-                    }
-
-                    Divider()
-
-                    // Developer Info
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Developer")
-                            .font(.headline)
-
-                        HStack(spacing: 8) {
-                            Image(systemName: "person.circle.fill")
-                                .foregroundColor(accentColor.current)
-                            Text("Built with ❤️ using SwiftUI")
-                                .font(.callout)
-                                .foregroundColor(.secondary)
-                        }
-                    }
-
-                    Spacer()
                 }
-                .padding(20)
+                content()
             }
+            .padding(.horizontal, 24).padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(NSColor.windowBackgroundColor))
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                if let logo {
+                    Image(logo).resizable().aspectRatio(contentMode: .fit).frame(width: 30, height: 30)
+                } else if let icon {
+                    Image(systemName: icon).font(.title3).foregroundColor(.accentColor)
+                        .frame(width: 30, height: 30)
+                        .background(Color.accentColor.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                }
+                Text(title).font(.title2.weight(.semibold)).lineLimit(1)
+            }
+            if !chips.isEmpty { ChipRow(chips: chips) }
+            if let line { Text(line).font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+        }
+    }
+}
+
+/// A titled block on a settings page: heading, optional grey note, optional trailing button, then content.
+struct SettingsSection<Trailing: View, Content: View>: View {
+    let title: String
+    var note: String?
+    @ViewBuilder let trailing: () -> Trailing
+    @ViewBuilder let content: () -> Content
+
+    init(_ title: String, note: String? = nil, @ViewBuilder trailing: @escaping () -> Trailing = { EmptyView() },
+         @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.note = note; self.trailing = trailing; self.content = content
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(AppTheme.h2)
+                    if let note { Text(note).font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true) }
+                }
+                Spacer(minLength: 12)
+                trailing()
+            }
+            content()
+        }
+    }
+}
+
+/// A settings tile with a fixed width, like the ServiceManager detail page.
+func settingsTile(_ title: String, _ icon: String, tint: Color? = nil, disabled: Bool = false,
+                  _ action: @escaping () -> Void) -> some View {
+    ActionTile(title, icon, tint: tint, disabled: disabled, action: action).frame(width: 88)
+}
+
+// MARK: - About Detail View
+
+struct AboutDetailView: View {
+    private let features: [(String, String, String)] = [
+        ("play.circle", "Service Management", "Start, stop and watch local services with live logs and error tracking."),
+        ("cloud", "EC2 Instance Tracking", "Fetch and cache public IPs of AWS EC2 instances across regions."),
+        ("key", "Credentials Manager", "Store credentials in the Apple Keychain behind Touch ID."),
+        ("lock.shield", "Encrypted Backups", "Back up your data to AWS S3 with AES-256-GCM encryption.")
+    ]
+
+    var body: some View {
+        SettingsPage(
+            "DevDash",
+            logo: "DevDashLogo",
+            chips: [("Version 1.0.0", .secondary), ("macOS", .secondary)],
+            line: "Local development workflow manager. Built with SwiftUI."
+        ) {
+            EmptyView()
+        } content: {
+            SettingsSection("What it does", note: "One place to run services, track AWS resources and keep credentials safe.") {
+                InfoBox {
+                    ForEach(Array(features.enumerated()), id: \.offset) { i, f in
+                        if i > 0 { Divider() }
+                        FeatureRow(icon: f.0, title: f.1, description: f.2)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -259,25 +266,23 @@ struct FeatureRow: View {
     let title: String
     let description: String
 
-    @ObservedObject private var accentColor = AppTheme.AccentColor.shared
-
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: icon)
-                .font(.title2)
-                .foregroundColor(accentColor.current)
-                .frame(width: 32)
+                .font(.title3)
+                .foregroundColor(.secondary)
+                .frame(width: 26)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.callout)
-                    .fontWeight(.semibold)
-
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.callout.weight(.medium))
                 Text(description)
-                    .font(.caption)
+                    .font(.callout)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .frame(minHeight: 48)
     }
 }
