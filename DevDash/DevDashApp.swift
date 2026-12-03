@@ -105,6 +105,7 @@ struct DevDashApp: App {
         // Register DB Explorer module
         registry.register(DBExplorerModule())
         registry.register(ScriptsModule())
+        registry.register(RepositoriesModule())
 
         // Register Settings module
         registry.register(SettingsModule())

@@ -134,6 +134,12 @@ Key components in `Modules/ServiceManager/`:
 - Secrets (`SecretConsent.swift`): need DevDash unlocked, then a fresh `LAContext` Touch ID prompt naming the caller. Caller = nearest ancestor of the CLI that is not a shell (pid + start time). Approval lasts 1 hour per caller per secret. Lock clears all. `script run` of a script with secret variables needs the same approval. Processes DevDash started itself are allowed without a prompt.
 - Settings › Command Line: install the `~/.local/bin/devdash` symlink, approvals with revoke, recent calls (in memory).
 
+### Repositories Module (`Modules/Repositories/`)
+- Copy of the repomanager app. UserDefaults `repositories`, scan roots in `repositories.roots` (default ~/eutech, ~/personal). Backup `repositories.json`.
+- Scan walks the roots (depth 20, skips dot folders, node_modules, symlinks, doesn't enter a repo) and upserts by origin (ssh/https forms match). Clone/setup/run notes are kept.
+- "Cloned" = the folder has `.git`, checked live. Branch delete never touches the current branch and warns on unmerged ones. "Move local folder to Trash" keeps the entry.
+- Import takes a DevDash export or repomanager's `mongoexport` output. git runs with argument arrays (ShellCommand), never a shell string.
+
 ### EC2 Manager Module
 
 Key components in `Modules/EC2Manager/`:

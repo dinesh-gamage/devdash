@@ -1,0 +1,265 @@
+//
+//  RepositoryManager.swift
+//  DevDash
+//
+//  Git repositories on this Mac and the ones to clone (copy of the repomanager app).
+//  Stored in UserDefaults "repositories". Scan roots in "repositories.roots".
+//  A repo is "cloned" when its folder has .git. That is checked, not stored.
+//  All git calls use argument arrays (ShellCommand), never a shell string.
+//
+
+import Foundation
+import AppKit
+import Combine
+
+struct RepoInstructions: Codable, Hashable {
+    var clone = ""
+    var setup = ""
+    var run = ""
+}
+
+struct Repository: Codable, Identifiable, Hashable {
+    var id = UUID()
+    var name: String
+    var origin: String
+    var path: String?
+    var instructions = RepoInstructions()
+    var lastScanned: Date?
+
+    var isCloned: Bool {
+        guard let path, !path.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: (path as NSString).appendingPathComponent(".git"))
+    }
+
+    /// Clone command, or `git clone <origin>` when none is set.
+    var cloneCommand: String { instructions.clone.isEmpty ? "git clone \(origin)" : instructions.clone }
+
+    /// Origin without scheme, user, ".git" and case, so ssh and https forms of one repo match.
+    var originKey: String { Self.originKey(origin) }
+
+    static func originKey(_ o: String) -> String {
+        var s = o.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for p in ["https://", "http://", "ssh://", "git://"] where s.hasPrefix(p) { s.removeFirst(p.count) }
+        if let at = s.firstIndex(of: "@"), !s[..<at].contains("/") { s = String(s[s.index(after: at)...]) }
+        s = s.replacingOccurrences(of: ":", with: "/")
+        if s.hasSuffix(".git") { s.removeLast(4) }
+        return s.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    enum CodingKeys: String, CodingKey { case id, name, origin, path, instructions, lastScanned }
+
+    init(name: String, origin: String, path: String? = nil, instructions: RepoInstructions = RepoInstructions()) {
+        self.name = name
+        self.origin = origin
+        self.path = path
+        self.instructions = instructions
+    }
+
+    /// Lenient: also reads repomanager's mongoexport ({_id: {$oid}}, missing fields).
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        origin = (try? c.decode(String.self, forKey: .origin)) ?? ""
+        path = try? c.decode(String.self, forKey: .path)
+        if path?.isEmpty == true { path = nil }
+        instructions = (try? c.decode(RepoInstructions.self, forKey: .instructions)) ?? RepoInstructions()
+        lastScanned = try? c.decode(Date.self, forKey: .lastScanned)
+        if name.isEmpty { name = path.map { ($0 as NSString).lastPathComponent } ?? Self.originKey(origin).components(separatedBy: "/").last ?? "repo" }
+    }
+}
+
+extension RepoInstructions {
+    init(from d: Decoder) throws {
+        let c = try d.container(keyedBy: CodingKeys.self)
+        clone = (try? c.decode(String.self, forKey: .clone)) ?? ""
+        setup = (try? c.decode(String.self, forKey: .setup)) ?? ""
+        run = (try? c.decode(String.self, forKey: .run)) ?? ""
+    }
+    private enum CodingKeys: String, CodingKey { case clone, setup, run }
+}
+
+struct RepoBranch: Identifiable, Hashable {
+    var id: String { name }
+    let name: String
+    let isCurrent: Bool
+    let isMerged: Bool
+}
+
+@MainActor
+final class RepositoryManager: ObservableObject {
+    @Published private(set) var repos: [Repository] = []
+    @Published var roots: [String] {
+        didSet { UserDefaults.standard.set(roots, forKey: Self.rootsKey) }
+    }
+    @Published private(set) var isScanning = false
+
+    private static let key = "repositories"
+    private static let rootsKey = "repositories.roots"
+    private static let maxDepth = 20
+
+    init() {
+        let home = NSHomeDirectory()
+        roots = UserDefaults.standard.stringArray(forKey: Self.rootsKey)
+            ?? ["\(home)/eutech", "\(home)/personal"].filter { FileManager.default.fileExists(atPath: $0) }
+        repos = StorageManager.shared.load(forKey: Self.key) ?? []
+    }
+
+    private func save() {
+        repos.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        _ = StorageManager.shared.save(repos, forKey: Self.key)
+    }
+
+    func repo(_ id: UUID) -> Repository? { repos.first { $0.id == id } }
+
+    func upsert(_ r: Repository) {
+        if let i = repos.firstIndex(where: { $0.id == r.id }) { repos[i] = r } else { repos.append(r) }
+        save()
+    }
+
+    func delete(_ id: UUID) {
+        repos.removeAll { $0.id == id }
+        save()
+    }
+
+    // MARK: Scan
+
+    struct ScanResult { let found: Int; let added: Int; let updated: Int }
+
+    /// Finds git folders under the roots and adds or updates them by origin. Notes are kept.
+    func scan() async -> ScanResult {
+        isScanning = true
+        defer { isScanning = false }
+        let roots = self.roots
+        let found = await Task.detached(priority: .userInitiated) { Self.findRepos(roots) }.value
+        let env = await Task.detached { ProcessEnvironment.shared.getEnvironment() }.value
+        var added = 0, updated = 0
+        let now = Date()
+        for path in found {
+            let r = await ShellCommand.run("git", ["-C", path, "config", "--get", "remote.origin.url"], env: env)
+            let origin = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = (path as NSString).lastPathComponent
+            let match = repos.firstIndex { !origin.isEmpty && $0.originKey == Repository.originKey(origin) }
+                ?? repos.firstIndex { $0.path == path }
+            if let i = match {
+                repos[i].path = path
+                if !origin.isEmpty { repos[i].origin = origin }
+                repos[i].lastScanned = now
+                updated += 1
+            } else {
+                var new = Repository(name: name, origin: origin, path: path)
+                new.lastScanned = now
+                repos.append(new)
+                added += 1
+            }
+        }
+        save()
+        return ScanResult(found: found.count, added: added, updated: updated)
+    }
+
+    /// Folders with .git under the roots. Skips dot folders, node_modules and symlinks, and doesn't look inside a repo.
+    nonisolated static func findRepos(_ roots: [String]) -> [String] {
+        let fm = FileManager.default
+        var out: [String] = []
+        func walk(_ dir: URL, _ depth: Int) {
+            guard depth <= maxDepth,
+                  let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return }
+            for url in items {
+                let name = url.lastPathComponent
+                if name.hasPrefix(".") || name == "node_modules" { continue }
+                guard let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                      v.isDirectory == true, v.isSymbolicLink != true else { continue }
+                if fm.fileExists(atPath: url.appendingPathComponent(".git").path) {
+                    out.append(url.path)
+                } else {
+                    walk(url, depth + 1)
+                }
+            }
+        }
+        for root in roots where !root.isEmpty { walk(URL(fileURLWithPath: (root as NSString).expandingTildeInPath), 0) }
+        return out.sorted()
+    }
+
+    // MARK: Branches
+
+    private func git(_ path: String, _ args: [String]) async -> ShellCommand.Result {
+        let env = await Task.detached { ProcessEnvironment.shared.getEnvironment() }.value
+        return await ShellCommand.run("git", ["-C", path] + args, env: env)
+    }
+
+    func branches(of r: Repository) async -> [RepoBranch] {
+        guard let path = r.path, r.isCloned else { return [] }
+        let lines = { (s: String) in s.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty } }
+        let all = lines(await git(path, ["branch", "--format=%(refname:short)"]).stdout)
+        let current = await git(path, ["branch", "--show-current"]).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let merged = Set(lines(await git(path, ["branch", "--merged", current.isEmpty ? "HEAD" : current, "--format=%(refname:short)"]).stdout))
+        return all.map { RepoBranch(name: $0, isCurrent: $0 == current, isMerged: merged.contains($0)) }
+    }
+
+    /// Deletes local branches (never the current one). Optional cleanup frees the space they used.
+    func deleteBranches(_ names: [String], in r: Repository, cleanUp: Bool) async -> String? {
+        guard let path = r.path else { return "No local folder." }
+        var errors: [String] = []
+        for n in names {
+            let res = await git(path, ["branch", "-D", "--", n])
+            if res.exitCode != 0 { errors.append(res.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        }
+        if cleanUp {
+            _ = await git(path, ["reflog", "expire", "--expire=now", "--all"])
+            _ = await git(path, ["gc", "--prune=now"])
+        }
+        return errors.isEmpty ? nil : errors.joined(separator: "\n")
+    }
+
+    // MARK: Folder
+
+    /// Moves the local folder to the Trash. The record stays, so it can be cloned again.
+    func trashFolder(of r: Repository) throws {
+        guard let path = r.path else { return }
+        try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+        var copy = r
+        copy.path = nil
+        upsert(copy)
+    }
+
+    // MARK: Import / export
+
+    func exportJSON() -> Data {
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        enc.dateEncodingStrategy = .iso8601
+        return (try? enc.encode(repos)) ?? Data()
+    }
+
+    /// DevDash export or repomanager's mongoexport (--jsonArray or one object per line). Upserts by origin, keeps notes that the file leaves empty.
+    func importJSON(_ data: Data) throws -> (added: Int, updated: Int) {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        var items: [Repository]
+        if let arr = try? dec.decode([Repository].self, from: data) {
+            items = arr
+        } else {
+            items = String(decoding: data, as: UTF8.self).split(separator: "\n").compactMap { try? dec.decode(Repository.self, from: Data($0.utf8)) }
+            if items.isEmpty { throw NSError(domain: "DevDash", code: 1, userInfo: [NSLocalizedDescriptionKey: "No repositories found in the file."]) }
+        }
+        var added = 0, updated = 0
+        for item in items where !item.origin.isEmpty || item.path != nil {
+            if let i = repos.firstIndex(where: { (!item.origin.isEmpty && $0.originKey == item.originKey) || (item.path != nil && $0.path == item.path) }) {
+                var r = repos[i]
+                if r.instructions.clone.isEmpty { r.instructions.clone = item.instructions.clone }
+                if r.instructions.setup.isEmpty { r.instructions.setup = item.instructions.setup }
+                if r.instructions.run.isEmpty { r.instructions.run = item.instructions.run }
+                if r.path == nil { r.path = item.path }
+                repos[i] = r
+                updated += 1
+            } else {
+                var r = item
+                r.id = UUID()
+                repos.append(r)
+                added += 1
+            }
+        }
+        save()
+        return (added, updated)
+    }
+}
