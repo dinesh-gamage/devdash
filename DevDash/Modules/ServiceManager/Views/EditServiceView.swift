@@ -20,22 +20,19 @@ struct EditServiceView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        SheetForm("Edit Service", subtitle: "A command or script DevDash starts, stops and watches.", width: 760, scrolls: true) {
             ServiceFormContent(draft: $draft)
-            .navigationTitle("Edit Service")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") {
-                        manager.updateService(service, with: draft.config(id: service.config.id))
-                        dismiss()
-                    }
-                    .disabled(!draft.isValid)
-                }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Save") {
+                manager.updateService(service, with: draft.config(id: service.config.id))
+                dismiss()
             }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!draft.isValid)
         }
-        .frame(minWidth: 560, minHeight: 560)
+        .frame(minHeight: 520, idealHeight: 720)
     }
 }

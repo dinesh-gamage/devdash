@@ -26,46 +26,49 @@ struct ServiceFormContent: View {
     /// The library script the service runs, if any.
     private var libraryScript: LibraryScript? { library.script(at: draft.script.path) }
 
+    /// Name, type and what to run up top. Everything else folds, with a summary while closed.
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                FormField(label: "Name") {
-                    TextField("My Service", text: $draft.name)
-                        .textFieldStyle(.app)
-                }
-                Picker("Type", selection: $draft.isScript) {
-                    Text("Command").tag(false)
-                    Text("Script").tag(true)
-                }
-                .pickerStyle(.segmented)
-
-                if draft.isScript {
-                    FormField(label: "Script", hint: scriptHint) { scriptChooser }
-                    if let importError { Text(importError).font(.caption).foregroundColor(.red) }
-                } else {
-                    FormField(label: "Command", hint: "sudo works. DevDash shows a password popup.") {
-                        TextField("/usr/bin/myservice start", text: $draft.command)
-                            .textFieldStyle(.app)
-                    }
-                }
-
-                VStack(spacing: 0) {
-                    CollapsibleFormSection("Running status", icon: "circle.dashed", summary: statusSummary,
-                                           startExpanded: !draft.isScript && draft.tracking != .process) { statusFields }
-                    Divider()
-                    CollapsibleFormSection("Folder and logs", icon: "folder", summary: folderSummary) { folderFields }
-                    Divider()
-                    CollapsibleFormSection("Environment", icon: "key", summary: envSummary) { envFields }
-                    Divider()
-                    CollapsibleFormSection("Before start", icon: "list.bullet", summary: prereqSummary) { prereqFields }
-                    Divider()
-                    CollapsibleFormSection("Stop and restart", icon: "stop.circle", summary: stopSummary) { stopFields }
-                }
-                .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.08)))
-                .padding(.top, 6)
+        VStack(alignment: .leading, spacing: 18) {
+            FormField(label: "Name") {
+                TextField("My Service", text: $draft.name).textFieldStyle(.app)
             }
-            .padding(20)
+            FormField(label: "Type") {
+                HStack {
+                    Picker(selection: $draft.isScript) {
+                        Text("Command").tag(false)
+                        Text("Script").tag(true)
+                    } label: { EmptyView() }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Spacer(minLength: 0)
+                }
+            }
+            if draft.isScript {
+                FormField(label: "Script", hint: scriptHint) { scriptChooser }
+                if let importError { Notice(importError, color: .red) }
+            } else {
+                FormField(label: "Command", hint: "sudo works. DevDash shows a password popup.") {
+                    TextField("/usr/bin/myservice start", text: $draft.command)
+                        .textFieldStyle(.app).font(.system(.body, design: .monospaced))
+                }
+            }
+            VStack(spacing: 12) {
+                section("Running status", "circle.dashed", statusSummary, open: !draft.isScript && draft.tracking != .process) { statusFields }
+                section("Folder and logs", "folder", folderSummary) { folderFields }
+                section("Environment", "key", envSummary, open: !draft.envVars.isEmpty || !draft.secretVars.isEmpty) { envFields }
+                section("Before start", "list.bullet", prereqSummary, open: !draft.prerequisites.isEmpty) { prereqFields }
+                section("Stop and restart", "stop.circle", stopSummary) { stopFields }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func section<C: View>(_ title: String, _ icon: String, _ summary: String, open: Bool = false,
+                                  @ViewBuilder _ content: @escaping () -> C) -> some View {
+        FoldBox(title, summary: summary, icon: icon, startOpen: open) {
+            Divider()
+            VStack(alignment: .leading, spacing: 16) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
         }
     }
 
@@ -79,8 +82,8 @@ struct ServiceFormContent: View {
 
     /// Library scripts in a list. Import copies a file into the library; Link uses the file where it is.
     private var scriptChooser: some View {
-        HStack(spacing: 8) {
-            Picker("", selection: Binding(
+        HStack(spacing: 10) {
+            Picker(selection: Binding(
                 get: { libraryScript?.url.path ?? (draft.script.path.isEmpty ? "" : "linked") },
                 set: { path in if !path.isEmpty, path != "linked" { useScript(path: path) } }
             )) {
@@ -89,14 +92,13 @@ struct ServiceFormContent: View {
                     Text("\((draft.script.path as NSString).lastPathComponent) (linked)").tag("linked")
                 }
                 ForEach(library.all) { Text($0.name).tag($0.url.path) }
-            }
-            .labelsHidden()
-            Button("Import…") { importScript() }
-                .buttonStyle(.bordered)
-                .help("Copy a script file into the Scripts tab and use it")
-            Button("Link File…") { chooseScript() }
-                .buttonStyle(.bordered)
-                .help("Use a script file where it is, without copying it")
+            } label: { EmptyView() }
+            .labelsHidden().fixedSize()
+            Spacer(minLength: 0)
+            Button("Import") { importScript() }
+                .tip("Copy a script file into the Scripts tab and use it")
+            Button("Link File") { chooseScript() }
+                .tip("Use a script file where it is, without copying it")
         }
     }
 
@@ -148,7 +150,7 @@ struct ServiceFormContent: View {
 
     @ViewBuilder private var statusFields: some View {
         if draft.isScript {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 FormField(label: "Start args") {
                     TextField("start", text: $draft.script.startArgs).textFieldStyle(.app)
                 }
@@ -162,10 +164,15 @@ struct ServiceFormContent: View {
                     .textFieldStyle(.app)
             }
         } else {
-            Picker("Running while", selection: $draft.tracking) {
-                ForEach(ServiceTracking.allCases) { Text($0.rawValue).tag($0) }
+            FormField(label: "Running while") {
+                HStack {
+                    Picker(selection: $draft.tracking) {
+                        ForEach(ServiceTracking.allCases) { Text($0.rawValue).tag($0) }
+                    } label: { EmptyView() }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    Spacer(minLength: 0)
+                }
             }
-            .pickerStyle(.segmented)
             switch draft.tracking {
             case .process:
                 Text("Running while the process DevDash started is alive.")
@@ -190,22 +197,20 @@ struct ServiceFormContent: View {
             HStack(spacing: 8) {
                 TextField("/Users/me/project", text: $draft.workingDirectory)
                     .textFieldStyle(.app)
-                Button("Browse...") {
+                Button("Browse") {
                     pick(directory: true, title: "Select Working Directory", start: draft.workingDirectory) {
                         draft.workingDirectory = $0
                     }
                 }
-                .buttonStyle(.bordered)
             }
         }
         FormField(label: "Log File", hint: "For services that write to a file. Shown in the output while it runs.") {
             HStack(spacing: 8) {
                 TextField("/path/to/service.log", text: $draft.logFile)
                     .textFieldStyle(.app)
-                Button("Browse...") {
+                Button("Browse") {
                     pick(directory: false, title: "Select Log File", start: draft.logFile) { draft.logFile = $0 }
                 }
-                .buttonStyle(.bordered)
             }
         }
         FormField(label: "Max Log Lines", hint: "Default 1000. Leave empty for unlimited.") {
@@ -217,25 +222,21 @@ struct ServiceFormContent: View {
 
     @ViewBuilder private var envFields: some View {
         FormField(label: "Variables", hint: "Your shell's variables are already there. These add to or override them.") {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach($draft.envVars) { $envVar in
                     HStack(spacing: 8) {
                         TextField("KEY", text: $envVar.key)
-                            .textFieldStyle(.app)
-                            .frame(maxWidth: 160)
+                            .textFieldStyle(.app).font(.system(.body, design: .monospaced))
+                            .frame(maxWidth: 200)
                         TextField("value", text: $envVar.value)
                             .textFieldStyle(.app)
-                        Button(action: { draft.envVars.removeAll { $0.id == envVar.id } }) {
-                            Image(systemName: "minus.circle.fill").foregroundColor(.red)
-                        }
-                        .buttonStyle(.plain)
+                        RemoveRowButton { draft.envVars.removeAll { $0.id == envVar.id } }
                     }
                 }
                 Button(action: { draft.envVars.append(EnvVar(key: "", value: "")) }) {
-                    Label("Add Variable", systemImage: "plus.circle").font(.callout)
+                    Label("Add Variable", systemImage: "plus")
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(.accentColor)
+                .padding(.top, 2)
             }
         }
         FormField(label: "Secret Variables", hint: "Read from Credentials at each start. Never saved with the service.") {
@@ -244,38 +245,29 @@ struct ServiceFormContent: View {
     }
 
     @ViewBuilder private var prereqFields: some View {
-        Text("Commands run before the service starts.").font(.caption).foregroundColor(.secondary)
+        Text("Commands run before the service starts, in order.").font(.callout).foregroundColor(.secondary)
         ForEach($draft.prerequisites) { $prereq in
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    TextField("Command", text: $prereq.command)
-                        .textFieldStyle(.app)
-                    Button(action: { draft.prerequisites.removeAll { $0.id == prereq.id } }) {
-                        Image(systemName: "minus.circle.fill").foregroundColor(.red)
-                    }
-                    .buttonStyle(.plain)
+            HStack(spacing: 10) {
+                TextField("Command", text: $prereq.command)
+                    .textFieldStyle(.app).font(.system(.body, design: .monospaced))
+                TextField("0", value: $prereq.delay, format: .number)
+                    .textFieldStyle(.app)
+                    .frame(width: 64)
+                    .tip("Wait this many seconds after it")
+                Text("s").foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    CheckBox(on: prereq.isRequired, size: 16)
+                    Text("Required")
                 }
-                HStack(spacing: 16) {
-                    HStack(spacing: 6) {
-                        Text("Delay (s)").font(.caption).foregroundColor(.secondary)
-                        TextField("0", value: $prereq.delay, format: .number)
-                            .textFieldStyle(.app)
-                            .frame(width: 56)
-                    }
-                    Toggle("Required", isOn: $prereq.isRequired)
-                        .toggleStyle(.checkbox)
-                        .font(.callout)
-                }
+                .contentShape(Rectangle())
+                .pointerStyle(.link).onTapGesture { prereq.isRequired.toggle() }
+                .tip("Stop the start if this command fails")
+                RemoveRowButton { draft.prerequisites.removeAll { $0.id == prereq.id } }
             }
-            .padding(10)
-            .background(Color.primary.opacity(0.04))
-            .cornerRadius(8)
         }
         Button(action: { draft.prerequisites.append(PrerequisiteCommand(command: "", delay: 0, isRequired: false)) }) {
-            Label("Add Command", systemImage: "plus.circle").font(.callout)
+            Label("Add Command", systemImage: "plus")
         }
-        .buttonStyle(.plain)
-        .foregroundColor(.accentColor)
     }
 
     @ViewBuilder private var stopFields: some View {

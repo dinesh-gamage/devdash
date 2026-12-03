@@ -460,11 +460,14 @@ struct PanelSection<Content: View>: View {
 struct FoldBox<Content: View>: View {
     let title: String
     var count: Int?
+    var summary: String?
+    var icon: String?
     @ViewBuilder let content: () -> Content
     @State private var open: Bool
 
-    init(_ title: String, count: Int? = nil, startOpen: Bool = false, @ViewBuilder content: @escaping () -> Content) {
-        self.title = title; self.count = count; self.content = content
+    init(_ title: String, count: Int? = nil, summary: String? = nil, icon: String? = nil, startOpen: Bool = false,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self.count = count; self.summary = summary; self.icon = icon; self.content = content
         _open = State(initialValue: startOpen)
     }
 
@@ -473,11 +476,15 @@ struct FoldBox<Content: View>: View {
             HStack(spacing: 8) {
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundColor(.secondary)
                     .rotationEffect(.degrees(open ? 90 : 0))
+                if let icon { Image(systemName: icon).foregroundColor(.secondary).frame(width: 18) }
                 Text(title).font(.callout.weight(.medium))
                 if let count { Text("\(count)").font(.caption).foregroundColor(.secondary) }
-                Spacer()
+                Spacer(minLength: 12)
+                if let summary, !open {
+                    Text(summary).font(.callout).foregroundColor(.secondary).lineLimit(1).truncationMode(.middle)
+                }
             }
-            .padding(.horizontal, 14).frame(minHeight: 42)
+            .padding(.horizontal, 14).frame(minHeight: 46)
             .contentShape(Rectangle())
             .pointerStyle(.link).onTapGesture { withAnimation(.easeInOut(duration: 0.15)) { open.toggle() } }
             if open { content() }

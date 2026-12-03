@@ -13,22 +13,19 @@ struct AddServiceView: View {
     @State private var draft = ServiceDraft()
 
     var body: some View {
-        NavigationStack {
+        SheetForm("Add Service", subtitle: "A command or script DevDash starts, stops and watches.", width: 760, scrolls: true) {
             ServiceFormContent(draft: $draft)
-            .navigationTitle("Add Service")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") {
-                        manager.addService(draft.config())
-                        dismiss()
-                    }
-                    .disabled(!draft.isValid)
-                }
+        } footer: {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button("Add") {
+                manager.addService(draft.config())
+                dismiss()
             }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!draft.isValid)
         }
-        .frame(minWidth: 560, minHeight: 560)
+        .frame(minHeight: 520, idealHeight: 720)
     }
 }
