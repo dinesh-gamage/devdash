@@ -190,10 +190,6 @@ struct JarvisDialogView: View {
                     CyberButton(title: "YES", color: .green) { m.answer(true) }
                 }
             } else if let n = m.notice {
-                if let art = m.art {
-                    JarvisHealthArtView(art: art) { m.noticeAction(.done) }
-                        .frame(maxWidth: .infinity)
-                }
                 Text(n.text).font(.system(size: 17, weight: .medium)).foregroundColor(.white.opacity(0.95))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)

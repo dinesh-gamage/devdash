@@ -2,182 +2,380 @@
 //  JarvisHealthArt.swift
 //  DevDash
 //
-//  Small looping animations for the health reminders, in the HUD's cyan, shown in the reminder window:
-//  - Eyes: two eyes turn toward a far horizon and blink, with a 20-second ring that closes the window at zero.
-//  - Water: a bottle tips and pours into a glass that fills.
-//  - Break: a figure stands up from a chair, stretches, and walks away.
+//  Health reminders as a small floating hexagon where the HUD sits: a semi-transparent hexagon with a glowing
+//  edge, a short looping animation, and two or three words. Click it to dismiss; hover for Done and Snooze.
+//  Each has a small countdown: the edge runs down and the hexagon closes at zero.
+//  - Eyes (20 s): two eyes look far away and blink.
+//  - Water (15 s): a drop falls into a glass that fills with a small wave.
+//  - Break (30 s): a figure stands and stretches, with soft arrows rising behind it.
+//  Each loop is about 3 seconds. Nothing runs while it is closed.
 //
 
+import AppKit
 import SwiftUI
+import Combine
 
 enum JarvisHealthArt: Equatable {
     case eyes, water, walk
-}
 
-struct JarvisHealthArtView: View {
-    let art: JarvisHealthArt
-    /// Called when the 20-second eye rest is over.
-    var finished: () -> Void = {}
+    var name: String {
+        switch self {
+        case .eyes: "Eyes"
+        case .water: "Water"
+        case .walk: "Break"
+        }
+    }
 
-    var body: some View {
-        switch art {
-        case .eyes: EyesArt(finished: finished)
-        case .water: WaterArt()
-        case .walk: WalkArt()
+    /// How many drawings there are to pick from.
+    var versions: Int { 1 }
+
+    /// Which drawing is used. Picked on the Jarvis Look and Preview page.
+    var version: Int {
+        get { max(1, min(versions, UserDefaults.standard.integer(forKey: "jarvis.health.\(name).version"))) }
+        nonmutating set { UserDefaults.standard.set(newValue, forKey: "jarvis.health.\(name).version") }
+    }
+
+    /// The name of each drawing, for the picker.
+    func style(_ version: Int) -> String {
+        switch (self, version) {
+        case (.eyes, _): "Horizon"
+        case (.water, _): "Drop"
+        case (.walk, _): "Take a walk"
+        }
+    }
+
+    /// What Jarvis says when it shows.
+    func spoken(breakMinutes: Int) -> String {
+        switch self {
+        case .eyes: "Look away and rest your eyes."
+        case .water: "Drink up and hydrate."
+        case .walk: "Stand up, stretch, and take a walk."
+        }
+    }
+
+    /// The words under the drawing.
+    func words(_ version: Int) -> String {
+        switch self {
+        case .eyes: "Rest your eyes"
+        case .water: "Hydrate"
+        case .walk: "Take a walk"
+        }
+    }
+
+    /// How long the hexagon stays before it closes by itself.
+    var seconds: Double {
+        switch self {
+        case .eyes: 20
+        case .water: 15
+        case .walk: 30
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .eyes: Color(red: 0.35, green: 0.85, blue: 1.0)
+        case .water: Color(red: 0.3, green: 0.7, blue: 1.0)
+        case .walk: Color(red: 0.4, green: 0.95, blue: 0.7)
         }
     }
 }
 
-private let cyan = Color(red: 0.35, green: 0.85, blue: 1.0)
+// MARK: - Controller
 
-// MARK: - Eyes
+@MainActor
+final class JarvisHealthBubble: ObservableObject {
+    static let shared = JarvisHealthBubble()
+    @Published private(set) var art: JarvisHealthArt?
+    @Published private(set) var version = 1
+    @Published private(set) var shownAt = Date()
+    private var onDone: () -> Void = {}
+    private var onSnooze: () -> Void = {}
+    private var panel: JarvisHealthPanel?
 
-private struct EyesArt: View {
-    let finished: () -> Void
-    @State private var start = Date()
-    @State private var done = false
-    private let total = 20.0
+    /// Shows the reminder in its chosen drawing, or in `version` (for the preview).
+    func show(_ art: JarvisHealthArt, version: Int? = nil, done: @escaping () -> Void, snooze: @escaping () -> Void) {
+        onDone = done
+        onSnooze = snooze
+        self.version = min(art.versions, version ?? art.version)
+        self.art = art
+        shownAt = Date()
+        let p = panel ?? JarvisHealthPanel()
+        panel = p
+        p.present()
+    }
+
+    func done() { let f = onDone; hide(); f() }
+    func snooze() { let f = onSnooze; hide(); f() }
+
+    func hide() {
+        JarvisVoice.shared.stop()
+        guard art != nil else { return }
+        art = nil
+        panel?.dismiss()
+    }
+}
+
+final class JarvisHealthPanel: NSPanel {
+    static let size = NSSize(width: 260, height: 290)
+
+    init() {
+        super.init(contentRect: NSRect(origin: .zero, size: Self.size), styleMask: [.borderless, .nonactivatingPanel],
+                   backing: .buffered, defer: true)
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isReleasedWhenClosed = false
+        isMovableByWindowBackground = true
+        // Never part of a screen share or recording.
+        sharingType = .none
+        let host = NSHostingView(rootView: JarvisHealthBubbleView())
+        host.sizingOptions = []
+        contentView = host
+    }
+
+    /// Where the HUD sits: the middle of the screen.
+    func present() {
+        let hud = JarvisPanelController.shared.frame(center: true)
+        let s = Self.size
+        setFrame(NSRect(x: hud.midX - s.width / 2, y: hud.midY - s.height / 2, width: s.width, height: s.height), display: false)
+        alphaValue = 0
+        orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.25; animator().alphaValue = 1 }
+    }
+
+    func dismiss() {
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; animator().alphaValue = 0 }) { [weak self] in
+            Task { @MainActor in
+                if JarvisHealthBubble.shared.art == nil { self?.orderOut(nil) }
+            }
+        }
+    }
+}
+
+// MARK: - Bubble
+
+private struct JarvisHealthBubbleView: View {
+    @ObservedObject private var b = JarvisHealthBubble.shared
+    @AppStorage("jarvis.hud.shape") private var hudShape = "hex"
+    @State private var hover = false
+    @State private var appeared = false
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let t = ctx.date.timeIntervalSince(start)
-            let left = max(0, total - t)
-            HStack(spacing: 28) {
+        if let art = b.art {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+                let t = ctx.date.timeIntervalSince(b.shownAt)
+                let left = max(0, art.seconds - t)
+                let hex = hudShape == "hex"
+                let shape = hex ? AnyShape(HexagonShape()) : AnyShape(Circle())
                 ZStack {
-                    // Far horizon: mountains and a small sun, where the eyes look.
-                    Canvas { g, size in
-                        let w = size.width, h = size.height
-                        var m = Path()
-                        m.move(to: CGPoint(x: 0, y: h))
-                        m.addLine(to: CGPoint(x: w * 0.25, y: h * 0.45))
-                        m.addLine(to: CGPoint(x: w * 0.42, y: h * 0.7))
-                        m.addLine(to: CGPoint(x: w * 0.62, y: h * 0.3))
-                        m.addLine(to: CGPoint(x: w, y: h))
-                        g.stroke(m, with: .color(cyan.opacity(0.45)), lineWidth: 1.4)
-                        g.fill(Path(ellipseIn: CGRect(x: w * 0.78, y: h * 0.1, width: 14, height: 14)), with: .color(.orange.opacity(0.8)))
+                    // Blur what is behind the window, then the HUD's glass and its rings, faint, so the drawing
+                    // stands out and it looks like Jarvis.
+                    BehindBlur().clipShape(shape)
+                    JarvisGlass(shape: shape)
+                    // Moving like Jarvis talking: spinning rings and a gentle pulse.
+                    let pulse = CGFloat(0.35 + 0.25 * sin(t * 3.1) + 0.1 * sin(t * 7.3))
+                    Group {
+                        if hex {
+                            JarvisHexHUD(phase: .speaking, level: pulse, asking: false)
+                        } else {
+                            JarvisHUDRing(phase: .speaking, level: pulse, asking: false)
+                        }
                     }
-                    .frame(width: 150, height: 60)
-                    .offset(y: -34)
-                    HStack(spacing: 14) { eye(t); eye(t) }
-                        .offset(y: 24)
+                    .frame(width: 220, height: 220)
+                    .opacity(0.32)
+                    .allowsHitTesting(false)
+                    shape.fill(RadialGradient(colors: [Color.black.opacity(0.35), .clear], center: .center,
+                                              startRadius: 0, endRadius: 90))
+                    shape.stroke(art.tint.opacity(0.25), lineWidth: 1.5)
+                    // The edge counts down, from the top, clockwise.
+                    shape
+                        .trim(from: 0, to: left / art.seconds)
+                        .stroke(art.tint, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .rotationEffect(.degrees(hex ? 0 : -90))
+                        .shadow(color: art.tint.opacity(0.8), radius: 6)
+                    VStack(spacing: 10) {
+                        Group {
+                            switch (art, b.version) {
+                            case (.eyes, _): HorizonLoop(t: t, tint: art.tint)
+                            case (.water, _): DropLoop(t: t, tint: art.tint)
+                            case (.walk, _): WalkLoop(t: t, tint: art.tint)
+                            }
+                        }
+                        .frame(width: 140, height: 104)
+                        Text(art.words(b.version))
+                            .font(.system(size: 17, weight: .semibold, design: .rounded))
+                            .foregroundColor(.white)
+                        Text("\(Int(left.rounded(.up)))")
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundColor(art.tint.opacity(0.8))
+                    }
+                    .offset(y: 4)
+                    if hover {
+                        HStack(spacing: 14) {
+                            round("checkmark", tip: "Done") { b.done() }
+                            round("moon.zzz", tip: "Snooze 10 minutes") { b.snooze() }
+                        }
+                        .offset(y: 100)
+                        .transition(.opacity)
+                    }
                 }
-                .frame(width: 170, height: 130)
-                // Countdown ring.
-                ZStack {
-                    Circle().stroke(cyan.opacity(0.15), lineWidth: 5)
-                    Circle().trim(from: 0, to: left / total)
-                        .stroke(cyan, style: StrokeStyle(lineWidth: 5, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                        .shadow(color: cyan.opacity(0.7), radius: 4)
-                    Text("\(Int(left.rounded(.up)))").font(.system(size: 26, weight: .semibold, design: .monospaced)).foregroundColor(.white)
-                }
-                .frame(width: 84, height: 84)
+                .frame(width: hex ? 230 : 250, height: hex ? 266 : 250)
+                .onChange(of: left == 0) { _, over in if over { b.done() } }
             }
-            .onChange(of: left == 0) { _, zero in
-                if zero && !done { done = true; finished() }
-            }
+            .scaleEffect(appeared ? 1 : 0.85)
+            .opacity(appeared ? 1 : 0)
+            .contentShape(hudShape == "hex" ? AnyShape(HexagonShape()) : AnyShape(Circle()))
+            .onTapGesture { b.done() }
+            .onHover { h in withAnimation(.easeOut(duration: 0.15)) { hover = h } }
+            .onAppear { withAnimation(.spring(response: 0.45, dampingFraction: 0.7)) { appeared = true } }
+            .onDisappear { appeared = false }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .environment(\.colorScheme, .dark)
         }
     }
 
-    /// An eye whose pupil drifts up and to the right (toward the far sun) and blinks now and then.
-    private func eye(_ t: Double) -> some View {
-        let look = min(1, t / 2.5)                              // turns toward the horizon in the first seconds
-        let drift = sin(t * 0.6) * 2
-        let blink = (t.truncatingRemainder(dividingBy: 4.5)) < 0.15 ? 0.1 : 1.0
-        return ZStack {
-            Ellipse().stroke(cyan, lineWidth: 2).frame(width: 52, height: 32)
-            Circle().fill(cyan)
-                .frame(width: 16, height: 16)
-                .overlay(Circle().fill(Color.black.opacity(0.7)).frame(width: 6, height: 6))
-                .offset(x: 9 * look + drift, y: -5 * look)
+    private func round(_ icon: String, tip: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(Color.white.opacity(0.14)))
+                .overlay(Circle().stroke(Color.white.opacity(0.25)))
         }
-        .scaleEffect(x: 1, y: blink)
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .tip(tip)
     }
 }
 
-// MARK: - Water
+/// 0…1 eased in and out.
+private func ease(_ x: Double) -> Double { let c = min(1, max(0, x)); return c * c * (3 - 2 * c) }
 
-private struct WaterArt: View {
-    @State private var start = Date()
+// MARK: - Take a walk (break)
+
+/// Walks in place while the ground slides by, with a soft trail of steps. Continuous.
+private struct WalkLoop: View {
+    let t: Double
+    let tint: Color
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let t = ctx.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 6)
-            let tilt = min(1, t / 1.0)                                     // bottle tips over a second
-            let pouring = t > 1.0 && t < 4.5
-            let fill = min(1, max(0, (t - 1.0) / 3.5)) * 0.8                // glass fills to 80%
+        let bob = CGFloat(abs(sin(t * 7))) * -3
+        ZStack(alignment: .bottom) {
             Canvas { g, size in
-                let gx = size.width * 0.62, gy = size.height - 10           // glass bottom centre
-                let gw: CGFloat = 54, gh: CGFloat = 70
-                // Glass: slightly tapered.
-                var glass = Path()
-                glass.move(to: CGPoint(x: gx - gw / 2, y: gy - gh))
-                glass.addLine(to: CGPoint(x: gx - gw / 2 + 6, y: gy))
-                glass.addLine(to: CGPoint(x: gx + gw / 2 - 6, y: gy))
-                glass.addLine(to: CGPoint(x: gx + gw / 2, y: gy - gh))
-                // Water inside, with a little wave on top.
-                let level = gy - gh * fill
-                var water = Path()
-                water.move(to: CGPoint(x: gx - gw / 2 + 6 * (1 - fill) + 2, y: level))
-                for i in 0...20 {
-                    let x = gx - gw / 2 + 3 + CGFloat(i) / 20 * (gw - 6)
-                    water.addLine(to: CGPoint(x: x, y: level + sin(Double(i) * 0.9 + t * 8) * (pouring ? 1.5 : 0.6)))
+                let y = size.height - 2
+                let shift = CGFloat((t * 40).truncatingRemainder(dividingBy: 24))
+                var x = -shift
+                while x < size.width {
+                    let mid = abs((x + 6) - size.width / 2) / (size.width / 2)
+                    g.stroke(Path { $0.move(to: CGPoint(x: x, y: y)); $0.addLine(to: CGPoint(x: x + 12, y: y)) },
+                             with: .color(tint.opacity(Double(0.6 * (1 - mid)))), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    x += 24
                 }
-                water.addLine(to: CGPoint(x: gx + gw / 2 - 8, y: gy - 2))
-                water.addLine(to: CGPoint(x: gx - gw / 2 + 8, y: gy - 2))
-                water.closeSubpath()
-                if fill > 0 {
-                    g.fill(water, with: .linearGradient(Gradient(colors: [cyan.opacity(0.75), Color.blue.opacity(0.55)]),
-                                                        startPoint: CGPoint(x: gx, y: level), endPoint: CGPoint(x: gx, y: gy)))
+                // Little motion lines behind.
+                for i in 0..<3 {
+                    let ly = size.height * (0.35 + CGFloat(i) * 0.16)
+                    let len = CGFloat(10 + 6 * sin(t * 4 + Double(i)))
+                    g.stroke(Path { $0.move(to: CGPoint(x: size.width / 2 - 34 - len, y: ly)); $0.addLine(to: CGPoint(x: size.width / 2 - 34, y: ly)) },
+                             with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 }
-                g.stroke(glass, with: .color(.white.opacity(0.85)), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                // Stream from the bottle mouth into the glass.
-                let mouth = CGPoint(x: gx - 30, y: gy - gh - 34)
-                if pouring {
-                    var s = Path()
-                    s.move(to: mouth)
-                    s.addQuadCurve(to: CGPoint(x: gx - 4, y: level), control: CGPoint(x: gx - 6, y: mouth.y))
-                    g.stroke(s, with: .color(cyan.opacity(0.85)), style: StrokeStyle(lineWidth: 3, lineCap: .round, dash: [6, 4], dashPhase: -t * 60))
-                }
-                // Bottle: rotated around its mouth.
-                var bottle = Path()
-                bottle.addRoundedRect(in: CGRect(x: -16, y: -92, width: 32, height: 70), cornerSize: CGSize(width: 8, height: 8))
-                bottle.addRect(CGRect(x: -7, y: -22, width: 14, height: 18))
-                bottle.addRoundedRect(in: CGRect(x: -9, y: -6, width: 18, height: 6), cornerSize: CGSize(width: 2, height: 2))
-                let angle = Angle.degrees(-15 - 110 * tilt).radians
-                let tr = CGAffineTransform(translationX: mouth.x, y: mouth.y).rotated(by: angle)
-                g.fill(bottle.applying(tr), with: .color(cyan.opacity(0.18)))
-                g.stroke(bottle.applying(tr), with: .color(cyan), style: StrokeStyle(lineWidth: 2, lineJoin: .round))
             }
-            .frame(width: 260, height: 140)
+            Image(systemName: "figure.walk")
+                .font(.system(size: 58, weight: .regular))
+                .foregroundStyle(.white, tint)
+                .shadow(color: tint.opacity(0.8), radius: 8)
+                .offset(y: -6 + bob)
         }
     }
 }
 
-// MARK: - Walk
+// MARK: - Horizon (eyes, 1)
 
-private struct WalkArt: View {
-    @State private var start = Date()
+/// A calm far view: mountains on the horizon and a sun that glows and sends out soft rays. Continuous.
+private struct HorizonLoop: View {
+    let t: Double
+    let tint: Color
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-            let t = ctx.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 7)
-            // 0–1.2 s seated, 1.2–2.6 s stand and stretch, 2.6–6 s walk away, then fade and loop.
-            let walking = t > 2.6
-            let x: CGFloat = walking ? CGFloat(min(1, (t - 2.6) / 3.4)) * 150 : 0
-            let bob: CGFloat = walking ? CGFloat(abs(sin(t * 9))) * -3 : 0
-            let symbol = t < 1.2 ? "figure.seated.side.left" : (t < 1.9 ? "figure.stand" : (t < 2.6 ? "figure.arms.open" : "figure.walk"))
-            ZStack(alignment: .bottomLeading) {
-                Rectangle().fill(cyan.opacity(0.35)).frame(width: 250, height: 1.5)
-                Image(systemName: "chair.lounge").font(.system(size: 34)).foregroundColor(cyan.opacity(0.45))
-                    .offset(x: 8, y: -2)
-                Image(systemName: symbol).font(.system(size: 54, weight: .regular)).foregroundColor(.white)
-                    .shadow(color: cyan.opacity(0.7), radius: 5)
-                    .offset(x: 40 + x, y: -2 + bob)
-                    .opacity(t > 6.2 ? max(0, 1 - (t - 6.2) / 0.8) : 1)
-                Text(walking ? "→" : "").font(.title).foregroundColor(cyan.opacity(0.6)).offset(x: 220, y: -20)
+        let glow = 0.5 + 0.5 * sin(t * 1.4)
+        Canvas { g, size in
+            let w = size.width, h = size.height
+            let sun = CGPoint(x: w * 0.64, y: h * 0.42)
+            // Rays turning slowly.
+            for i in 0..<8 {
+                let a = Double(i) / 8 * 2 * .pi + t * 0.3
+                let r1: CGFloat = 16, r2 = 22 + 4 * CGFloat(glow)
+                g.stroke(Path { $0.move(to: CGPoint(x: sun.x + cos(a) * r1, y: sun.y + sin(a) * r1))
+                                $0.addLine(to: CGPoint(x: sun.x + cos(a) * r2, y: sun.y + sin(a) * r2)) },
+                         with: .color(Color.orange.opacity(0.35 + 0.4 * glow)), style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
-            .frame(width: 260, height: 110, alignment: .bottomLeading)
+            g.fill(Path(ellipseIn: CGRect(x: sun.x - 10, y: sun.y - 10, width: 20, height: 20)), with: .color(.orange.opacity(0.9)))
+            // Mountains: a far faint range and a nearer one.
+            var far = Path()
+            far.move(to: CGPoint(x: w * 0.05, y: h * 0.82))
+            far.addLine(to: CGPoint(x: w * 0.3, y: h * 0.5))
+            far.addLine(to: CGPoint(x: w * 0.48, y: h * 0.68))
+            far.addLine(to: CGPoint(x: w * 0.7, y: h * 0.46))
+            far.addLine(to: CGPoint(x: w * 0.95, y: h * 0.82))
+            g.stroke(far, with: .color(tint.opacity(0.45)), style: StrokeStyle(lineWidth: 1.6, lineJoin: .round))
+            var near = Path()
+            near.move(to: CGPoint(x: w * 0.02, y: h * 0.9))
+            near.addLine(to: CGPoint(x: w * 0.22, y: h * 0.66))
+            near.addLine(to: CGPoint(x: w * 0.4, y: h * 0.9))
+            g.stroke(near, with: .color(tint), style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+            // The horizon.
+            g.stroke(Path { $0.move(to: CGPoint(x: 0, y: h * 0.9)); $0.addLine(to: CGPoint(x: w, y: h * 0.9)) },
+                     with: .linearGradient(Gradient(colors: [tint.opacity(0), tint.opacity(0.6), tint.opacity(0)]),
+                                           startPoint: CGPoint(x: 0, y: h * 0.9), endPoint: CGPoint(x: w, y: h * 0.9)), lineWidth: 1.4)
+            // A bird gliding far away.
+            let bx = w * CGFloat((t / 6).truncatingRemainder(dividingBy: 1)), by = h * 0.22 + CGFloat(sin(t * 2)) * 2
+            g.stroke(Path { $0.move(to: CGPoint(x: bx - 5, y: by - 2)); $0.addQuadCurve(to: CGPoint(x: bx, y: by), control: CGPoint(x: bx - 2, y: by - 3))
+                            $0.addQuadCurve(to: CGPoint(x: bx + 5, y: by - 2), control: CGPoint(x: bx + 2, y: by - 3)) },
+                     with: .color(.white.opacity(0.7)), lineWidth: 1.2)
         }
     }
+}
+
+// MARK: - Drop (water, 1)
+
+/// A water drop bobs gently while ripples spread below it. Continuous.
+private struct DropLoop: View {
+    let t: Double
+    let tint: Color
+
+    var body: some View {
+        let bob = CGFloat(sin(t * 2.4)) * 5
+        ZStack(alignment: .bottom) {
+            Canvas { g, size in
+                let c = CGPoint(x: size.width / 2, y: size.height - 8)
+                for i in 0..<3 {
+                    let f = CGFloat((t / 2.2 + Double(i) / 3).truncatingRemainder(dividingBy: 1))
+                    let w = 24 + f * 90
+                    g.stroke(Path(ellipseIn: CGRect(x: c.x - w / 2, y: c.y - w * 0.09, width: w, height: w * 0.18)),
+                             with: .color(tint.opacity(Double(0.6 * (1 - f)))), lineWidth: 1.5)
+                }
+            }
+            Image(systemName: "drop.fill")
+                .font(.system(size: 50, weight: .regular))
+                .foregroundStyle(tint)
+                .shadow(color: tint.opacity(0.8), radius: 8)
+                .offset(y: -22 + bob)
+        }
+    }
+}
+
+// MARK: - Blur
+
+/// Blurs the desktop and windows behind the panel.
+private struct BehindBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.material = .hudWindow
+        v.blendingMode = .behindWindow
+        v.state = .active
+        return v
+    }
+    func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }

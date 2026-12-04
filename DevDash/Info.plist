@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>DevDash needs permission to open Terminal windows for SSH connections to your EC2 instances.</string>
+	<string>DevDash opens iTerm or Terminal for SSH sessions and shells, and Jarvis controls Music or Spotify: when you ask, and to make them quieter while it speaks.</string>
 	<key>NSAppleScriptEnabled</key>
 	<true/>
 	<key>NSDownloadsFolderUsageDescription</key>

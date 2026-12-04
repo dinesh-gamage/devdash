@@ -103,6 +103,8 @@ enum JarvisTools {
             fn("music_control", "Control the Music app: pause, resume, next, previous, stop, shuffle_on, shuffle_off, volume_up, volume_down, volume (with value 0-100).",
                ["action": ("STRING", "One of the actions."), "value": ("INTEGER", "Volume 0-100, only for action volume.")],
                required: ["action"]),
+            fn("media_key", "Pause, play or skip whatever is playing on the Mac, in any app: YouTube or Netflix in a browser, Spotify, podcasts, Music. Works like the keyboard's media keys. Use for 'pause the video', 'stop Netflix', 'resume', 'next'.",
+               ["action": ("STRING", "play_pause, next or previous.")], required: ["action"]),
             fn("music_now_playing", "Say what is playing in the Music app and show the Now Playing window.", [:]),
             fn("show_web", "Show a web page in a window beside the HUD (a status page, docs, a news page). For signing in, use open_url instead.",
                ["url": ("STRING", "Full https:// address."), "title": ("STRING", "Short title.")],
@@ -271,6 +273,7 @@ enum JarvisTools {
             if result["error"] == nil { JarvisStage.shared.open("Now Playing", .nowPlaying) }
         case "music_control":
             result = JarvisMusic.shared.control(str("action"), value: args["value"] as? Int)
+        case "media_key": result = MediaKeys.press(str("action"))
         case "music_now_playing":
             JarvisMusic.shared.refresh()
             if let t = JarvisMusic.shared.track {

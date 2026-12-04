@@ -26,7 +26,30 @@ final class JarvisSession: ObservableObject {
     }
 
     @Published private(set) var phase: Phase = .off {
-        didSet { if phase != oldValue { JarvisLog.write("session", "phase \(oldValue) → \(phase)") } }
+        didSet {
+            guard phase != oldValue else { return }
+            JarvisLog.write("session", "phase \(oldValue) → \(phase)")
+            duckForSpeech()
+        }
+    }
+    private var unduck: Task<Void, Never>?
+
+    /// Other sound goes quiet only while Jarvis speaks, and comes back a moment after it stops.
+    private func duckForSpeech() {
+        if phase == .speaking {
+            unduck?.cancel(); unduck = nil
+            audio?.setDucking(true)
+            JarvisMusic.shared.duck()
+        } else if unduck == nil {
+            unduck = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(1200))
+                guard let self, !Task.isCancelled else { return }
+                self.unduck = nil
+                guard self.phase != .speaking else { return }
+                self.audio?.setDucking(false)
+                JarvisMusic.shared.restore()
+            }
+        }
     }
     @Published private(set) var micLevel: Float = 0
     /// True while the mic picks up a voice (with a short hold), for the HUD's "HEARING YOU".
@@ -105,7 +128,7 @@ final class JarvisSession: ObservableObject {
         convID = UUID()
         askedAboutWindows = false
         standingBy = false
-        JarvisMusic.shared.duck()
+        JarvisDuck.shared.release()          // the conversation runs its own voice processing
         JarvisMusic.shared.startWatching()
         JarvisUsage.shared.conversationStarted()
         JarvisLog.write("session", "start model=\(model) voice=\(voice)")

@@ -154,18 +154,40 @@ final class JarvisPreview: ObservableObject {
             case .eyes: "Eye Rest"; case .water: "Water"; case .walk: "Break"
             }
         }
+        /// What it shows, in a few words.
+        var note: String {
+            switch self {
+            case .cycle: "The HUD through a whole conversation"
+            case .question: "A yes or no question, under the HUD"
+            case .reminder: "A todo reminder window"
+            case .eyes, .water, .walk: "Health reminder hexagon"
+            case .list: "A window with a list"
+            case .stack: "Similar windows stacked in a column"
+            case .liveChart: "Live CPU and network charts"
+            case .bars: "A bar chart window"
+            case .nowPlaying: "The music window"
+            case .drawing: "A diagram window"
+            case .web: "A web page window"
+            case .research: "A research answer with sources"
+            }
+        }
+        /// Only these bring up the HUD.
+        var needsHUD: Bool { self == .cycle || self == .question }
     }
     @Published private(set) var part: Part?
 
     /// Shows one piece on its own (the HUD stays still, listening), or the full cycle.
-    func show(_ part: Part) {
+    /// Earlier previews stay open, so several can be compared. Only the HUD pieces show the HUD.
+    func show(_ part: Part, version: Int? = nil) {
         guard part != .cycle else { start(); return }
         guard !JarvisSession.shared.isActive else { return }
-        stop(hide: false)
-        active = true
+        task?.cancel(); task = nil
         self.part = part
-        JarvisPanelController.shared.show()
-        phase = .listening; level = 0.03; heard = ""; said = ""
+        if part.needsHUD {
+            active = true
+            JarvisPanelController.shared.show()
+            phase = .listening; level = 0.03; heard = ""; said = ""
+        }
         switch part {
         case .question: ask = "Restart the service Redis?"
         case .list:
@@ -182,13 +204,9 @@ final class JarvisPreview: ObservableObject {
         case .drawing:
             JarvisStage.shared.open("Release flow (preview)", .drawing(Self.sampleSVG))
         case .eyes, .water, .walk:
-            let (title, text, art): (String, String, JarvisHealthArt) = part == .eyes
-                ? ("Eyes", "Look at something far away until the ring runs out.", .eyes)
-                : part == .water ? ("Water", "Time for some water.", .water)
-                : ("Break", "You've been at it for 50 minutes. Stand up, stretch, and look away for a bit.", .walk)
-            JarvisDialogController.shared.notice(title: title, text: text, snoozable: true, art: art) { _ in
-                JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }
-            }
+            let art: JarvisHealthArt = part == .eyes ? .eyes : part == .water ? .water : .walk
+            JarvisHealthBubble.shared.show(art, version: version, done: {}, snooze: {})
+            JarvisVoice.shared.speak(art.spoken(breakMinutes: JarvisReminders.shared.breakEvery))
         case .reminder:
             JarvisDialogController.shared.notice(title: "Reminder", text: "Call Sam about the release (preview).", snoozable: true) { _ in
                 JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }
@@ -265,6 +283,18 @@ final class JarvisPreview: ObservableObject {
                     }
                 }
             }
+        }
+    }
+
+    /// Closes every preview window.
+    func closeAll() {
+        stop()
+        part = nil
+        JarvisStage.shared.closeAll()
+        JarvisDialogController.shared.closeAll()
+        if JarvisReminders.shared.showing == nil {
+            JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }
+            JarvisHealthBubble.shared.hide()
         }
     }
 

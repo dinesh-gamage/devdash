@@ -176,7 +176,7 @@ final class JarvisMusic: ObservableObject {
 
     /// Music started during a conversation: lower it too.
     private func duckSoon() {
-        Task { try? await Task.sleep(for: .milliseconds(800)); if JarvisSession.shared.isActive { self.duck() } }
+        Task { try? await Task.sleep(for: .milliseconds(800)); if JarvisSession.shared.phase == .speaking { self.duck() } }
     }
 
     private func refreshSoon() {

@@ -133,9 +133,9 @@ nonisolated final class JarvisAudio: @unchecked Sendable {
         _ = engine.mainMixerNode
         if voiceProcessing {
             try input.setVoiceProcessingEnabled(true)
-            // Lower other apps' sound (a video in the browser) while the conversation is open.
+            // Other apps' sound (a video in the browser) stays as it is until Jarvis speaks (see setDucking).
             input.voiceProcessingOtherAudioDuckingConfiguration =
-                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: true, duckingLevel: .max)
+                AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: .min)
             JarvisLog.write("audio", "voice processing on (in=\(input.isVoiceProcessingEnabled) out=\(engine.outputNode.isVoiceProcessingEnabled))")
         }
         let hw = input.outputFormat(forBus: 0)
@@ -222,6 +222,14 @@ nonisolated final class JarvisAudio: @unchecked Sendable {
         player.stop()
         engine.stop()
         if hasInput, engine.inputNode.isVoiceProcessingEnabled { try? engine.inputNode.setVoiceProcessingEnabled(false) }
+    }
+
+    /// Other apps quiet (Jarvis is speaking) or back to normal. Only with voice processing on.
+    func setDucking(_ on: Bool) {
+        guard engine.inputNode.isVoiceProcessingEnabled else { return }
+        engine.inputNode.voiceProcessingOtherAudioDuckingConfiguration =
+            AVAudioVoiceProcessingOtherAudioDuckingConfiguration(enableAdvancedDucking: false, duckingLevel: on ? .max : .min)
+        JarvisLog.write("audio", on ? "other apps lowered: Jarvis speaking" : "other apps back up")
     }
 
     func stop() {

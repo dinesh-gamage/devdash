@@ -10,6 +10,55 @@ import SwiftUI
 import AVFoundation
 import Combine
 
+/// A round play icon.
+private struct PlayButton: View {
+    var playing = false
+    var stop: () -> Void = {}
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button { playing ? stop() : action() } label: {
+            Image(systemName: playing ? "stop.fill" : "play.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(.white)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill((playing ? Color.red : Color.accentColor).opacity(hover ? 1 : 0.8)))
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .onHover { hover = $0 }
+        .tip(playing ? "Stop" : "Play")
+    }
+}
+
+/// A health reminder: which drawing to use, and a button to show each.
+private struct HealthPreviewRow: View {
+    let art: JarvisHealthArt
+    @State private var version = 1
+    @ObservedObject private var bubble = JarvisHealthBubble.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(art.name).frame(width: 60, alignment: .leading)
+            Spacer()
+            if art.versions > 1 {
+                Picker(selection: $version) {
+                    ForEach(1...art.versions, id: \.self) { Text(art.style($0)).tag($0) }
+                } label: { EmptyView() }
+                .pickerStyle(.menu).labelsHidden().fixedSize()
+                .onChange(of: version) { _, v in art.version = v }
+            }
+            PlayButton(playing: bubble.art == art, stop: { JarvisHealthBubble.shared.hide() }) {
+                JarvisPreview.shared.show(part, version: version)
+            }
+        }
+        .padding(.horizontal, 14).frame(minHeight: 48)
+        .onAppear { version = art.version }
+    }
+
+    private var part: JarvisPreview.Part { art == .eyes ? .eyes : art == .water ? .water : .walk }
+}
+
 // MARK: - Settings
 
 enum JarvisSettingsItem: String, Identifiable, CaseIterable {
@@ -362,21 +411,43 @@ struct JarvisSettingsView: View {
                     } label: { EmptyView() }
                     .pickerStyle(.segmented).labelsHidden().fixedSize()
                 }
+                // How the chosen HUD looks.
+                JarvisRingPanel(d: JarvisDisplay(phase: .listening, mic: 0.05, voice: 0, heard: "", said: ""), answer: { _ in })
+                    .environment(\.colorScheme, .dark)
+                    .frame(width: JarvisPanel.size.width, height: JarvisPanel.size.height)
+                    .scaleEffect(0.7)
+                    .frame(width: JarvisPanel.size.width * 0.7, height: JarvisPanel.size.height * 0.7)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(Color.black.opacity(0.35))
+                    .id(hudShape)
             }
-            PanelSection("Preview one piece") {
-                FlowLayout(spacing: 8) {
-                    ForEach(JarvisPreview.Part.allCases) { p in
-                        Button(p.title) { preview.show(p) }
-                            .tint(preview.part == p ? .blue : nil)
+            PanelSection("Health reminders") {
+                InfoBox {
+                    ForEach(Array([JarvisHealthArt.eyes, .water, .walk].enumerated()), id: \.offset) { i, art in
+                        if i > 0 { Divider() }
+                        HealthPreviewRow(art: art)
+                    }
+                }
+            }
+            PanelSection("Preview") {
+                InfoBox {
+                    let parts = JarvisPreview.Part.allCases.filter { ![.eyes, .water, .walk].contains($0) }
+                    ForEach(Array(parts.enumerated()), id: \.element) { i, p in
+                        if i > 0 { Divider() }
+                        infoRow(p.title) {
+                            Text(p.note).font(.callout).foregroundColor(.secondary)
+                            PlayButton(playing: preview.part == p, stop: { preview.closeAll() }) { preview.show(p) }
+                        }
                     }
                 }
                 .disabled(session.isActive)
             }
-            if preview.active {
-                HStack { Spacer(); Button("Stop Preview") { preview.stop() }.buttonStyle(.borderedProminent) }
+            HStack {
+                Text("Previews stay open, so you can compare them.").font(.callout).foregroundColor(.secondary)
+                Spacer()
+                Button("Close All") { preview.closeAll() }
             }
-            Text("The HUD sits in the middle of the screen. Windows are arranged around it; similar ones stack in a column.")
-                .font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 

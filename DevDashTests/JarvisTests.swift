@@ -7,6 +7,7 @@
 //
 
 import XCTest
+import AVFoundation
 @testable import DevDash
 
 @MainActor
@@ -324,6 +325,52 @@ final class JarvisTests: XCTestCase {
         XCTAssertFalse(JarvisLive.needsLiveData("who wrote Dune"))
         XCTAssertEqual(JarvisLive.describe(0), "Clear")
         XCTAssertEqual(JarvisLive.describe(95), "Thunderstorm")
+    }
+
+    /// Cleaned speech peaks at 40% of full scale, loses the hiss at the end, and leaves silence silent.
+    @MainActor
+    func testVoiceCleaning() {
+        // 0.5 s of a loud 300 Hz tone, then 0.5 s of faint hiss.
+        var pcm = Data()
+        for i in 0..<24_000 {
+            let v: Double = i < 12_000 ? sin(Double(i) * 2 * .pi * 300 / 24_000) * 0.95 : Double((i * 7919) % 200 - 100) / 32_768
+            var x = Int16(v * 32_767).littleEndian
+            pcm.append(Data(bytes: &x, count: 2))
+        }
+        let out = JarvisVoice.cleaned(pcm)
+        // The hiss after the tone is cut off: about 0.5 s plus a short tail is left.
+        XCTAssertGreaterThan(out.count, 24_000)
+        XCTAssertLessThan(out.count, 28_000)
+        let samples = out.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }.map { abs(Int(Int16(littleEndian: $0))) }
+        let peak = samples.max() ?? 0
+        XCTAssertLessThan(peak, 14_000)
+        XCTAssertGreaterThan(peak, 12_000)
+        XCTAssertEqual(JarvisVoice.cleaned(Data(count: 960)).count, 960)
+    }
+
+    /// The content-credentials block Gemini adds after the sound is cut off.
+    func testAudioOnlyCutsCredentials() {
+        var pcm = Data(repeating: 1, count: 1000)
+        let sound = pcm.count
+        pcm.append(Data("C2PA".utf8))
+        pcm.append(Data([0x1c, 0x1e, 0, 0, 0, 0, 0x1e, 0x1c]))
+        pcm.append(Data("jumb".utf8))
+        pcm.append(Data(repeating: 0xAA, count: 500))
+        XCTAssertEqual(JarvisVoice.audioOnly(pcm).count, sound)
+        XCTAssertEqual(JarvisVoice.audioOnly(Data(repeating: 3, count: 800)).count, 800)
+    }
+
+    /// Slowed speech is longer by the rate and not silent.
+    @MainActor
+    func testStretchedSpeech() throws {
+        let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 24_000, channels: 1, interleaved: false))
+        let b = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 24_000))
+        b.frameLength = 24_000
+        for i in 0..<24_000 { b.floatChannelData![0][i] = Float(sin(Double(i) * 2 * .pi * 300 / 24_000)) * 0.5 }
+        let out = try XCTUnwrap(JarvisDuck.stretched(b, rate: 0.88))
+        XCTAssertGreaterThan(out.frameLength, 27_000)
+        let loud = (0..<Int(out.frameLength)).map { abs(out.floatChannelData![0][$0]) }.max() ?? 0
+        XCTAssertGreaterThan(loud, 0.2)
     }
 
     func testWavHeader() {

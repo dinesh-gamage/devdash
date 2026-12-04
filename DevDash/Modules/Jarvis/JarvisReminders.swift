@@ -70,6 +70,9 @@ final class JarvisReminders: ObservableObject {
         guard timer == nil else { return }
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { _ in Task { @MainActor in JarvisReminders.shared.tick() } }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        JarvisLog.write("access", "Accessibility permission: \(AX.trusted ? "granted" : "not granted")")
+        // Health lines ready in memory, so they play smoothly.
+        JarvisVoice.shared.preload([JarvisHealthArt.eyes, .water, .walk].map { $0.spoken(breakMinutes: breakEvery) })
     }
 
     // MARK: Todos
@@ -161,15 +164,20 @@ final class JarvisReminders: ObservableObject {
             return
         }
         guard showing == nil, !JarvisSession.shared.isActive else { return }
+        // Not while the screen is shared: they come once sharing ends.
+        if JarvisScreenShare.isSharing {
+            if now.timeIntervalSince(lastSkipLog) > 1800 { lastSkipLog = now; JarvisLog.write("todo", "health reminders held: screen is shared") }
+            return
+        }
         if breakEvery > 0, now.timeIntervalSince(activeSince) >= Double(breakEvery) * 60 {
             activeSince = now
-            remind(id: nil, title: "Break", text: "You've been at it for \(breakEvery) minutes. Stand up, stretch, and look away for a bit.")
+            remind(id: nil, title: "Break", text: JarvisHealthArt.walk.spoken(breakMinutes: breakEvery))
         } else if eyesEvery > 0, now.timeIntervalSince(lastEyes) >= Double(eyesEvery) * 60 {
             lastEyes = now
-            remind(id: nil, title: "Eyes", text: "Look at something far away until the ring runs out.")
+            remind(id: nil, title: "Eyes", text: JarvisHealthArt.eyes.spoken(breakMinutes: breakEvery))
         } else if waterEvery > 0, now.timeIntervalSince(lastWater) >= Double(waterEvery) * 60 {
             lastWater = now
-            remind(id: nil, title: "Water", text: "Time for some water.")
+            remind(id: nil, title: "Water", text: JarvisHealthArt.water.spoken(breakMinutes: breakEvery))
         }
     }
 
@@ -178,16 +186,25 @@ final class JarvisReminders: ObservableObject {
     private func remind(id: UUID?, title: String, text: String) {
         showing = (id, title, text)
         JarvisLog.write("todo", "reminding: \(title): \(text)")
-        let art: JarvisHealthArt? = id != nil ? nil : (title == "Eyes" ? .eyes : (title == "Water" ? .water : .walk))
-        JarvisDialogController.shared.notice(title: title, text: text, snoozable: true, art: art) { [weak self] action in
-            guard let self else { return }
-            switch action {
-            case .done: if let id { self.complete(id) } else { self.dismiss() }
-            case .snooze:
-                if let id { self.snooze(id) } else {
-                    // Health nudge: ask again in 10 minutes.
-                    if title == "Break" { self.activeSince = Date().addingTimeInterval(-Double(max(0, self.breakEvery - 10)) * 60) }
-                    self.dismiss()
+        if id == nil {
+            // Health nudge: the small hexagon where the HUD sits.
+            let art: JarvisHealthArt = title == "Eyes" ? .eyes : (title == "Water" ? .water : .walk)
+            JarvisHealthBubble.shared.show(art, done: { [weak self] in self?.showing = nil }, snooze: { [weak self] in
+                guard let self else { return }
+                // Ask again in 10 minutes.
+                switch art {
+                case .walk: self.activeSince = Date().addingTimeInterval(-Double(max(0, self.breakEvery - 10)) * 60)
+                case .eyes: self.lastEyes = Date().addingTimeInterval(-Double(max(0, self.eyesEvery - 10)) * 60)
+                case .water: self.lastWater = Date().addingTimeInterval(-Double(max(0, self.waterEvery - 10)) * 60)
+                }
+                self.showing = nil
+            })
+        } else {
+            JarvisDialogController.shared.notice(title: title, text: text, snoozable: true) { [weak self] action in
+                guard let self, let id else { return }
+                switch action {
+                case .done: self.complete(id)
+                case .snooze: self.snooze(id)
                 }
             }
         }
@@ -234,6 +251,7 @@ final class JarvisReminders: ObservableObject {
 
     func dismiss() {
         showing = nil
+        JarvisHealthBubble.shared.hide()
         JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }
     }
 
