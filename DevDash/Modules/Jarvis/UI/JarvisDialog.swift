@@ -94,7 +94,7 @@ final class JarvisDialogController {
 }
 
 final class JarvisDialogPanel: NSPanel {
-    private let host = NSHostingView(rootView: AnyView(JarvisDialogView()))
+    private let host = JarvisDragHost(rootView: AnyView(JarvisDialogView()))
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -129,7 +129,7 @@ final class JarvisDialogPanel: NSPanel {
         let w: CGFloat = 480
         let h: CGFloat = art ? 360 : (asking ? 210 : min(440, 150 + CGFloat(lines) * 22))
         // With side windows open the HUD is in the middle: put the question just below it.
-        let hud = JarvisPanelController.shared.frame(center: true)
+        let hud = JarvisPanelController.shared.hudFrame
         // The HUD sits in the middle: put the question just below it.
         let y = max(area.minY + 20, hud.minY - h - 12)
         let frame = NSRect(x: area.midX - w / 2, y: y, width: w, height: h)

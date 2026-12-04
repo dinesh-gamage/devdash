@@ -16,14 +16,35 @@ final class JarvisPanelController {
     static let shared = JarvisPanelController()
     private var panel: JarvisPanel?
 
+    /// Where the HUD lives: "center" (the big HUD), "menu" (small, in the menu bar) or "dock" (small, on the Dock icon).
+    static var place: String { UserDefaults.standard.string(forKey: "jarvis.hud.place") ?? "center" }
+
     func show() {
-        let p = panel ?? JarvisPanel()
-        panel = p
-        if !p.isVisible { p.present(on: NSScreen.main) }
+        if Self.place == "center" {
+            JarvisMiniHUD.shared.hide()
+            let p = panel ?? JarvisPanel()
+            panel = p
+            if !p.isVisible { p.present(on: NSScreen.main) }
+        } else {
+            if panel?.isVisible == true { panel?.dismiss() }
+            JarvisMiniHUD.shared.show(Self.place)
+        }
         JarvisStage.shared.layout()
     }
 
-    func hide() { panel?.dismiss(); JarvisStage.shared.hudHidden() }
+    func hide() { panel?.dismiss(); JarvisMiniHUD.shared.hide(); JarvisStage.shared.hudHidden() }
+
+    /// The place setting changed: move an open HUD there.
+    func placeChanged() {
+        guard JarvisSession.shared.isActive || JarvisPreview.shared.active else { return }
+        show()
+    }
+
+    /// The HUD's frame: where it is now (it may have been dragged), or where it would sit.
+    var hudFrame: NSRect {
+        if let p = panel, p.isVisible { return p.frame }
+        return frame(center: true)
+    }
 
     /// Ring centre and radius on screen, for the connector lines. Nil unless the HUD look is showing.
     var ring: (center: CGPoint, radius: CGFloat)? {
@@ -46,7 +67,7 @@ final class JarvisPanelController {
 
 final class JarvisPanel: NSPanel {
     static let size = NSSize(width: 260, height: 300)
-    private let host = NSHostingView(rootView: AnyView(EmptyView()))
+    private let host = JarvisDragHost(rootView: AnyView(EmptyView()))
 
     init() {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -63,6 +84,15 @@ final class JarvisPanel: NSPanel {
 
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { JarvisPanelRoot.close() }
+
+    /// Dragged by the user: redraw the lines to the windows from the new spot.
+    override func sendEvent(_ event: NSEvent) {
+        let before = frame.origin
+        super.sendEvent(event)
+        if frame.origin != before, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) {
+            JarvisStage.shared.layout()
+        }
+    }
 
     func present(on screen: NSScreen?) {
         guard screen != nil else { return }
@@ -105,15 +135,19 @@ struct JarvisPanelRoot: View {
     @ObservedObject private var music = JarvisMusic.shared
 
     var body: some View {
-        let d = preview.active
+        JarvisRingPanel(d: Self.display(session, preview, music), answer: Self.answer)
+            .environment(\.colorScheme, .dark)
+    }
+
+    /// What the HUD shows now: the live session, or the preview.
+    static func display(_ session: JarvisSession, _ preview: JarvisPreview, _ music: JarvisMusic) -> JarvisDisplay {
+        preview.active
             ? JarvisDisplay(phase: preview.phase, mic: preview.level, voice: preview.level, heard: preview.heard,
                             said: preview.said, ask: preview.ask,
                             hearing: preview.phase == .listening && preview.level > 0.15, music: music.track?.playing == true)
             : JarvisDisplay(phase: session.phase, mic: session.micLevel, voice: session.voiceLevel, heard: session.heard,
                             said: session.said, ask: session.ask,
                             hearing: session.hearing, music: music.track?.playing == true)
-        JarvisRingPanel(d: d, answer: Self.answer)
-            .environment(\.colorScheme, .dark)
     }
 
     static func close() {

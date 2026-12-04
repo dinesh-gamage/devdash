@@ -184,7 +184,7 @@ final class JarvisStage: ObservableObject {
         while windows.count > Self.maxWindows { close(windows[0], relayout: false) }
         // Same kind as an open window: stack under (or over) that column.
         if w.frame == nil, let g = w.group, let area = NSScreen.main?.visibleFrame {
-            let hud = JarvisPanelController.shared.frame(center: true)
+            let hud = JarvisPanelController.shared.hudFrame
             let column = windows.dropLast().filter { $0.group == g && $0.frame != nil }
             if !column.isEmpty, let spot = Self.stack(size: CGSize(width: content.width, height: content.height),
                                                        column: column.compactMap(\.frame), hud: hud,
@@ -196,7 +196,7 @@ final class JarvisStage: ObservableObject {
         // Find a free spot; if there is none, close the oldest and try again.
         while w.frame == nil {
             if let area = NSScreen.main?.visibleFrame {
-                let hud = JarvisPanelController.shared.frame(center: true)
+                let hud = JarvisPanelController.shared.hudFrame
                 let ring = CGPoint(x: hud.midX, y: hud.maxY - 115)
                 w.frame = Self.place(size: CGSize(width: content.width, height: content.height), hud: hud, ring: ring,
                                      taken: windows.dropLast().compactMap(\.frame), area: area)
@@ -205,7 +205,7 @@ final class JarvisStage: ObservableObject {
                 guard windows.count > 1 else {
                     // Screen too small for any free spot: right of the HUD, on screen.
                     let area = NSScreen.main?.visibleFrame ?? .zero
-                    let hud = JarvisPanelController.shared.frame(center: true)
+                    let hud = JarvisPanelController.shared.hudFrame
                     w.frame = NSRect(x: min(area.maxX - content.width - 16, hud.maxX + 20), y: hud.midY - content.height / 2,
                                      width: content.width, height: content.height)
                     break
@@ -255,6 +255,12 @@ final class JarvisStage: ObservableObject {
     func closeAll() {
         for w in windows { close(w, relayout: false) }
         layout()
+    }
+
+    /// The user dragged a window: keep it there.
+    func userMoved(_ w: JarvisSideWindow, to f: NSRect) {
+        w.frame = f
+        if let area = NSScreen.main?.visibleFrame { updateLinks(area: area) }
     }
 
     /// Positions the HUD (centre when anything is open, top otherwise), the side windows and the confirm window.
@@ -402,7 +408,7 @@ final class JarvisSidePanel: NSPanel {
         hasShadow = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
-        let host = NSHostingView(rootView: JarvisSideView(w: window))
+        let host = JarvisDragHost(rootView: JarvisSideView(w: window))
         host.sizingOptions = []
         contentView = host
     }
@@ -410,6 +416,16 @@ final class JarvisSidePanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) {
         Task { @MainActor in if let m = self.model { JarvisStage.shared.close(m) } }
+    }
+
+    /// Dragged by the user: it stays where it is dropped, and its line follows.
+    override func sendEvent(_ event: NSEvent) {
+        let before = frame.origin
+        super.sendEvent(event)
+        if frame.origin != before, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type), let m = model {
+            targetFrame = frame
+            JarvisStage.shared.userMoved(m, to: frame)
+        }
     }
 
     func appear() {

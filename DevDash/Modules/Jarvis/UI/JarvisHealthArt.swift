@@ -137,7 +137,7 @@ final class JarvisHealthPanel: NSPanel {
 
     /// Where the HUD sits: the middle of the screen.
     func present() {
-        let hud = JarvisPanelController.shared.frame(center: true)
+        let hud = JarvisPanelController.shared.hudFrame
         let s = Self.size
         setFrame(NSRect(x: hud.midX - s.width / 2, y: hud.midY - s.height / 2, width: s.width, height: s.height), display: false)
         alphaValue = 0
@@ -213,11 +213,12 @@ private struct JarvisHealthBubbleView: View {
                     }
                     .offset(y: 4)
                     if hover {
-                        HStack(spacing: 14) {
-                            round("checkmark", tip: "Done") { b.done() }
-                            round("moon.zzz", tip: "Snooze 10 minutes") { b.snooze() }
+                        // A soft dim, and two clear buttons in the middle.
+                        shape.fill(Color.black.opacity(0.4)).transition(.opacity)
+                        VStack(spacing: 10) {
+                            pill("checkmark", "Done", tip: "Done") { b.done() }
+                            pill("moon.zzz", "Snooze", tip: "Snooze 10 minutes") { b.snooze() }
                         }
-                        .offset(y: 100)
                         .transition(.opacity)
                     }
                 }
@@ -236,14 +237,17 @@ private struct JarvisHealthBubbleView: View {
         }
     }
 
-    private func round(_ icon: String, tip: String, action: @escaping () -> Void) -> some View {
+    private func pill(_ icon: String, _ label: String, tip: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .bold))
-                .foregroundColor(.white)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(Color.white.opacity(0.14)))
-                .overlay(Circle().stroke(Color.white.opacity(0.25)))
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 13, weight: .bold))
+                Text(label).font(.system(size: 13, weight: .semibold, design: .rounded))
+            }
+            .foregroundColor(.white)
+            .frame(width: 120, height: 36)
+            .background(Capsule().fill(Color.black.opacity(0.55)))
+            .overlay(Capsule().stroke(Color.white.opacity(0.3)))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .pointerStyle(.link)

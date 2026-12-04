@@ -102,6 +102,7 @@ struct JarvisSettingsView: View {
     @ObservedObject private var preview = JarvisPreview.shared
     @ObservedObject private var defaults = JarvisDefaults.shared
     @AppStorage("jarvis.hud.shape") private var hudShape = "hex"
+    @AppStorage("jarvis.hud.place") private var hudPlace = "center"
     @State private var currencyText = ""
     @State private var cityText = ""
     @State private var panel: JarvisSettingsItem?
@@ -421,6 +422,16 @@ struct JarvisSettingsView: View {
                     .padding(.vertical, 12)
                     .background(Color.black.opacity(0.35))
                     .id(hudShape)
+                Divider()
+                infoRow("HUD place") {
+                    Picker(selection: $hudPlace) {
+                        Text("Centre").tag("center")
+                        Text("Menu bar").tag("menu")
+                        Text("Dock").tag("dock")
+                    } label: { EmptyView() }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    .onChange(of: hudPlace) { _, _ in JarvisPanelController.shared.placeChanged() }
+                }
             }
             PanelSection("Health reminders") {
                 InfoBox {
@@ -444,7 +455,7 @@ struct JarvisSettingsView: View {
                 .disabled(session.isActive)
             }
             HStack {
-                Text("Previews stay open, so you can compare them.").font(.callout).foregroundColor(.secondary)
+                Text("Drag the HUD or any window to move it. In the menu bar or on the Dock, windows still open around the middle, without lines.").font(.callout).foregroundColor(.secondary)
                 Spacer()
                 Button("Close All") { preview.closeAll() }
             }
