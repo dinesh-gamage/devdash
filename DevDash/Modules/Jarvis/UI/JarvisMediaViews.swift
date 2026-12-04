@@ -136,19 +136,157 @@ struct JarvisDrawingView: NSViewRepresentable {
 
 // MARK: - Web page
 
-/// A web page inside a stage window. http(s) only, no cookies or storage kept (non-persistent), links open in the
-/// same small view. For signing in or anything serious, the user opens it in the browser.
-struct JarvisWebView: NSViewRepresentable {
-    let url: URL
+/// The web views behind Jarvis's web windows, one per address, so Jarvis can read the text of a page it showed.
+/// No cookies or storage are kept after DevDash quits (one shared non-persistent store for the session).
+@MainActor
+final class JarvisWebPages {
+    static let shared = JarvisWebPages()
+    private let store = WKWebsiteDataStore.nonPersistent()
+    private var views: [URL: WKWebView] = [:]
 
-    func makeNSView(context: Context) -> WKWebView {
+    func view(for url: URL) -> WKWebView {
+        if let v = views[url] { return v }
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
+        config.websiteDataStore = store
         let web = WKWebView(frame: .zero, configuration: config)
-        web.pageZoom = 0.8
+        web.pageZoom = 0.85
         if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { web.load(URLRequest(url: url)) }
+        views[url] = web
         return web
     }
 
+    /// The visible text of the page once it has loaded (up to `timeout` seconds), cut to `limit` characters.
+    func text(of url: URL, timeout: Double = 8, limit: Int = 3500) async -> String? {
+        let web = view(for: url)
+        let end = Date().addingTimeInterval(timeout)
+        try? await Task.sleep(for: .milliseconds(400))
+        while web.isLoading, Date() < end { try? await Task.sleep(for: .milliseconds(200)) }
+        try? await Task.sleep(for: .milliseconds(600))       // results finish drawing after the load event
+        let raw = try? await web.evaluateJavaScript("document.body ? document.body.innerText : ''") as? String
+        guard let t = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+        let clean = t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
+        return String(clean.prefix(limit))
+    }
+
+    func release(_ url: URL) { views[url] = nil }
+}
+
+/// A web page inside a stage window. http(s) only; links open in the same small view.
+struct JarvisWebView: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> WKWebView { JarvisWebPages.shared.view(for: url) }
     func updateNSView(_ web: WKWebView, context: Context) {}
+}
+
+// MARK: - Research
+
+/// Answer, key points and sources. A source opens in a Jarvis web window; the arrow opens it in the browser.
+struct JarvisResearchView: View {
+    let r: JarvisResearchResult
+
+    var body: some View {
+        let blue = CyberFrame.blue
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(r.question).font(.system(size: 11, design: .monospaced)).foregroundColor(blue.opacity(0.75)).lineLimit(2)
+                Text(r.answer).font(.system(size: 14, weight: .medium)).foregroundColor(.white)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if !r.points.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(Array(r.points.enumerated()), id: \.offset) { _, p in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text("›").foregroundColor(blue.opacity(0.8))
+                                Text(p).foregroundColor(.white.opacity(0.88)).fixedSize(horizontal: false, vertical: true)
+                                    .textSelection(.enabled)
+                            }
+                            .font(.system(size: 12))
+                        }
+                    }
+                }
+                if !r.sources.isEmpty {
+                    Rectangle().fill(blue.opacity(0.25)).frame(height: 1)
+                    Text("SOURCES · \(r.via.uppercased())").font(.system(size: 9, design: .monospaced)).tracking(2)
+                        .foregroundColor(blue.opacity(0.6))
+                    ForEach(Array(r.sources.enumerated()), id: \.offset) { _, s in
+                        HStack(spacing: 6) {
+                            Button {
+                                if let u = URL(string: s.url) { JarvisStage.shared.open(s.title, .web(u)) }
+                            } label: {
+                                Text(s.title).font(.system(size: 11, design: .monospaced)).foregroundColor(blue).lineLimit(1)
+                                    .underline()
+                            }
+                            .buttonStyle(.plain).pointerStyle(.link).tip("Show here")
+                            Button {
+                                if let u = URL(string: s.url) { NSWorkspace.shared.open(u) }
+                            } label: {
+                                Image(systemName: "arrow.up.right.square").font(.system(size: 10)).foregroundColor(.white.opacity(0.5))
+                            }
+                            .buttonStyle(.plain).pointerStyle(.link).tip("Open in browser")
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - Todos (live)
+
+/// The open todos, updating as items are added, ticked or deleted. Tick to complete.
+struct JarvisTodosWindowView: View {
+    @ObservedObject private var r = JarvisReminders.shared
+
+    var body: some View {
+        let blue = CyberFrame.blue
+        ScrollView {
+            VStack(alignment: .leading, spacing: 7) {
+                if r.open.isEmpty {
+                    Text("Nothing open.").font(.system(size: 13, design: .monospaced)).foregroundColor(.white.opacity(0.6))
+                }
+                ForEach(r.open) { t in
+                    HStack(alignment: .top, spacing: 8) {
+                        Button { r.complete(t.id) } label: {
+                            Image(systemName: "circle").font(.system(size: 12)).foregroundColor(blue)
+                        }
+                        .buttonStyle(.plain).pointerStyle(.link).tip("Mark done")
+                        Text(t.text).font(.system(size: 13, design: .monospaced)).foregroundColor(.white.opacity(0.92))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if let d = t.due {
+                            Text(d.formatted(date: .omitted, time: .shortened)).font(.system(size: 11, design: .monospaced))
+                                .foregroundColor(d < Date() ? .orange : blue.opacity(0.8))
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+// MARK: - Defaults (live)
+
+struct JarvisDefaultsWindowView: View {
+    @ObservedObject private var d = JarvisDefaults.shared
+
+    var body: some View {
+        let blue = CyberFrame.blue
+        VStack(alignment: .leading, spacing: 7) {
+            if d.items.isEmpty {
+                Text("None yet. Jarvis asks the first time it needs one.")
+                    .font(.system(size: 13, design: .monospaced)).foregroundColor(.white.opacity(0.6))
+            }
+            ForEach(d.list, id: \.name) { item in
+                HStack(spacing: 10) {
+                    Text(item.name.uppercased()).font(.system(size: 10, weight: .semibold, design: .monospaced)).tracking(1.5)
+                        .foregroundColor(blue.opacity(0.8)).frame(width: 110, alignment: .leading)
+                    Text(item.value).font(.system(size: 13, design: .monospaced)).foregroundColor(.white.opacity(0.92))
+                    Spacer(minLength: 0)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }

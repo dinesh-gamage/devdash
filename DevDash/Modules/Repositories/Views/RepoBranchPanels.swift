@@ -502,9 +502,12 @@ struct Notice: View {
         self.text = text; self.color = color; self.icon = icon
     }
     var body: some View {
+        // Wraps up to four lines but never forces its full height: with fixedSize, macOS measuring the window at
+        // narrow widths saw a long error wrap into dozens of lines, the window's minimum height passed the screen
+        // height (2,070 pt), and the whole window came up blank (DB Explorer's "Could not connect" notice).
         Label(text, systemImage: icon)
             .font(.callout.weight(.medium)).foregroundColor(color)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(4)
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
             .background(color.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }

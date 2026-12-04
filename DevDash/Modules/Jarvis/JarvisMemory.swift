@@ -170,35 +170,15 @@ final class JarvisMemory: ObservableObject {
 
             \(text)
             """
-            for model in ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-flash-latest"] {
-                if let s = await Self.generate(prompt, model: model, apiKey: apiKey) {
+            for model in await GeminiText.models(apiKey: apiKey) {
+                if case .success(let r) = await GeminiText.generate(prompt, model: model, apiKey: apiKey, area: "memory") {
+                    let s = r.text
                     await MainActor.run { self.log(conv: conv, who: "summary", s); JarvisLog.write("memory", "summary (\(model)): \(s)") }
                     return
                 }
             }
             JarvisLog.write("memory", "summary failed; the next conversation will see the last lines instead")
         }
-    }
-
-    nonisolated private static func generate(_ prompt: String, model: String, apiKey: String) async -> String? {
-        var c = URLComponents(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!
-        c.queryItems = [URLQueryItem(name: "key", value: apiKey)]
-        var req = URLRequest(url: c.url!, timeoutInterval: 20)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        let body: [String: Any] = ["contents": [["parts": [["text": prompt]]]],
-                                   "generationConfig": ["maxOutputTokens": 200, "temperature": 0.2]]
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        guard let (data, resp) = try? await URLSession(configuration: .ephemeral).data(for: req) else { return nil }
-        let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200,
-              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let parts = ((o["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]] else {
-            JarvisLog.write("memory", "summary with \(model) failed: HTTP \(status)")
-            return nil
-        }
-        let text = parts.compactMap { $0["text"] as? String }.joined().trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.isEmpty ? nil : text
     }
 
     // MARK: Helpers

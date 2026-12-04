@@ -29,7 +29,9 @@ final class JarvisPanelController {
     var ring: (center: CGPoint, radius: CGFloat)? {
         guard let p = panel, p.isVisible else { return nil }
         let f = p.frame
-        return (CGPoint(x: f.midX, y: f.maxY - 115), 104)
+        // A hexagon's edge sits inside its corners: start lines a little further in.
+        let hex = (UserDefaults.standard.string(forKey: "jarvis.hud.shape") ?? "hex") == "hex"
+        return (CGPoint(x: f.midX, y: f.maxY - 115), hex ? 94 : 104)
     }
 
     /// Where the panel sits: top centre normally, middle of the screen while side windows are open (HUD look only).
@@ -143,12 +145,12 @@ final class JarvisPreview: ObservableObject {
     private var task: Task<Void, Never>?
 
     enum Part: String, CaseIterable, Identifiable {
-        case cycle, question, reminder, list, liveChart, bars, nowPlaying, drawing, web
+        case cycle, question, reminder, list, stack, liveChart, bars, nowPlaying, drawing, web, research
         var id: String { rawValue }
         var title: String {
             switch self {
             case .cycle: "Full Cycle"; case .question: "Question"; case .list: "List"
-            case .liveChart: "Live Chart"; case .bars: "Bars"; case .nowPlaying: "Now Playing"; case .drawing: "Drawing"; case .web: "Web"; case .reminder: "Reminder"
+            case .liveChart: "Live Chart"; case .bars: "Bars"; case .nowPlaying: "Now Playing"; case .drawing: "Drawing"; case .web: "Web"; case .reminder: "Reminder"; case .research: "Research"; case .stack: "Stack"
             }
         }
     }
@@ -182,6 +184,19 @@ final class JarvisPreview: ObservableObject {
             JarvisDialogController.shared.notice(title: "Reminder", text: "Call Sam about the release (preview).", snoozable: true) { _ in
                 JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }
             }
+        case .stack:
+            JarvisStage.shared.open("USD → LKR (preview)", .list(["1 USD = 332.75 LKR", "Rate of Fri, 04 Dec 2026"]), group: "rates")
+            JarvisStage.shared.open("EUR → LKR (preview)", .list(["1 EUR = 360.28 LKR", "Rate of Fri, 04 Dec 2026"]), group: "rates")
+            JarvisStage.shared.open("GBP → LKR (preview)", .list(["1 GBP = 421.10 LKR", "Rate of Fri, 04 Dec 2026"]), group: "rates")
+        case .research:
+            JarvisStage.shared.open("Research (preview)", .research(JarvisResearchResult(
+                question: "Latest PostgreSQL version and what changed",
+                answer: "PostgreSQL 18 is the latest major release (sample text for the preview).",
+                points: ["Faster I/O with asynchronous reads", "Virtual generated columns", "uuidv7() built in",
+                         "Better upgrade tooling"],
+                sources: [JarvisSource(title: "postgresql.org: release notes", url: "https://www.postgresql.org/docs/release/"),
+                          JarvisSource(title: "Wikipedia: PostgreSQL", url: "https://en.wikipedia.org/wiki/PostgreSQL")],
+                via: "Preview")))
         case .web:
             JarvisStage.shared.open("Apple status (preview)", .web(URL(string: "https://www.apple.com/support/systemstatus/")!))
         case .cycle: break

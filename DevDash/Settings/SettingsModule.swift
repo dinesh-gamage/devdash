@@ -248,68 +248,72 @@ struct AboutDetailView: View {
         .appendingPathComponent("DevDash")
 
     var body: some View {
-        SettingsPage(
-            "DevDash",
-            logo: "DevDashLogo",
-            chips: [(version, .secondary), ("macOS \(ProcessInfo.processInfo.operatingSystemVersionString.replacingOccurrences(of: "Version ", with: ""))", .secondary),
-                    ("\(modules.count) modules", .secondary)],
-            line: "Local development workflow manager. Built with SwiftUI."
-        ) {
-            EmptyView()
-        } content: {
-            SettingsSection("Modules", note: "Each shortcut opens its module from any app. \u{2325}D opens DevDash.") {
-                InfoBox {
-                    ForEach(Array(modules.enumerated()), id: \.element.id) { i, m in
-                        if i > 0 { Divider() }
-                        HStack(spacing: 12) {
-                            Image(systemName: m.icon)
-                                .font(.title3)
-                                .foregroundColor(m.accentColor)
-                                .frame(width: 32, height: 32)
-                                .background(m.accentColor.opacity(0.1))
-                                .cornerRadius(8)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(m.name).font(.callout.weight(.medium))
-                                Text(m.description).font(.callout).foregroundColor(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 8)
-                            ShortcutBadge(moduleID: m.id)
+        ScrollView {
+            VStack(spacing: 0) {
+                // Identity
+                VStack(spacing: 10) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable().interpolation(.high)
+                        .frame(width: 128, height: 128)
+                        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                    Text("DevDash").font(.system(size: 30, weight: .bold))
+                    Text(version).font(.callout).foregroundColor(.secondary).textSelection(.enabled)
+                    Text("Your Mac's control room for local development.").font(.title3).padding(.top, 6)
+                    Text("Run services and containers, reach the cloud, keep repositories, databases and disk tidy, and talk to it with Jarvis.")
+                        .font(.callout).foregroundColor(.secondary).multilineTextAlignment(.center)
+                        .frame(maxWidth: 520).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.bottom, 28)
+
+                Divider().frame(maxWidth: 640)
+
+                // Modules (display only: switching modules from here left the window blank)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18, alignment: .leading), count: 3),
+                          alignment: .leading, spacing: 16) {
+                    ForEach(modules, id: \.id) { m in
+                        HStack(spacing: 10) {
+                            Image(systemName: m.icon).foregroundColor(m.accentColor).frame(width: 22)
+                            Text(m.name).font(.callout)
+                            Spacer(minLength: 0)
                         }
+                        .contentShape(Rectangle())
+                        .tip(m.description + (Self.shortcut(m.id).map { "  \($0)" } ?? ""))
                     }
                 }
-            }
-            SettingsSection("Where your data lives") {
-                InfoBox {
-                    dataRow("folder", "App data", Self.dataFolder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"),
-                            value: dataSize.map(bytesText) ?? "Measuring") {
-                        Button { NSWorkspace.shared.activateFileViewerSelecting([Self.dataFolder]) } label: { Image(systemName: "arrow.up.forward.app") }
-                            .buttonStyle(.plain).foregroundColor(.secondary).pointerStyle(.link).tip("Show in Finder")
+                .frame(maxWidth: 640)
+                .padding(.vertical, 26)
+
+                Divider().frame(maxWidth: 640)
+
+                // Trust and status
+                VStack(spacing: 12) {
+                    HStack(spacing: 18) {
+                        Label("Data on this Mac" + (dataSize.map { " · \(bytesText($0))" } ?? ""), systemImage: "internaldrive")
+                            .onTapGesture { NSWorkspace.shared.activateFileViewerSelecting([Self.dataFolder]) }
+                            .pointerStyle(.link).tip("Show in Finder")
+                        Label("Secrets in Keychain", systemImage: "key")
+                        Label("Encrypted backups", systemImage: "lock.shield")
                     }
-                    Divider()
-                    dataRow("slider.horizontal.3", "Settings and lists", "User defaults of this app")
-                    Divider()
-                    dataRow("key", "Secrets", "Apple Keychain, behind Touch ID")
-                    Divider()
-                    dataRow("lock.shield", "Backups", "AWS S3, encrypted with AES-256-GCM")
-                }
-            }
-            SettingsSection("Permissions") {
-                InfoBox {
-                    permissionRow("externaldrive", "Full Disk Access", "Lets Storage measure every folder",
-                                  on: fda.hasChecked ? fda.hasFullDiskAccess : nil) {
-                        Button("Open Settings") { fda.openSystemSettings() }
+                    .font(.callout).foregroundColor(.secondary)
+                    HStack(spacing: 18) {
+                        status("Full Disk Access", fda.hasChecked ? fda.hasFullDiskAccess : nil) { fda.openSystemSettings() }
+                        status("Notifications", notifications.map { $0 == "On" }) {
+                            if let u = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(u) }
+                        }
+                        status(signingTeam == nil ? "Signed ad-hoc" : "Signed", signingTeam != nil) {}
                     }
-                    Divider()
-                    permissionRow("bell", "Notifications", "Finished tasks and idle stops",
-                                  on: notifications.map { $0 == "On" }) { EmptyView() }
-                    Divider()
-                    permissionRow("signature", "Code signing", signingTeam == nil
-                                  ? "Signed ad-hoc. macOS forgets permissions after each build."
-                                  : "Signed by team \(signingTeam!). Permissions are kept.",
-                                  on: signingTeam != nil, onText: "Team", offText: "Ad-hoc") { EmptyView() }
+                    .font(.callout)
                 }
+                .padding(.vertical, 24)
+
+                HStack(spacing: 6) {
+                    Text("Built with SwiftUI for macOS ·").foregroundColor(.secondary)
+                    Link("github.com/dinesh-gamage/devdash", destination: URL(string: "https://github.com/dinesh-gamage/devdash")!)
+                }
+                .font(.caption)
             }
+            .padding(.horizontal, 32).padding(.vertical, 36)
+            .frame(maxWidth: .infinity)
         }
         .task {
             fda.checkFullDiskAccess()
@@ -320,37 +324,24 @@ struct AboutDetailView: View {
         }
     }
 
-    private func dataRow<T: View>(_ icon: String, _ title: String, _ detail: String, value: String? = nil,
-                                  @ViewBuilder trailing: () -> T = { EmptyView() }) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.title3).foregroundColor(.secondary).frame(width: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.medium))
-                Text(detail).font(.callout).foregroundColor(.secondary).textSelection(.enabled)
-            }
-            Spacer(minLength: 8)
-            if let value { Text(value).font(.callout.monospacedDigit()).foregroundColor(.secondary) }
-            trailing()
-        }
-    }
-
-    private func permissionRow<T: View>(_ icon: String, _ title: String, _ detail: String, on: Bool?,
-                                        onText: String = "On", offText: String = "Off",
-                                        @ViewBuilder action: () -> T) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.title3).foregroundColor(.secondary).frame(width: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.callout.weight(.medium))
-                Text(detail).font(.callout).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            if on == false { action() }
+    /// "✓ Full Disk Access" in green, or "✕ Notifications" in orange that opens the setting when clicked.
+    private func status(_ title: String, _ on: Bool?, fix: @escaping () -> Void) -> some View {
+        HStack(spacing: 5) {
             if let on {
-                ChipRow(chips: [(on ? onText : offText, on ? .green : .orange)])
+                Image(systemName: on ? "checkmark.circle.fill" : "xmark.circle.fill").foregroundColor(on ? .green : .orange)
             } else {
                 ProgressView().controlSize(.small)
             }
+            Text(title).foregroundColor(on == false ? .primary : .secondary)
         }
+        .contentShape(Rectangle())
+        .onTapGesture { if on == false { fix() } }
+        .pointerStyle(on == false ? .link : .default)
+        .tip(on == false ? "Open the setting" : title)
+    }
+
+    static func shortcut(_ id: String) -> String? {
+        HotKeys.modules.first { $0.id == id }.map { "⇧⌥\($0.label)" }
     }
 
     /// Team id of the running app's signature; nil when signed ad-hoc.

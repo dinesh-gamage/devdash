@@ -20,13 +20,42 @@ enum JarvisTools {
                ["name": ("STRING", "The app's name as the user said it.")], required: ["name"]),
             fn("open_url", "Open a web page in the default browser.",
                ["url": ("STRING", "Full URL starting with https://")], required: ["url"]),
-            fn("search_web", "Open a Google search in the browser so the user can read the results. Use when the user asks to search, look up or research something on screen.",
+            fn("google", "Search Google and show the real results page in a Jarvis window, then read its text to answer. Use for look-ups, rates, prices, scores, news, weather, \"how has X changed\", anything current.",
+               ["query": ("STRING", "What to search for, as you would type it into Google.")], required: ["query"]),
+            fn("research", "Research a topic in depth (only when the user asks to research or summarise sources): answer, key points and sources in a Jarvis window. Look something up on the web and show the answer, key points and sources in a Jarvis window. Use for look up, find out, search, research, what's the latest on. Takes 5-15 seconds.",
+               ["question": ("STRING", "The question, complete, e.g. \"latest PostgreSQL version and what changed\".")],
+               required: ["question"]),
+            fn("exchange_rate", "Today's exchange rate between two currencies (about 166, e.g. USD, EUR, GBP, INR, LKR, JPY, AUD). Shown in a window.",
+               ["from": ("STRING", "Three-letter code, e.g. USD."),
+                "to": ("STRING", "Three-letter code. Omit to use the user's home currency."),
+                "amount": ("NUMBER", "Amount to convert. Default 1.")],
+               required: ["from"]),
+            fn("weather", "Current weather and today's forecast for a place. Shown in a window.",
+               ["place": ("STRING", "City or place name. Omit to use the user's home city.")]),
+            fn("set_default", "Save one of the user's defaults: currency (three letters, e.g. LKR), city, or any other the user asks to keep (units, playlist…). Only after the user agreed.",
+               ["kind": ("STRING", "Name: currency, city, or another short name."), "value": ("STRING", "The value.")], required: ["kind", "value"]),
+            fn("remove_default", "Remove one of the user's defaults.", ["kind": ("STRING", "Its name.")], required: ["kind"]),
+            fn("show_defaults", "Show the user's defaults in a window (one live window).", [:]),
+            fn("search_web", "Open a Google search in the user's browser. Only when the user says the browser or Google explicitly.",
                ["query": ("STRING", "What to search for.")], required: ["query"]),
             fn("play_youtube", "Find a video on YouTube and start playing it in the browser.",
                ["query": ("STRING", "What to play, e.g. \"lofi beats\" or \"WWDC keynote\".")], required: ["query"]),
 
+            // The Mac's Calendar (all accounts added in macOS Calendar).
+            fn("calendar_events", "Read events from the Mac's Calendar (all the user's calendars) and show them in a window.",
+               ["date": ("STRING", "First day as YYYY-MM-DD. Omit for today."),
+                "days": ("INTEGER", "How many days, 1 to 31. Default 1.")]),
+            fn("calendar_next", "The next event in the Mac's Calendar and how soon it starts.", [:]),
+            fn("calendar_add", "Add an event to the Mac's Calendar. Returns a question; nothing is added until the user says yes.",
+               ["title": ("STRING", "Event title."),
+                "start": ("STRING", "Local start as YYYY-MM-DDTHH:MM, or YYYY-MM-DD for all day."),
+                "minutes": ("INTEGER", "Length in minutes. Default 30."),
+                "calendar": ("STRING", "Calendar name, only if the user named one."),
+                "location": ("STRING", "Optional."), "notes": ("STRING", "Optional.")],
+               required: ["title", "start"]),
+
             // Google in the browser (the user's signed-in account). Drafts only: the user presses Save or Send.
-            fn("calendar_show", "Show Google Calendar in the browser for a day, week or month.",
+            fn("calendar_show", "Show Google Calendar in the browser. Only when the user asks for the browser or Google Calendar.",
                ["date": ("STRING", "Day to show as YYYY-MM-DD. Omit for today."),
                 "view": ("STRING", "day, week or month. Default day.")]),
             fn("calendar_draft_event", "Open a new Google Calendar event, filled in, in the browser. The user checks it and presses Save.",
@@ -157,7 +186,47 @@ enum JarvisTools {
         case "open_app": result = openApp(str("name"))
         case "open_url": result = openURL(str("url"))
         case "search_web": result = searchWeb(str("query"))
+        case "research": result = await research(str("question"))
+        case "google": result = await google(str("query"))
+        case "set_default": result = JarvisDefaults.shared.set(str("kind"), str("value"))
+        case "remove_default": JarvisDefaults.shared.remove(str("kind")); result = ["ok": true]
+        case "show_defaults":
+            JarvisStage.shared.open("Defaults", .defaults)
+            result = ["defaults": JarvisDefaults.shared.list.map { "\($0.name): \($0.value)" }]
+        case "exchange_rate":
+            let from = str("from"), to = str("to").isEmpty ? JarvisDefaults.shared.currency : str("to")
+            if to.isEmpty { result = ["error": "No target currency and no home currency set. Ask which currency."]; break }
+            switch await JarvisLive.rate(from: from, to: to, amount: (args["amount"] as? NSNumber)?.doubleValue ?? 1) {
+            case .success(let r):
+                JarvisStage.shared.open("\(from.uppercased()) → \(to.uppercased())", .list(r.lines), group: "rates")
+                result = ["answer": r.answer]
+            case .failure(let e):
+                _ = searchWeb("\(from) to \(to) exchange rate")
+                result = ["error": e.text, "note": "The Google search for it is open in the browser. Say that briefly."]
+            }
+        case "weather":
+            let place = str("place").isEmpty ? JarvisDefaults.shared.city : str("place")
+            if place.isEmpty { result = ["error": "No place and no home city set. Ask which city."]; break }
+            switch await JarvisLive.weather(place) {
+            case .success(let w):
+                JarvisStage.shared.open("Weather · \(w.title)", .list(w.lines), group: "weather")
+                result = ["answer": w.answer]
+            case .failure(let e): result = ["error": e.text]
+            }
         case "play_youtube": result = await playYouTube(str("query"))
+        case "calendar_events":
+            let day = str("date").isEmpty ? Date() : (Self.dayOnly(str("date")) ?? Date())
+            result = await JarvisCalendar.show(day: day, days: args["days"] as? Int ?? 1)
+        case "calendar_next": result = await JarvisCalendar.next()
+        case "calendar_add":
+            let s = str("start")
+            if let start = JarvisReminders.dueDate(at: s, inMinutes: nil) {
+                result = ask(await JarvisCalendar.planAdd(title: str("title"), start: start, minutes: args["minutes"] as? Int ?? 30,
+                                                          allDay: false, calendar: str("calendar"), location: str("location"), notes: str("notes")))
+            } else if let day = Self.dayOnly(s) {
+                result = ask(await JarvisCalendar.planAdd(title: str("title"), start: day, minutes: 0, allDay: true,
+                                                          calendar: str("calendar"), location: str("location"), notes: str("notes")))
+            } else { result = ["error": "Start must be YYYY-MM-DDTHH:MM or YYYY-MM-DD."] }
         case "calendar_show": result = calendarShow(date: str("date"), view: str("view"))
         case "calendar_draft_event":
             result = calendarDraft(title: str("title"), start: str("start"), minutes: args["minutes"] as? Int ?? 30,
@@ -214,11 +283,16 @@ enum JarvisTools {
                 result = ["ok": true, "shown": str("title")]
             }
         case "my_ip": result = await myIP()
-        case "add_todo": result = addTodo(str("text"), at: str("at"), inMinutes: args["in_minutes"] as? Int)
+        case "add_todo":
+            result = addTodo(str("text"), at: str("at"), inMinutes: args["in_minutes"] as? Int)
+            // The todos window, if open, updates by itself; grow it to fit.
+            if result["error"] == nil, JarvisStage.shared.windows.contains(where: { $0.content == .todos }) {
+                JarvisStage.shared.open("Todos", .todos)
+            }
         case "list_todos":
             let open = JarvisReminders.shared.open
             let lines = open.map { t in t.due.map { "\(t.text) — \($0.formatted(date: .abbreviated, time: .shortened))" } ?? t.text }
-            if !lines.isEmpty { JarvisStage.shared.open("Todos", .list(lines)) }
+            JarvisStage.shared.open("Todos", .todos)
             result = ["open": lines, "count": lines.count]
         case "complete_todo":
             let hits = JarvisReminders.shared.find(str("query"))
@@ -333,6 +407,48 @@ enum JarvisTools {
         default: return ["error": "Kind must be break, eyes or water."]
         }
         return ["ok": true, "kind": kind, "every_minutes": every, "hours": "\(r.fromHour):00 to \(r.toHour):00"]
+    }
+
+    static func dayOnly(_ s: String) -> Date? {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = .current; f.dateFormat = "yyyy-MM-dd"
+        return f.date(from: String(s.prefix(10)))
+    }
+
+    // MARK: Google in a Jarvis window
+
+    static func google(_ query: String) async -> [String: Any] {
+        guard !query.isEmpty else { return ["error": "Nothing to search for."] }
+        var c = URLComponents(string: "https://www.google.com/search")!
+        c.queryItems = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "hl", value: "en")]
+        let url = c.url!
+        JarvisStage.shared.open("Google · \(query)", .web(url))
+        guard let text = await JarvisWebPages.shared.text(of: url) else {
+            return ["shown": true, "note": "The Google results are on screen but could not be read yet. Say they are on screen."]
+        }
+        let low = text.lowercased()
+        if low.contains("unusual traffic") || low.contains("not a robot") || low.contains("before you continue") {
+            return ["shown": true, "note": "Google shows a check or consent page in the window; the user can answer it there. Say that briefly. For rates or weather you can also use exchange_rate or weather."]
+        }
+        return ["shown": true, "page_text": text,
+                "note": "The real Google results are on screen. Answer from page_text in one or two short sentences (the top answer, number, or summary). Do not read the page out."]
+    }
+
+    // MARK: Research
+
+    static func research(_ question: String) async -> [String: Any] {
+        guard !question.isEmpty else { return ["error": "No question given."] }
+        guard let key = JarvisSession.shared.loadKey() else { return ["error": "No Gemini key."] }
+        switch await JarvisResearch.run(question, apiKey: key) {
+        case .failure(let e) where e.text == "LIVE":
+            _ = searchWeb(question)
+            return ["ok": true, "opened": "Google search in the browser",
+                    "note": "Web search inside Jarvis is not available on the free tier right now, so the Google results are open in the browser. Say that in a few words."]
+        case .failure(let e): return ["error": e.text]
+        case .success(let r):
+            JarvisStage.shared.open("Research", .research(r))
+            return ["answer": r.answer, "points": r.points, "sources": r.sources.count, "via": r.via,
+                    "note": "The answer, points and sources are on screen. Say only the answer, in one or two short sentences."]
+        }
     }
 
     // MARK: Charts

@@ -397,7 +397,7 @@
 				CODE_SIGN_ENTITLEMENTS = DevDash/DevDash.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = AW725TQFVC;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
@@ -409,6 +409,7 @@
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "DevDash opens iTerm or Terminal for SSH sessions and shells, and Jarvis controls the Music app when you ask.";
 				INFOPLIST_KEY_NSAppleScriptEnabled = YES;
 				INFOPLIST_KEY_NSContactsUsageDescription = "Jarvis looks up a contact's phone number to open a WhatsApp chat. Only the name you said is looked up.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Jarvis reads your calendars to answer what's on, and adds events after you say yes.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Jarvis listens for \"Hey Jarvis\" and for your voice while you talk to it. Audio is not saved.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Jarvis uses on-device speech recognition to hear \"Hey Jarvis\". Nothing leaves your Mac.";
@@ -416,7 +417,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = dinesh.gamage.DevDash;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;
@@ -437,7 +438,7 @@
 				CODE_SIGN_ENTITLEMENTS = DevDash/DevDash.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				DEVELOPMENT_TEAM = AW725TQFVC;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_PREVIEWS = YES;
@@ -449,6 +450,7 @@
 				INFOPLIST_KEY_NSAppleEventsUsageDescription = "DevDash opens iTerm or Terminal for SSH sessions and shells, and Jarvis controls the Music app when you ask.";
 				INFOPLIST_KEY_NSAppleScriptEnabled = YES;
 				INFOPLIST_KEY_NSContactsUsageDescription = "Jarvis looks up a contact's phone number to open a WhatsApp chat. Only the name you said is looked up.";
+				INFOPLIST_KEY_NSCalendarsFullAccessUsageDescription = "Jarvis reads your calendars to answer what's on, and adds events after you say yes.";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Jarvis listens for \"Hey Jarvis\" and for your voice while you talk to it. Audio is not saved.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Jarvis uses on-device speech recognition to hear \"Hey Jarvis\". Nothing leaves your Mac.";
@@ -456,7 +458,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.4;
+				MARKETING_VERSION = 1.5;
 				PRODUCT_BUNDLE_IDENTIFIER = dinesh.gamage.DevDash;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				REGISTER_APP_GROUPS = YES;

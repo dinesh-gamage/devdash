@@ -117,12 +117,8 @@ struct ContentView: View {
 
                         if let settingsModule = registry.getModule(byId: "settings") {
                             HStack(spacing: 12) {
-                                Image(systemName: settingsModule.icon)
-                                    .font(.title3)
-                                    .foregroundColor(settingsModule.accentColor)
-                                    .frame(width: 32, height: 32)
-                                    .background(settingsModule.accentColor.opacity(selectedModuleId == "settings" ? 0.2 : 0.1))
-                                    .cornerRadius(8)
+                                HexIcon(systemName: settingsModule.icon, color: settingsModule.accentColor, size: 36,
+                                        highlighted: selectedModuleId == "settings")
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(settingsModule.name)
@@ -244,12 +240,7 @@ struct ModuleListItem: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: module.icon)
-                .font(.title3)
-                .foregroundColor(module.accentColor)
-                .frame(width: 32, height: 32)
-                .background(module.accentColor.opacity(isHovered ? 0.2 : 0.1))
-                .cornerRadius(8)
+            HexIcon(systemName: module.icon, color: module.accentColor, size: 36, highlighted: isHovered)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(module.name)

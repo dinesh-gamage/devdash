@@ -229,6 +229,21 @@ struct JarvisDialogView: View {
     }
 }
 
+/// The one glass used by the windows and the HUD disc: a full blur (so text reads over bright pages), a light
+/// dark layer and a blue wash (so it still looks see-through and bluish over dark ones).
+struct JarvisGlass<S: Shape>: View {
+    let shape: S
+    var body: some View {
+        ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(Color.black.opacity(0.32))
+            shape.fill(LinearGradient(colors: [Color(red: 0.10, green: 0.45, blue: 0.85).opacity(0.22),
+                                               Color(red: 0.05, green: 0.25, blue: 0.60).opacity(0.16)],
+                                      startPoint: .top, endPoint: .bottom))
+        }
+    }
+}
+
 /// Same look as the HUD: the dark glass of the disc behind the ring, thin cyan lines that glow, HUD ticks.
 /// No halo outside the window.
 struct CyberFrame: View {
@@ -239,12 +254,7 @@ struct CyberFrame: View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         let blue = Self.blue
         ZStack {
-            // Bluish, see-through glass: a light blur, a thin dark layer for contrast, a blue wash.
-            shape.fill(.ultraThinMaterial).opacity(0.45)
-            shape.fill(Color.black.opacity(0.10))
-            shape.fill(LinearGradient(colors: [Color(red: 0.10, green: 0.45, blue: 0.85).opacity(0.20),
-                                               Color(red: 0.05, green: 0.25, blue: 0.60).opacity(0.15)],
-                                      startPoint: .top, endPoint: .bottom))
+            JarvisGlass(shape: shape)
             shape.stroke(blue.opacity(0.45), lineWidth: 1)
             // HUD accents: brighter corner arcs and a row of ticks along the top edge.
             Canvas { g, size in

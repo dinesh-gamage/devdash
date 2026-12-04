@@ -58,6 +58,12 @@ final class JarvisSession: ObservableObject {
     private var endAfterReply = false
     private var reconnecting = false
     private var greetPending = false
+    /// Closing after a quiet minute: Jarvis says "Going to standby." and its windows close with it.
+    private var standingBy = false
+    /// Set when a reply turns into a stage note ("<no speech>"): the rest of its audio is dropped.
+    private var muteReply = false
+    /// Mic chunks received, for the "no sound" check after start.
+    private var micChunks = 0
     /// The user's sentence for this turn is already logged (a second reply after a tool must not log it again).
     private var heardLogged = false
     /// Asked once per conversation whether to close Jarvis's windows before ending.
@@ -98,6 +104,7 @@ final class JarvisSession: ObservableObject {
         greetPending = greet
         convID = UUID()
         askedAboutWindows = false
+        standingBy = false
         JarvisMusic.shared.duck()
         JarvisMusic.shared.startWatching()
         JarvisUsage.shared.conversationStarted()
@@ -138,6 +145,7 @@ final class JarvisSession: ObservableObject {
             fail(error.localizedDescription)
             return
         }
+        watchMic()
         idleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkIdle() }
         }
@@ -145,6 +153,7 @@ final class JarvisSession: ObservableObject {
 
     func stop() {
         JarvisLog.write("session", "stop")
+        if standingBy { JarvisStage.shared.closeAll(); standingBy = false }
         if convID != nil { JarvisMusic.shared.restore(); JarvisMusic.shared.stopWatching(); JarvisUsage.shared.conversationEnded() }
         hearing = false
         if let c = convID, let key = loadKey() { JarvisMemory.shared.summarize(c, apiKey: key) }
@@ -249,7 +258,7 @@ final class JarvisSession: ObservableObject {
             } }
         )
         live = l
-        l.connect(apiKey: key, config: LiveConfig(model: model, voice: voice, instructions: Self.instructions(memory: JarvisMemory.shared.context(current: convID)),
+        l.connect(apiKey: key, config: LiveConfig(model: model, voice: voice, instructions: Self.instructions(memory: JarvisDefaults.shared.context + "\n" + JarvisMemory.shared.context(current: convID)),
                                                   tools: JarvisTools.liveTools(search: useSearch),
                                                   resumeHandle: resumeHandle))
     }
@@ -257,6 +266,7 @@ final class JarvisSession: ObservableObject {
     private var micStats = (chunks: 0, bytes: 0, peak: Float(0), since: Date())
 
     private func micChunk(_ pcm: Data, _ level: Float) {
+        micChunks &+= 1
         micLevel = level
         if level > 0.15 { lastLoud = Date() }
         let nowHearing = phase == .listening && Date().timeIntervalSince(lastLoud) < 0.5
@@ -282,6 +292,7 @@ final class JarvisSession: ObservableObject {
                 live?.sendText("(wake)")
             }
         case .audio(let pcm):
+            guard !muteReply else { return }      // the rest of a reply that turned into a stage note
             audio?.play(pcm)
             phase = .speaking
             lastActivity = Date()
@@ -300,8 +311,14 @@ final class JarvisSession: ObservableObject {
         case .outputText(let t):
             if history.last?.who != .jarvis { add(.jarvis, "") }
             said += t
-            appendToLast(.jarvis, t)
             lastActivity = Date()
+            // "<no speech>{pause}": the model describing silence. Stop the voice and keep the note out of the text.
+            if !muteReply, t.contains("<") || t.contains("{") || said.contains("<no") || said.contains("{pause") {
+                muteReply = true
+                audio?.flush()
+                JarvisLog.write("turn", "stage note in reply, muted: \(said)")
+            }
+            appendToLast(.jarvis, Self.stripNotes(t))
         case .interrupted:
             JarvisLog.write("turn", "interrupted. heard so far: \(heard)")
             audio?.flush()
@@ -314,7 +331,7 @@ final class JarvisSession: ObservableObject {
             let spoke = !Self.isSilence(said)
             if let c = convID {
                 if !heardLogged, heard != "(wake)" { JarvisMemory.shared.log(conv: c, who: "you", heard) }
-                if spoke { JarvisMemory.shared.log(conv: c, who: "jarvis", said) }
+                if spoke { JarvisMemory.shared.log(conv: c, who: "jarvis", Self.stripNotes(said)) }
             }
             heardLogged = true
             if !spoke, history.last?.who == .jarvis { history.removeLast() }
@@ -323,6 +340,7 @@ final class JarvisSession: ObservableObject {
                 live?.sendText("(System: your last reply was not in English. From now on reply only in English. Say that again in English, briefly.)")
             }
             turnOpen = false
+            muteReply = false
             if audio?.isPlaying != true { phase = .listening; if endAfterReply { stop() } }
         case .toolCall(let calls):
             for c in calls {
@@ -371,6 +389,19 @@ final class JarvisSession: ObservableObject {
     }
 
     /// AirPods connected or left mid-conversation: start the audio again on the new devices, keep the conversation.
+    /// If no mic sound arrives within 3 s of starting, try the system mic path instead (once).
+    private func watchMic() {
+        let token = connection
+        let before = micChunks
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard self.isActive, self.connection == token, self.micChunks == before, let audio = self.audio else { return }
+            JarvisLog.write("session", "no mic sound for 3 s (built-in path: \(audio.usingBuiltIn)); switching to the system mic")
+            audio.stop()
+            do { try audio.start(preferBuiltIn: false) } catch { self.fail(error.localizedDescription) }
+        }
+    }
+
     private func restartAudio() {
         guard isActive, let audio else { return }
         audio.stop()
@@ -414,9 +445,16 @@ final class JarvisSession: ObservableObject {
 
     private func checkIdle() {
         guard isActive, phase != .speaking, phase != .working, phase != .connecting else { return }
-        if Date().timeIntervalSince(lastActivity) > Self.idleLimit {
-            JarvisLog.write("session", "idle \(Int(Self.idleLimit)) s, closing")
-            stop()
+        guard !standingBy, Date().timeIntervalSince(lastActivity) > Self.idleLimit else { return }
+        // Nobody is there to answer a question: say so, close Jarvis's windows, and go back to "Hey Jarvis".
+        JarvisLog.write("session", "idle \(Int(Self.idleLimit)) s, going to standby")
+        standingBy = true
+        askedAboutWindows = true
+        endAfterReply = true
+        live?.sendText("(System: the user has been quiet for a minute. Say only: \"Going to standby.\" Nothing else.)")
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(6))       // if the reply never comes
+            if self.standingBy && self.isActive { self.stop() }
         }
     }
 
@@ -455,9 +493,14 @@ final class JarvisSession: ObservableObject {
 
     // MARK: Ending
 
-    /// Replies that are only "..." or empty: Jarvis chose to stay quiet.
+    /// Replies that are only "...", empty, or stage notes like "<no speech>{pause}": Jarvis chose to stay quiet.
     nonisolated static func isSilence(_ text: String) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).isEmpty
+        stripNotes(text).trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters)).isEmpty
+    }
+
+    /// Removes stage notes the model sometimes writes: <no speech>, {pause}, [silence].
+    nonisolated static func stripNotes(_ text: String) -> String {
+        text.replacingOccurrences(of: #"<[^>]*>?|\{[^}]*\}?|\[[^\]]*\]"#, with: "", options: .regularExpression)
     }
 
     /// Backup for when the model does not call end_conversation.
@@ -465,7 +508,8 @@ final class JarvisSession: ObservableObject {
         let t = text.lowercased().replacingOccurrences(of: "[^a-z' ]", with: " ", options: .regularExpression)
         let words = " " + t.split(separator: " ").joined(separator: " ") + " "
         let phrases = [" bye ", " goodbye ", " good bye ", " see you later ", " see you ", " that's it for now ", " that's all for now ",
-                       " that's all jarvis ", " we can stop ", " stop for now ", " talk later ", " catch you later ", " good night "]
+                       " that's all jarvis ", " we can stop ", " stop for now ", " talk later ", " catch you later ", " good night ",
+                       " exit ", " close jarvis ", " jarvis close ", " stop listening ", " go to sleep ", " dismiss "]
         return phrases.contains { words.contains($0) }
     }
 
@@ -476,8 +520,10 @@ final class JarvisSession: ObservableObject {
         case "open_app": return "Opened \(result["opened"] ?? "app")"
         case "open_url": return "Opened \(result["opened"] ?? "page")"
         case "search_web": return "Searched for \(result["searched"] ?? "")"
+        case "google": return "Google results shown"
+        case "research": return result["answer"] == nil ? "Research failed" : "Researched (\(result["via"] ?? ""))"
         case "play_youtube": return result["playing"].map { "Playing \($0) on YouTube" } ?? "Opened YouTube results"
-        case "devdash_control", "dns_update", "confirm_action", "claude_send", "forget_memory":
+        case "devdash_control", "dns_update", "confirm_action", "claude_send", "forget_memory", "calendar_add":
             if let q = result["question"] { return "Asked: \(q)" }
             return "Done: \(result["done"] ?? "change made")"
         case "calendar_draft_event": return "Calendar event drafted: \(result["drafted"] ?? "")"
@@ -511,8 +557,25 @@ final class JarvisSession: ObservableObject {
         "Paused." Do not say "for you", do not repeat what the user asked, do not explain unless it failed or the
         user asks why.
         If you do not know something, say so briefly. Never invent results of actions you did not perform.
-        You can use tools. Apps and web: open_app, open_url, search_web (results on screen), play_youtube, and Google
-        Search when it is available. Google in the browser: calendar_show, calendar_draft_event, gmail_draft, gmail_search.
+        Defaults: the line "Defaults:" below lists the user's defaults (currency, city, and others they saved). Use
+        them whenever a request leaves them out ("USD rate" means USD to the home currency; "weather" means the home
+        city). show_defaults opens them in a live window; remove_default removes one. A currency or place the
+        user names wins for that request only. If one is needed and not set, ask; after answering, ask once "Shall I
+        keep X as your default?" and call set_default only on a yes. Change a default only when the user asks.
+        Mishearing: speech recognition makes mistakes, especially with codes, names and short words (LKR can come
+        through as "healthcare"). If what you heard does not fit the conversation, jumps to an unrelated topic, or is
+        garbled, do not answer it. Ask one short question with what you heard, e.g. "Did you say healthcare?", or
+        guess from context: "Did you mean LKR, the Sri Lankan rupee?". After "No, I meant …", stay on the topic
+        you were on.
+        You can use tools. Apps and web: open_app, open_url, play_youtube. To look anything up (look up, find out,
+        search, what's the rate, prices, news, weather, how something changed), call google: it shows the real Google
+        results in a Jarvis window and gives you the page text; then say only the answer in a sentence. Use research
+        only when the user asks to research a topic in depth. If Google shows a check page, use exchange_rate or
+        weather for those. Use search_web only when the user asks for their own browser.
+        Calendar: use the Mac's Calendar, which has all the user's calendars: calendar_events (a day or range, shown
+        in a window; then summarise in a sentence), calendar_next, calendar_add (after a yes, like devdash_control).
+        Work out dates from today's date above. Use the browser Google Calendar tools only if the user asks for them.
+        Google in the browser: calendar_show, calendar_draft_event, gmail_draft, gmail_search.
         Music: music_play plays a playlist, song or artist from the user's Music library and shows Now Playing;
         music_control pauses, skips, shuffles or changes volume; music_now_playing tells what is on. Keep replies to a
         few words ("Playing Focus."). Only library music can be played.
@@ -520,13 +583,16 @@ final class JarvisSession: ObservableObject {
         Use open_url when they want it in the browser or must sign in.
         Todos: add_todo adds a todo; with a time ("at 3", "tomorrow 9am", "in 20 minutes") it becomes a reminder
         and the user is reminded when it is due. Work out the exact local time from the current date and time above.
-        list_todos, complete_todo, delete_todo (after a yes). health_reminders changes break, eye-rest and water
+        list_todos (one live window that updates by itself; no need to show it again after a change), complete_todo,
+        delete_todo (after a yes). health_reminders changes break, eye-rest and water
         reminders, health_status reads them (and when each comes next), health_hours sets the active hours.
         Health reminders only come within the active hours; say so if the user wonders why none came.
         Confirm in a few words: "Added." "Reminder set for 3 pm."
         Usage: gemini_usage tells how much Jarvis used today and this week (tokens, conversations, minutes,
         free-limit refusals). Say plainly that the remaining free limits are only shown in AI Studio.
         Windows: close_windows closes what you opened ("close that" = the newest, "close the chart", "close all").
+        A plain "close", "close it" or "close them" means the windows only: close them and keep listening. Never end
+        the conversation for that; only for clear goodbye words ("bye", "exit", "close Jarvis", "go to sleep").
         Closing the Now Playing window does not stop the music.
         Drawing: draw opens a window with an SVG you write (a diagram, a flowchart, a simple sketch), in the HUD
         colours. Use it when the user asks to draw, sketch or diagram something. Keep it clean and readable.
@@ -566,10 +632,13 @@ final class JarvisSession: ObservableObject {
         first say a few words such as "One moment, let me check my memory.", then call recall_memory, then answer.
         Do not guess from memory you have not searched.
         \(memory)
-        If end_conversation answers that windows are still open, ask once whether to close them (all, some, or
-        keep), act on the answer with close_windows, then say goodbye and call end_conversation again.
-        To stay silent, say nothing at all; never say "...".
-        When the user is done (for example "bye", "that's it for now", "see you later", "we can stop", "thanks, that's all"),
+        If end_conversation answers that windows are still open, do not say goodbye yet: only ask whether to close
+        them (all, some, or keep). Act on the answer with close_windows, then say goodbye and call end_conversation
+        again.
+        To stay silent, produce no speech at all. Never say or write "...", "<no speech>", "{pause}", "[silence]" or
+        any other stage note. After "ok", "thanks", "got it" or similar, stay silent.
+        When the user is done (for example "bye", "exit", "close Jarvis", "stop listening", "go to sleep", "that's it
+        for now", "see you later", "we can stop", "thanks, that's all"),
         say one short goodbye and call end_conversation. Do not call it for a plain "thanks" in the middle of a task.
         """
     }

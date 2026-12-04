@@ -28,10 +28,40 @@ nonisolated final class BuiltInMic: NSObject, AVCaptureAudioDataOutputSampleBuff
         self.onBuffer = onBuffer
     }
 
-    /// The Mac's own microphone, if it has one.
+    /// The Mac's own microphone, if it has one. Found through Core Audio: the built-in device that has an input
+    /// (the built-in speakers are listed as built-in too, and capture nothing).
     static var device: AVCaptureDevice? {
-        AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified).devices
-            .first { $0.transportType == Int32(bitPattern: kAudioDeviceTransportTypeBuiltIn) }
+        guard let uid = builtInInputUID() else { return nil }
+        return AVCaptureDevice(uniqueID: uid)
+    }
+
+    static func builtInInputUID() -> String? {
+        var addr = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal,
+                                              mElement: kAudioObjectPropertyElementMain)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr else { return nil }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &ids) == noErr else { return nil }
+        for id in ids {
+            var transport: UInt32 = 0
+            var tsize = UInt32(MemoryLayout<UInt32>.size)
+            var taddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType, mScope: kAudioObjectPropertyScopeGlobal,
+                                                   mElement: kAudioObjectPropertyElementMain)
+            guard AudioObjectGetPropertyData(id, &taddr, 0, nil, &tsize, &transport) == noErr,
+                  transport == kAudioDeviceTransportTypeBuiltIn else { continue }
+            // Has input streams?
+            var saddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreams, mScope: kAudioObjectPropertyScopeInput,
+                                                   mElement: kAudioObjectPropertyElementMain)
+            var ssize: UInt32 = 0
+            guard AudioObjectGetPropertyDataSize(id, &saddr, 0, nil, &ssize) == noErr, ssize > 0 else { continue }
+            var uid: Unmanaged<CFString>?
+            var usize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+            var uaddr = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceUID, mScope: kAudioObjectPropertyScopeGlobal,
+                                                   mElement: kAudioObjectPropertyElementMain)
+            guard AudioObjectGetPropertyData(id, &uaddr, 0, nil, &usize, &uid) == noErr, let u = uid?.takeRetainedValue() else { continue }
+            return u as String
+        }
+        return nil
     }
 
     /// True when the system's default input is something other than the built-in mic.

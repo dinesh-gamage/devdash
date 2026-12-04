@@ -7,7 +7,7 @@
 //    7 days.
 //  - A check runs every 15 s. When something is due: a Jarvis window in the middle of the screen (Done / Snooze),
 //    a macOS notification, and Jarvis says it (in the conversation if one is open, otherwise with the Mac's own
-//    on-device voice, no Gemini).
+//    Jarvis's Gemini voice, made once per phrase and kept on the Mac).
 //  - Health: a break after about 50 minutes of actual use (time away from the keyboard and mouse resets it), and
 //    optional eye-rest and water reminders. Quiet outside the set hours.
 //
@@ -47,7 +47,6 @@ final class JarvisReminders: ObservableObject {
     private var lastSkipLog = Date.distantPast
     private var lastEyes = Date(), lastWater = Date()
     private var timer: Timer?
-    private let voice = AVSpeechSynthesizer()
 
     static let dir = JarvisMemory.dir.deletingLastPathComponent()
     private var url: URL { Self.dir.appendingPathComponent("todos.json") }
@@ -196,13 +195,11 @@ final class JarvisReminders: ObservableObject {
         content.title = "Jarvis: \(title)"
         content.body = text
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
-        // Say it: in the conversation if one is open, otherwise with the Mac's own voice.
+        // Say it: in the conversation if one is open, otherwise in Jarvis's Gemini voice (kept per phrase).
         if JarvisSession.shared.isActive {
             JarvisSession.shared.say("(Reminder now due, tell the user in a few words: \(text))")
         } else if speak {
-            let u = AVSpeechUtterance(string: title == "Reminder" ? "Reminder: \(text)" : text)
-            u.voice = AVSpeechSynthesisVoice(language: "en-GB")
-            voice.speak(u)
+            JarvisVoice.shared.speak(title == "Reminder" ? "Reminder: \(text)" : text)
         }
     }
 

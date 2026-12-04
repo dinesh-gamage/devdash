@@ -201,6 +201,24 @@ final class JarvisTests: XCTestCase {
         XCTAssertNotEqual(taken[0].midY > ring.y, taken[1].midY > ring.y)  // and on a diagonal, not a mirror
     }
 
+    func testSimilarWindowsStack() {
+        let area = CGRect(x: 0, y: 0, width: 1512, height: 900)
+        let hud = CGRect(x: 626, y: 340, width: 260, height: 300)
+        let first = CGRect(x: 950, y: 560, width: 400, height: 140)
+        guard let s = JarvisStage.stack(size: CGSize(width: 400, height: 140), column: [first], hud: hud, taken: [first], area: area) else {
+            return XCTFail("no spot")
+        }
+        XCTAssertTrue(s.below)
+        XCTAssertEqual(s.frame.minX, first.minX)                 // lined up
+        XCTAssertEqual(s.frame.maxY, first.minY - 14)            // right under it
+        // No room below: goes above.
+        let low = CGRect(x: 950, y: 30, width: 400, height: 140)
+        XCTAssertEqual(JarvisStage.stack(size: CGSize(width: 400, height: 140), column: [low], hud: hud, taken: [low], area: area)?.below, false)
+        let link = JarvisStage.stackLink(from: first, to: s.frame)
+        XCTAssertEqual(link.count, 2)
+        XCTAssertEqual(link[0].x, link[1].x)                     // straight down
+    }
+
     func testLinkPathEndsOnTheEdgeFacingTheHUD() {
         let ring = CGPoint(x: 700, y: 500)
         let right = CGRect(x: 950, y: 560, width: 400, height: 250)
@@ -263,11 +281,64 @@ final class JarvisTests: XCTestCase {
         XCTAssertFalse(JarvisReminders.inHours(12, from: 22, to: 6))
     }
 
+    func testGoodbyeWords() {
+        for s in ["Bye.", "exit", "Close Jarvis.", "Jarvis, close.", "stop listening", "go to sleep", "see you later"] {
+            XCTAssertTrue(JarvisSession.isGoodbye(s), s)
+        }
+        for s in ["close that", "close the chart", "close all windows", "byte order"] {
+            XCTAssertFalse(JarvisSession.isGoodbye(s), s)
+        }
+    }
+
     func testSilence() {
         XCTAssertTrue(JarvisSession.isSilence("..."))
         XCTAssertTrue(JarvisSession.isSilence(" … "))
         XCTAssertTrue(JarvisSession.isSilence(""))
         XCTAssertFalse(JarvisSession.isSilence("Done."))
+        XCTAssertTrue(JarvisSession.isSilence("<no speech>{pause}"))
+        XCTAssertEqual(JarvisSession.stripNotes("On your screen.<no speech>{pause}"), "On your screen.")
+        XCTAssertEqual(JarvisSession.stripNotes("[silence] ok"), " ok")
+    }
+
+    // MARK: Research
+
+    func testResearchParse() {
+        let text = """
+        ANSWER: PostgreSQL 18 is the latest release.
+        POINTS:
+        - Async I/O
+        * **Virtual** columns
+        • uuidv7()
+        """
+        let src = [JarvisSource(title: "A", url: "https://a"), JarvisSource(title: "a", url: "https://a2"), JarvisSource(title: "B", url: "https://b")]
+        let r = JarvisResearch.parse("q", text, sources: src, via: "Google Search")
+        XCTAssertEqual(r.answer, "PostgreSQL 18 is the latest release.")
+        XCTAssertEqual(r.points, ["Async I/O", "Virtual columns", "uuidv7()"])
+        XCTAssertEqual(r.sources.map(\.title), ["A", "B"])          // same title once
+        XCTAssertEqual(JarvisResearch.parse("q", "Just a plain reply.", sources: [], via: "x").answer, "Just a plain reply.")
+    }
+
+    func testLiveHelpers() {
+        XCTAssertTrue(JarvisLive.needsLiveData("USD to INR exchange rate"))
+        XCTAssertTrue(JarvisLive.needsLiveData("latest news on Swift"))
+        XCTAssertFalse(JarvisLive.needsLiveData("who wrote Dune"))
+        XCTAssertEqual(JarvisLive.describe(0), "Clear")
+        XCTAssertEqual(JarvisLive.describe(95), "Thunderstorm")
+    }
+
+    func testWavHeader() {
+        let w = JarvisVoice.wav(Data(repeating: 0, count: 480))
+        XCTAssertEqual(w.count, 44 + 480)
+        XCTAssertEqual(String(data: w.prefix(4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: w[8..<12], encoding: .ascii), "WAVE")
+        XCTAssertEqual(JarvisVoice.hash("a"), JarvisVoice.hash("a"))
+        XCTAssertNotEqual(JarvisVoice.hash("a"), JarvisVoice.hash("b"))
+    }
+
+    func testCurrencyCode() {
+        XCTAssertEqual(JarvisDefaults.currencyCode(" lkr "), "LKR")
+        XCTAssertNil(JarvisDefaults.currencyCode("rupees"))
+        XCTAssertNil(JarvisDefaults.currencyCode("L1R"))
     }
 
     // MARK: Secrets

@@ -50,16 +50,29 @@ enum JarvisSideContent: Equatable {
     case nowPlaying
     case drawing(String)
     case web(URL)
+    case research(JarvisResearchResult)
+    /// The open todos, live: changes show at once.
+    case todos
+    /// The user's defaults, live.
+    case defaults
 
     var width: CGFloat {
-        switch self { case .drawing: 480; case .web: 560; default: JarvisStage.width }
+        switch self {
+        case .drawing: 480; case .research: 460
+        case .web(let u): u.host?.contains("google.") == true ? 620 : 560
+        default: JarvisStage.width
+        }
     }
 
     var height: CGFloat {
         switch self {
         case .nowPlaying: 200
         case .drawing: 380
-        case .web: 420
+        case .web(let u): u.host?.contains("google.") == true ? 560 : 420
+        case .todos: min(380, 96 + CGFloat(max(1, JarvisReminders.shared.open.count)) * 26)
+        case .defaults: min(320, 96 + CGFloat(max(1, JarvisDefaults.shared.items.count)) * 26)
+        case .research(let r):
+            min(470, 130 + CGFloat(r.answer.count / 55 + 1) * 18 + CGFloat(r.points.count) * 36 + CGFloat(r.sources.count) * 20)
         case .list(let lines): min(360, 92 + CGFloat(lines.count) * 22)
         case .live: 250
         case .bars(let bars, _): min(380, 110 + CGFloat(bars.count) * 26)
@@ -70,13 +83,26 @@ enum JarvisSideContent: Equatable {
         switch self {
         case .list(let lines): lines.joined(separator: "\n")
         case .live, .nowPlaying, .drawing: nil
+        case .todos: JarvisReminders.shared.open.map(\.text).joined(separator: "\n")
+        case .defaults: JarvisDefaults.shared.list.map { "\($0.name): \($0.value)" }.joined(separator: "\n")
         case .web(let url): url.absoluteString
+        case .research(let r): ([r.answer] + r.points.map { "- \($0)" } + r.sources.map { "\($0.title): \($0.url)" }).joined(separator: "\n")
         case .bars(let bars, let unit): bars.map { "\($0.label): \(JarvisBarFormat.text($0.value)) \(unit)" }.joined(separator: "\n")
         }
     }
 }
 
 extension JarvisSideContent {
+    /// Which column it joins when a window of the same kind is open.
+    var defaultGroup: String? {
+        switch self {
+        case .live: "charts"
+        case .research: "research"
+        case .web(let u): u.host?.contains("google.") == true ? "google" : nil
+        default: nil
+        }
+    }
+
     /// Words the user may use for this kind of window.
     var kindName: String {
         switch self {
@@ -86,12 +112,15 @@ extension JarvisSideContent {
         case .nowPlaying: "now playing music player"
         case .drawing: "drawing diagram sketch picture"
         case .web(let url): "web page site browser \(url.host ?? "")"
+        case .research(let r): "research search results answer \(r.question)"
+        case .todos: "todos todo list tasks reminders"
+        case .defaults: "defaults settings preferences"
         }
     }
 
     /// Windows that follow something live; only one of each is kept.
     var isLive: Bool {
-        switch self { case .live, .nowPlaying: true; default: false }
+        switch self { case .live, .nowPlaying, .todos, .defaults: true; default: false }
     }
 }
 
@@ -110,6 +139,9 @@ final class JarvisSideWindow: ObservableObject, Identifiable {
     var lifetime: TimeInterval = 90
     /// Where the arranger put it; kept while it is open, so windows never jump.
     var frame: NSRect?
+    /// Windows of the same kind (rates, weather…) stack in one column; `parent` is the window it sits under or over.
+    var group: String?
+    var parent: UUID?
 
     init(title: String, content: JarvisSideContent) {
         self.title = title
@@ -132,14 +164,35 @@ final class JarvisStage: ObservableObject {
 
     var isActive: Bool { !windows.isEmpty }
 
-    func open(_ title: String, _ content: JarvisSideContent) {
-        // The same live window twice is pointless: replace the old one.
-        if content.isLive, let old = windows.first(where: { $0.content == content }) { close(old, relayout: false) }
+    func open(_ title: String, _ content: JarvisSideContent, group: String? = nil) {
+        // The same live window, or a window with the same title (the same day's calendar, the same rate):
+        // replace the old one in the same spot instead of adding another.
+        var keepFrame: NSRect?
+        if let old = windows.first(where: { (content.isLive && $0.content == content) || $0.title.caseInsensitiveCompare(title) == .orderedSame }) {
+            keepFrame = old.frame
+            close(old, relayout: false)
+        }
         let w = JarvisSideWindow(title: title, content: content)
+        if let f = keepFrame {
+            // Same top edge; the height follows the new content.
+            w.frame = NSRect(x: f.minX, y: f.maxY - content.height, width: content.width, height: content.height)
+        }
+        w.group = group ?? content.defaultGroup
         if case .live = content { ResourceMonitorState.shared.monitor.startMonitoring() }
         if case .nowPlaying = content { JarvisMusic.shared.startWatching() }
         windows.append(w)
         while windows.count > Self.maxWindows { close(windows[0], relayout: false) }
+        // Same kind as an open window: stack under (or over) that column.
+        if w.frame == nil, let g = w.group, let area = NSScreen.main?.visibleFrame {
+            let hud = JarvisPanelController.shared.frame(center: true)
+            let column = windows.dropLast().filter { $0.group == g && $0.frame != nil }
+            if !column.isEmpty, let spot = Self.stack(size: CGSize(width: content.width, height: content.height),
+                                                       column: column.compactMap(\.frame), hud: hud,
+                                                       taken: windows.dropLast().compactMap(\.frame), area: area) {
+                w.frame = spot.frame
+                w.parent = (spot.below ? column.min { $0.frame!.minY < $1.frame!.minY } : column.max { $0.frame!.maxY < $1.frame!.maxY })?.id
+            }
+        }
         // Find a free spot; if there is none, close the oldest and try again.
         while w.frame == nil {
             if let area = NSScreen.main?.visibleFrame {
@@ -171,8 +224,11 @@ final class JarvisStage: ObservableObject {
     func close(_ w: JarvisSideWindow, relayout: Bool = true) {
         guard windows.contains(where: { $0.id == w.id }) else { return }
         windows.removeAll { $0.id == w.id }
+        // Windows hung under this one now link straight to the ring.
+        for o in windows where o.parent == w.id { o.parent = nil }
         if case .live = w.content { ResourceMonitorState.shared.monitor.stopMonitoring() }
         if case .nowPlaying = w.content, !windows.contains(where: { $0.content == .nowPlaying }) { JarvisMusic.shared.stopWatching() }
+        if case .web(let u) = w.content, !windows.contains(where: { $0.content == .web(u) }) { JarvisWebPages.shared.release(u) }
         w.panel?.disappear()
         w.panel = nil
         if relayout { layout() }
@@ -254,10 +310,42 @@ final class JarvisStage: ObservableObject {
     private func updateLinks(area: NSRect) {
         let placed = windows.compactMap { w in w.frame.map { (w, $0) } }.filter { $0.1 != .zero }
         guard let ring = JarvisPanelController.shared.ring, !placed.isEmpty else { hudHidden(); return }
-        links = placed.map { w, f in JarvisLink(id: w.id, points: Self.linkPath(ring: ring.center, radius: ring.radius, to: f)) }
+        links = placed.map { w, f in
+            if let pid = w.parent, let pf = windows.first(where: { $0.id == pid })?.frame {
+                return JarvisLink(id: w.id, points: Self.stackLink(from: pf, to: f))
+            }
+            return JarvisLink(id: w.id, points: Self.linkPath(ring: ring.center, radius: ring.radius, to: f))
+        }
         let o = overlay ?? JarvisLinkOverlay()
         overlay = o
         o.cover(area)
+    }
+
+    /// A spot directly under the column's lowest window (same edge toward the HUD), or over its highest one.
+    /// Nil if neither fits on screen clear of the HUD and other windows. Pure, so it is tested.
+    nonisolated static func stack(size: CGSize, column: [CGRect], hud: CGRect, taken: [CGRect], area: CGRect)
+        -> (frame: CGRect, below: Bool)? {
+        guard let low = column.min(by: { $0.minY < $1.minY }), let high = column.max(by: { $0.maxY < $1.maxY }) else { return nil }
+        let bounds = area.insetBy(dx: 16, dy: 16)
+        let keepOut = hud.insetBy(dx: -24, dy: -24)
+        let gap: CGFloat = 14
+        // Keep the edge that faces the HUD in line.
+        let rightSide = low.midX >= hud.midX
+        let x = rightSide ? low.minX : low.maxX - size.width
+        let tries = [(CGRect(x: x, y: low.minY - gap - size.height, width: size.width, height: size.height), true),
+                     (CGRect(x: x, y: high.maxY + gap, width: size.width, height: size.height), false)]
+        for (f, below) in tries where bounds.contains(f) && !f.intersects(keepOut)
+            && !taken.contains(where: { $0.insetBy(dx: -8, dy: -8).intersects(f) }) {
+            return (f, below)
+        }
+        return nil
+    }
+
+    /// Short straight line from a window to the one stacked under or over it, near the edge facing the HUD.
+    nonisolated static func stackLink(from p: CGRect, to f: CGRect) -> [CGPoint] {
+        let x = (p.midX >= f.midX ? min(p.maxX, f.maxX) : max(p.minX, f.minX)) + 28
+        let below = f.maxY <= p.minY
+        return [CGPoint(x: x, y: below ? p.minY + 2 : p.maxY - 2), CGPoint(x: x, y: below ? f.maxY - 4 : f.minY + 4)]
     }
 
     /// Always one bend. A window beside the ring: leave the ring 30° toward it, diagonal, bend, straight into the side
@@ -385,6 +473,12 @@ struct JarvisSideView: View {
                 JarvisNowPlayingView()
             case .drawing(let svg):
                 JarvisDrawingView(svg: svg)
+            case .research(let r):
+                JarvisResearchView(r: r)
+            case .todos:
+                JarvisTodosWindowView()
+            case .defaults:
+                JarvisDefaultsWindowView()
             case .web(let url):
                 JarvisWebView(url: url)
                     .clipShape(RoundedRectangle(cornerRadius: 4))
