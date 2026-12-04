@@ -105,24 +105,74 @@ enum JarvisDevDash {
 
     // MARK: Read
 
-    static func status() -> [String: Any] {
+    /// What is running in DevDash. Services are the individual processes; a stack is only a named group of
+    /// services (and container engines) started and stopped together. `kind`: all, services, stacks, containers,
+    /// vms, tunnels, ec2, dns. `runningOnly` drops what is stopped.
+    static func status(kind: String = "all", runningOnly: Bool = false) -> [String: Any] {
         let services = ServiceManagerState.shared.manager.servicesList
         let containers = DockerManagerState.shared.manager.containersList
         let vms = VMManagerState.shared.manager.vms
         let stacks = StackManager.shared
         let ec2 = EC2ManagerState.shared.manager
-        return [
-            "services": services.map { "\($0.name): \($0.isRunning ? "running" : "stopped")" },
-            "stacks": stacks.stacks.map { s in
-                let up = s.members.filter { stacks.isRunning($0) }.count
-                return "\(s.name): \(up) of \(s.members.count) running"
-            },
-            "containers": containers.map { "\($0.name): \($0.status.rawValue)" },
-            "vms": vms.map { "\($0.name): \($0.status)" },
-            "tunnels": ec2.groups.flatMap { g in g.tunnels.map { "\($0.name): \(ec2.getTunnelRuntime(tunnelId: $0.id)?.isConnected == true ? "up" : "down")" } },
-            "ec2": ec2.groups.flatMap { g in g.instances.map { "\(g.name) \($0.name): \($0.lastKnownIP ?? "no IP yet")" } },
-            "dns": Route53ManagerState.shared.manager.zones.flatMap { z in z.records.map { "\($0.name) → \($0.lastKnownIP ?? "unknown")" } },
+        let want = kind.lowercased()
+        func include(_ k: String) -> Bool { want.isEmpty || want == "all" || want == k || want == k.dropLast() + "" }
+
+        // Which stacks each service is in.
+        var inStacks: [UUID: [String]] = [:]
+        for st in stacks.stacks {
+            for m in st.members { if case .service(let id) = m { inStacks[id, default: []].append(st.name) } }
+        }
+        func state(_ s: ServiceInfo) -> (String, Bool) {
+            if s.isRunning { return ("running", true) }
+            if s.isExternallyManaged { return ("running outside DevDash", true) }
+            if s.hasPortConflict { return ("port in use by something else", false) }
+            return ("stopped", false)
+        }
+        var out: [String: Any] = [
+            "about": "Services are individual processes. A stack is only a named group of services and container engines started together; it is not a service.",
         ]
+        if include("services") {
+            out["services"] = services.compactMap { s -> String? in
+                let (text, up) = state(s)
+                if runningOnly && !up { return nil }
+                let groups = inStacks[s.id].map { " (in stack \($0.joined(separator: ", ")))" } ?? ""
+                return "\(s.name): \(text)\(groups)"
+            }
+        }
+        if include("stacks") {
+            out["stacks"] = stacks.stacks.compactMap { st -> String? in
+                let svc = st.members.compactMap { m -> (String, Bool)? in
+                    if case .service = m { return (stacks.name(of: m), stacks.isRunning(m)) } else { return nil }
+                }
+                let engines = st.members.compactMap { m -> String? in
+                    if case .engine = m { return "engine \(stacks.name(of: m)) \(stacks.isRunning(m) ? "running" : "stopped")" } else { return nil }
+                }
+                let up = svc.filter(\.1).count
+                if runningOnly && up == 0 { return nil }
+                let running = svc.filter(\.1).map(\.0)
+                return "\(st.name): services \(up) of \(svc.count) running" + (running.isEmpty ? "" : " (\(running.joined(separator: ", ")))")
+                    + (engines.isEmpty ? "" : "; " + engines.joined(separator: ", "))
+            }
+        }
+        if include("containers") {
+            out["containers"] = containers.compactMap { c in
+                runningOnly && c.status != .running ? nil : "\(c.name): \(c.status.rawValue)"
+            }
+        }
+        if include("vms") { out["vms"] = vms.compactMap { runningOnly && !$0.isRunning ? nil : "\($0.name): \($0.status)" } }
+        if include("tunnels") {
+            out["tunnels"] = ec2.groups.flatMap { g in g.tunnels.compactMap { t -> String? in
+                let up = ec2.getTunnelRuntime(tunnelId: t.id)?.isConnected == true
+                return runningOnly && !up ? nil : "\(t.name): \(up ? "up" : "down")"
+            } }
+        }
+        if include("ec2") && !runningOnly {
+            out["ec2"] = ec2.groups.flatMap { g in g.instances.map { "\(g.name) \($0.name): \($0.lastKnownIP ?? "no IP yet")" } }
+        }
+        if include("dns") && !runningOnly {
+            out["dns"] = Route53ManagerState.shared.manager.zones.flatMap { z in z.records.map { "\($0.name) → \($0.lastKnownIP ?? "unknown")" } }
+        }
+        return out
     }
 
     static func systemLoad() async -> [String: Any] {

@@ -611,7 +611,11 @@ final class JarvisSession: ObservableObject {
         Drafts are never sent or saved by you; tell the user to check and press Save or Send. You cannot read the
         calendar or emails aloud; you can only show them on screen. For email addresses, use only what the user says;
         otherwise leave "to" empty. Write emails in the user's voice, short and plain, signed "\(first)".
-        DevDash: devdash_status, devdash_system, devdash_open_page, ec2_ip, ec2_health, devdash_control, dns_update.
+        DevDash terms: a service is one process (Redis, v5 hydra…). A stack is only a named group of services and
+        container engines that start and stop together; it is not a service. "Running services" means the individual
+        services that run, with the stack they belong to; never answer with stacks when asked about services. A stack
+        counts as running only if its services run; its engine (Colima) is reported separately.
+        DevDash: devdash_status (use kind and running_only), devdash_system, devdash_open_page, ec2_ip, ec2_health, devdash_control, dns_update.
         devdash_control and dns_update return a question. Ask it, then wait. Only if the user says yes, call
         confirm_action with the confirm_id. If they say no, call cancel_action. Never call confirm_action on your own.
         After a tool runs, confirm in one to three words. If a tool fails, say why in one short sentence. Read status lists briefly:

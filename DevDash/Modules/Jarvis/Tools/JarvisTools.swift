@@ -150,7 +150,9 @@ enum JarvisTools {
                required: ["project", "prompt"]),
 
             // DevDash
-            fn("devdash_status", "Read what is running in DevDash: services, stacks, containers, VMs, SSH tunnels, EC2 IPs, DNS records.", [:]),
+            fn("devdash_status", "Read what is running in DevDash. Services are individual processes; a stack is only a group of services (and container engines) started together. Ask for one kind and/or running only.",
+               ["kind": ("STRING", "all, services, stacks, containers, vms, tunnels, ec2 or dns. Default all."),
+                "running_only": ("BOOLEAN", "Only what is running.")]),
             fn("devdash_system", "Read this Mac's CPU, memory, free disk and the busiest apps.", [:]),
             fn("devdash_open_page", "Show a DevDash page: services, stacks, ec2, dns, docker, vms, resources, storage, repositories, settings.",
                ["page": ("STRING", "Page name.")], required: ["page"]),
@@ -331,7 +333,7 @@ enum JarvisTools {
         case "claude_status": result = await claudeStatus()
         case "claude_read": result = await claudeRead(str("project"))
         case "claude_send": result = ask(await claudeSendPlan(str("project"), str("prompt")))
-        case "devdash_status": result = JarvisDevDash.status()
+        case "devdash_status": result = JarvisDevDash.status(kind: str("kind"), runningOnly: args["running_only"] as? Bool ?? false)
         case "devdash_system": result = await JarvisDevDash.systemLoad()
         case "devdash_open_page": result = JarvisDevDash.openPage(str("page"))
         case "ec2_ip": result = await JarvisDevDash.ec2IP(str("target"))

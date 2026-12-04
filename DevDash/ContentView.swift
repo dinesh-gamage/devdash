@@ -60,7 +60,7 @@ struct ContentView: View {
                             Image("DevDashLogo")
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
-                                .frame(width: 24, height: 24)
+                                .frame(width: 36, height: 36)
 
                             Text("DevDash")
                                 .font(AppTheme.h1)
@@ -211,6 +211,7 @@ struct ContentView: View {
         .toastQueue(scriptsToastQueue)
         .toastQueue(reposToastQueue)
         .background(WindowFrameAutosave(name: "DevDashMain"))
+        .background(TitleBarDoubleClick())
     }
 }
 
@@ -230,6 +231,38 @@ private struct WindowFrameAutosave: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
+/// The title bar is hidden, so double-clicking the top of the window did nothing. A double-click in the top strip
+/// (sidebar header or content header) now does what macOS is set to do: zoom (fill), minimise, or nothing
+/// (System Settings › Desktop & Dock › "Double-click a window's title bar to").
+private struct TitleBarDoubleClick: NSViewRepresentable {
+    static let strip: CGFloat = 64
+
+    final class Coordinator { var monitor: Any? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak view] e in
+            guard e.clickCount == 2, let window = view?.window, e.window === window,
+                  let content = window.contentView,
+                  e.locationInWindow.y >= content.bounds.height - Self.strip else { return e }
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize" {
+            case "Minimize": window.miniaturize(nil)
+            case "None": break
+            default: window.zoom(nil)
+            }
+            return e
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+        if let m = coordinator.monitor { NSEvent.removeMonitor(m) }
+    }
 }
 
 // MARK: - Module List Item

@@ -1,21 +1,17 @@
-<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="logo-gradient" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" style="stop-color:#007AFF;stop-opacity:1" />
-      <stop offset="100%" style="stop-color:#AF52DE;stop-opacity:1" />
-    </linearGradient>
-  </defs>
-
-  <!-- 2x2 Grid of rounded squares -->
-  <!-- Top-left square -->
-  <rect x="64" y="64" width="160" height="160" rx="32" fill="url(#logo-gradient)"/>
-
-  <!-- Top-right square -->
-  <rect x="288" y="64" width="160" height="160" rx="32" fill="url(#logo-gradient)"/>
-
-  <!-- Bottom-left square -->
-  <rect x="64" y="288" width="160" height="160" rx="32" fill="url(#logo-gradient)"/>
-
-  <!-- Bottom-right square -->
-  <rect x="288" y="288" width="160" height="160" rx="32" fill="url(#logo-gradient)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1C2E4A"/><stop offset="1" stop-color="#0A1220"/></linearGradient>
+<radialGradient id="glow" cx="50%" cy="50%" r="45%"><stop offset="0" stop-color="#5AD8FF" stop-opacity="0.30"/><stop offset="1" stop-color="#5AD8FF" stop-opacity="0"/></radialGradient>
+<radialGradient id="core" cx="50%" cy="50%" r="60%"><stop offset="0" stop-color="#E8FBFF"/><stop offset="0.55" stop-color="#5AD8FF"/><stop offset="1" stop-color="#2A8CFF"/></radialGradient>
+</defs>
+<polygon points="50.00,3.00 90.70,26.50 90.70,73.50 50.00,97.00 9.30,73.50 9.30,26.50" fill="url(#bg)"/>
+<polygon points="50.00,3.00 90.70,26.50 90.70,73.50 50.00,97.00 9.30,73.50 9.30,26.50" fill="url(#glow)" stroke="#5AD8FF" stroke-opacity="0.55" stroke-width="1.2" stroke-linejoin="round"/>
+<polygon points="50.00,14.00 81.18,32.00 81.18,68.00 50.00,86.00 18.82,68.00 18.82,32.00" fill="none" stroke="#5AD8FF" stroke-opacity="0.22" stroke-width="0.8"/>
+<polygon points="68.37,40.20 76.86,45.10 76.86,54.90 68.37,59.80 59.89,54.90 59.89,45.10" fill="#3B82F6" fill-opacity="0.55" stroke="#8BE6FF" stroke-opacity="0.85" stroke-width="0.9" stroke-linejoin="round"/>
+<polygon points="59.19,56.11 67.67,61.01 67.67,70.81 59.19,75.71 50.70,70.81 50.70,61.01" fill="#5AD8FF" fill-opacity="0.35" stroke="#8BE6FF" stroke-opacity="0.85" stroke-width="0.9" stroke-linejoin="round"/>
+<polygon points="40.81,56.11 49.30,61.01 49.30,70.81 40.81,75.71 32.33,70.81 32.33,61.01" fill="#3B82F6" fill-opacity="0.3" stroke="#8BE6FF" stroke-opacity="0.85" stroke-width="0.9" stroke-linejoin="round"/>
+<polygon points="31.63,40.20 40.11,45.10 40.11,54.90 31.63,59.80 23.14,54.90 23.14,45.10" fill="#5AD8FF" fill-opacity="0.5" stroke="#8BE6FF" stroke-opacity="0.85" stroke-width="0.9" stroke-linejoin="round"/>
+<polygon points="40.81,24.29 49.30,29.19 49.30,38.99 40.81,43.89 32.33,38.99 32.33,29.19" fill="#3B82F6" fill-opacity="0.4" stroke="#8BE6FF" stroke-opacity="0.85" stroke-width="0.9" stroke-linejoin="round"/>
+<polygon points="59.19,24.29 67.67,29.19 67.67,38.99 59.19,43.89 50.70,38.99 50.70,29.19" fill="#5AD8FF" fill-opacity="0.28" stroke="#8BE6FF" stroke-opacity="0.85" stroke-width="0.9" stroke-linejoin="round"/>
+<polygon points="50.00,40.20 58.49,45.10 58.49,54.90 50.00,59.80 41.51,54.90 41.51,45.10" fill="url(#core)" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="0.9" stroke-linejoin="round"/>
 </svg>

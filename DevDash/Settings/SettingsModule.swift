@@ -252,9 +252,10 @@ struct AboutDetailView: View {
             VStack(spacing: 0) {
                 // Identity
                 VStack(spacing: 10) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable().interpolation(.high)
-                        .frame(width: 128, height: 128)
+                    // The bare hexagon logo, not the app icon (macOS draws app icons on a plate).
+                    Image("DevDashLogo")
+                        .resizable().aspectRatio(contentMode: .fit)
+                        .frame(width: 136, height: 136)
                         .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
                     Text("DevDash").font(.system(size: 30, weight: .bold))
                     Text(version).font(.callout).foregroundColor(.secondary).textSelection(.enabled)

@@ -16,6 +16,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             StatusItemController.shared.apply()
             WakeListener.shared.apply()   // "Hey Jarvis", only if turned on and already allowed
             JarvisReminders.shared.start()   // todos, reminders and health breaks
+            // macOS puts icons that are not a rounded square on a plate; while DevDash runs, show the bare hexagon.
+            if let hex = NSImage(named: "DockHexagon") { NSApp.applicationIconImage = hex }
         }
         ControlServer.shared.start()
         // Once a day, 5 minutes after launch: measure what fills the disk, at low priority, for Disk Usage.
