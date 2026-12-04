@@ -551,6 +551,7 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
                     task.waitUntilExit()
                     let running = task.terminationStatus == 0
                     await MainActor.run {
+                        let was = (self.isRunning, self.isExternallyManaged)
                         if running && ownedProcess == nil {
                             self.isExternallyManaged = true
                             self.isRunning = true
@@ -562,7 +563,10 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
                             self.isExternallyManaged = false
                             self.isRunning = ownedProcess?.isRunning ?? false
                         }
-                        self.logs += "[Check] Service is \(running ? "running" : "not running")\(self.isExternallyManaged ? " (external)" : "")\n"
+                        // Only note a change, so the regular re-check does not fill the output.
+                        if was != (self.isRunning, self.isExternallyManaged) {
+                            self.logs += "[Check] Service is \(running ? "running" : "not running")\(self.isExternallyManaged ? " (external)" : "")\n"
+                        }
                     }
                 } catch {
                     await MainActor.run {
@@ -861,17 +865,28 @@ class ServiceRuntime: ObservableObject, Identifiable, Hashable, OutputViewDataSo
 
     // MARK: - Input Prompts
 
-    /// Output that ends without a newline and then goes quiet is likely a prompt waiting for input.
-    // ponytail: heuristic. Progress text without a newline can trigger it too. Cancel just hides the sheet.
+    /// Output that ends without a newline, goes quiet, and reads like a question is likely a prompt waiting for input.
     private func watchForPrompt(_ chunk: String) {
         promptTask?.cancel()
         let last = chunk.components(separatedBy: .newlines).last?.trimmingCharacters(in: .whitespaces) ?? ""
-        guard !last.isEmpty else { return }
+        guard Self.looksLikePrompt(last) else { return }
         promptTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self, self.process?.isRunning == true else { return }
             self.pendingPrompt = last
         }
+    }
+
+    /// A question has words and ends like one ("Password:", "Continue? (y/n)", "> "), or asks for a secret.
+    /// Progress output does not count: dots, spinners, percentages, "waiting for SQL Server" then ". . .".
+    nonisolated static func looksLikePrompt(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        guard t.contains(where: \.isLetter) else { return false }
+        let low = t.lowercased()
+        if ["password", "passphrase", "passcode", "pin for", "token:"].contains(where: low.contains) { return true }
+        if low.range(of: #"\((y/n|yes/no|y/n/a)\)|\[(y/n|y/n/a|yes/no)\]"#, options: [.regularExpression, .caseInsensitive]) != nil { return true }
+        guard let end = t.last else { return false }
+        return [":", "?", ">", "]", "#", "$"].contains(String(end)) && !t.hasSuffix("...")
     }
 
     /// Whether DevDash can send input (it started the process and it is still alive)

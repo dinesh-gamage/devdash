@@ -145,12 +145,13 @@ final class JarvisPreview: ObservableObject {
     private var task: Task<Void, Never>?
 
     enum Part: String, CaseIterable, Identifiable {
-        case cycle, question, reminder, list, stack, liveChart, bars, nowPlaying, drawing, web, research
+        case cycle, question, reminder, eyes, water, walk, list, stack, liveChart, bars, nowPlaying, drawing, web, research
         var id: String { rawValue }
         var title: String {
             switch self {
             case .cycle: "Full Cycle"; case .question: "Question"; case .list: "List"
             case .liveChart: "Live Chart"; case .bars: "Bars"; case .nowPlaying: "Now Playing"; case .drawing: "Drawing"; case .web: "Web"; case .reminder: "Reminder"; case .research: "Research"; case .stack: "Stack"
+            case .eyes: "Eye Rest"; case .water: "Water"; case .walk: "Break"
             }
         }
     }
@@ -180,6 +181,14 @@ final class JarvisPreview: ObservableObject {
             JarvisStage.shared.open("Now Playing", .nowPlaying)
         case .drawing:
             JarvisStage.shared.open("Release flow (preview)", .drawing(Self.sampleSVG))
+        case .eyes, .water, .walk:
+            let (title, text, art): (String, String, JarvisHealthArt) = part == .eyes
+                ? ("Eyes", "Look at something far away until the ring runs out.", .eyes)
+                : part == .water ? ("Water", "Time for some water.", .water)
+                : ("Break", "You've been at it for 50 minutes. Stand up, stretch, and look away for a bit.", .walk)
+            JarvisDialogController.shared.notice(title: title, text: text, snoozable: true, art: art) { _ in
+                JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }
+            }
         case .reminder:
             JarvisDialogController.shared.notice(title: "Reminder", text: "Call Sam about the release (preview).", snoozable: true) { _ in
                 JarvisDialogController.shared.notice(title: nil, text: "", snoozable: false) { _ in }

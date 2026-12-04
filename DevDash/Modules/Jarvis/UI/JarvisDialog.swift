@@ -25,6 +25,8 @@ final class JarvisDialogModel: ObservableObject {
     @Published var screen: JarvisScreen?
     /// A reminder or health nudge: Done / Snooze.
     @Published var notice: (title: String, text: String, snoozable: Bool)?
+    /// Health reminders show a small animation above the text.
+    @Published var art: JarvisHealthArt?
     var noticeAction: (JarvisNoticeAction) -> Void = { _ in }
     /// Where Yes / No go (the session, or the preview).
     var answer: (Bool) -> Void = { _ in }
@@ -66,9 +68,11 @@ final class JarvisDialogController {
     }
 
     /// Shows a reminder (title nil clears it).
-    func notice(title: String?, text: String, snoozable: Bool, action: @escaping (JarvisNoticeAction) -> Void) {
+    func notice(title: String?, text: String, snoozable: Bool, art: JarvisHealthArt? = nil,
+                action: @escaping (JarvisNoticeAction) -> Void) {
         let m = JarvisDialogModel.shared
         m.noticeAction = action
+        m.art = title == nil ? nil : art
         m.notice = title.map { ($0, text, snoozable) }
         refresh()
     }
@@ -85,7 +89,7 @@ final class JarvisDialogController {
         if m.ask == nil && m.screen == nil && m.notice == nil { panel?.dismiss(); return }
         let p = panel ?? JarvisDialogPanel()
         panel = p
-        p.present(asking: m.ask != nil || m.notice != nil, lines: m.screen?.lines.count ?? 0)
+        p.present(asking: m.ask != nil || m.notice != nil, lines: m.screen?.lines.count ?? 0, art: m.ask == nil && m.art != nil)
     }
 }
 
@@ -120,10 +124,10 @@ final class JarvisDialogPanel: NSPanel {
         }
     }
 
-    func present(asking: Bool, lines: Int) {
+    func present(asking: Bool, lines: Int, art: Bool = false) {
         guard let area = NSScreen.main?.visibleFrame else { return }
         let w: CGFloat = 480
-        let h: CGFloat = asking ? 210 : min(440, 150 + CGFloat(lines) * 22)
+        let h: CGFloat = art ? 360 : (asking ? 210 : min(440, 150 + CGFloat(lines) * 22))
         // With side windows open the HUD is in the middle: put the question just below it.
         let hud = JarvisPanelController.shared.frame(center: true)
         // The HUD sits in the middle: put the question just below it.
@@ -186,6 +190,10 @@ struct JarvisDialogView: View {
                     CyberButton(title: "YES", color: .green) { m.answer(true) }
                 }
             } else if let n = m.notice {
+                if let art = m.art {
+                    JarvisHealthArtView(art: art) { m.noticeAction(.done) }
+                        .frame(maxWidth: .infinity)
+                }
                 Text(n.text).font(.system(size: 17, weight: .medium)).foregroundColor(.white.opacity(0.95))
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)

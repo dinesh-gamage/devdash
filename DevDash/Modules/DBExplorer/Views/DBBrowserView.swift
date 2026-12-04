@@ -17,6 +17,14 @@ struct DBBrowserView: View {
             DBConnectionHeader(model: model, showingDetails: $showingDetails)
                 .padding(.horizontal, 24).padding(.vertical, 16)
             Divider()
+            if model.databases.isEmpty {
+                DBConnectState(connection: model.connection, connecting: model.loading.contains(""),
+                               starting: model.startingDependency, error: model.loadError,
+                               needsDependency: model.needsDependency,
+                               connect: { Task { await model.load() } },
+                               startDependency: { Task { await model.startDependencyAndConnect() } },
+                               recheck: { await model.recheckDependency() })
+            } else {
             HStack(spacing: 0) {
                 DBTreeView(model: model)
                     .frame(width: treeWidth)
@@ -46,8 +54,16 @@ struct DBBrowserView: View {
             .animation(.easeOut(duration: 0.15), value: model.showingQuickOpen)
             .animation(.easeOut(duration: 0.15), value: showingDetails)
             .onChange(of: model.showingQuickOpen) { _, on in if on { showingDetails = false } }
+            }
         }
-        .task { if model.databases.isEmpty { await model.load() } }
+        .task { if model.databases.isEmpty && !model.disconnected { await model.load() } }
+        // While connected, the local SQL Server counts as in use: idle auto-stop leaves it running.
+        .task {
+            while !Task.isCancelled {
+                if !model.databases.isEmpty { model.manager.markLocalSQLActive(model.connection) }
+                try? await Task.sleep(for: .seconds(120))
+            }
+        }
         .alert("Run a statement that changes data?", isPresented: Binding(get: { model.pendingRun != nil }, set: { if !$0 { model.pendingRun = nil } })) {
             Button("Cancel", role: .cancel) {}
             Button("Run", role: .destructive) { if let tab = model.pendingRun { model.run(tab, confirmed: true) } }
@@ -83,7 +99,7 @@ struct DBConnectionHeader: View {
                     FlowLayout(spacing: 10) { tiles }
                 }
             }
-            if let error = model.loadError {
+            if let error = model.loadError, !model.databases.isEmpty {
                 Notice(error, color: .red, icon: "xmark.octagon.fill")
             }
         }
@@ -111,6 +127,11 @@ struct DBConnectionHeader: View {
             c.append(("Not connected", .secondary))
         }
         c.append((connection.kind.label, .secondary))
+        if let dep = connection.dependsOn {
+            // Connected proves it runs, whatever a status list says.
+            let up = !model.databases.isEmpty || DBDependencies.isRunning(dep)
+            c.append(("Needs \(DBDependencies.name(dep)) · \(up ? "running" : "stopped")", up ? .green : .orange))
+        }
         if !model.databases.isEmpty {
             c.append(("\(model.databases.count) database\(model.databases.count == 1 ? "" : "s")", .secondary))
         }
@@ -122,8 +143,10 @@ struct DBConnectionHeader: View {
     @ViewBuilder
     private var tiles: some View {
         let connected = !model.databases.isEmpty
-        tile(connected ? "Reconnect" : "Connect", "arrow.clockwise", disabled: model.loading.contains("")) {
-            Task { await model.refresh() }
+        if connected {
+            tile("Disconnect", "bolt.horizontal.circle", disabled: model.loading.contains("")) { model.disconnect() }
+        } else {
+            tile("Connect", "bolt.horizontal", disabled: model.loading.contains("")) { Task { await model.refresh() } }
         }
         tile("New Query", "plus", disabled: !connected) { model.newTab() }
         tile("Saved", "bookmark", on: model.showingQuickOpen) { model.showingQuickOpen.toggle() }

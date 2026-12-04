@@ -146,6 +146,13 @@ struct ServiceManagerSidebarView: View {
                 state.serviceToDelete = nil
             }
         }
+        // Keep the status true while you look: something outside DevDash can stop a service at any time.
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                state.manager.checkAllServices()
+            }
+        }
         .onAppear {
             AppTheme.AccentColor.shared.set(.blue)
             state.manager.checkAllServices()

@@ -68,7 +68,28 @@ func main() {
 	trust := flag.Bool("trust-cert", false, "trust the server certificate")
 	maxRows := flag.Int("max-rows", 50000, "rows kept per result set")
 	loginTimeout := flag.Int("timeout", 15, "login timeout in seconds")
+	engine := flag.String("engine", "mssql", "mssql, redis or mongodb")
 	flag.Parse()
+
+	// Redis and MongoDB read one JSON request from stdin and print the same output document.
+	if *engine == "redis" || *engine == "mongodb" {
+		req, err := io.ReadAll(os.Stdin)
+		if err != nil {
+			fail(err)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+		defer stop()
+		var out *output
+		if *engine == "redis" {
+			out = runRedis(ctx, *host, *port, *user, os.Getenv("DEVDASH_DB_PASSWORD"), *database, req, *maxRows, *loginTimeout)
+		} else {
+			out = runMongo(ctx, *host, *port, *user, os.Getenv("DEVDASH_DB_PASSWORD"), req, *maxRows, *loginTimeout)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(out); err != nil {
+			fail(err)
+		}
+		return
+	}
 
 	script, err := io.ReadAll(os.Stdin)
 	if err != nil {

@@ -166,7 +166,7 @@ final class JarvisReminders: ObservableObject {
             remind(id: nil, title: "Break", text: "You've been at it for \(breakEvery) minutes. Stand up, stretch, and look away for a bit.")
         } else if eyesEvery > 0, now.timeIntervalSince(lastEyes) >= Double(eyesEvery) * 60 {
             lastEyes = now
-            remind(id: nil, title: "Eyes", text: "Look at something far away for 20 seconds.")
+            remind(id: nil, title: "Eyes", text: "Look at something far away until the ring runs out.")
         } else if waterEvery > 0, now.timeIntervalSince(lastWater) >= Double(waterEvery) * 60 {
             lastWater = now
             remind(id: nil, title: "Water", text: "Time for some water.")
@@ -178,7 +178,8 @@ final class JarvisReminders: ObservableObject {
     private func remind(id: UUID?, title: String, text: String) {
         showing = (id, title, text)
         JarvisLog.write("todo", "reminding: \(title): \(text)")
-        JarvisDialogController.shared.notice(title: title, text: text, snoozable: true) { [weak self] action in
+        let art: JarvisHealthArt? = id != nil ? nil : (title == "Eyes" ? .eyes : (title == "Water" ? .water : .walk))
+        JarvisDialogController.shared.notice(title: title, text: text, snoozable: true, art: art) { [weak self] action in
             guard let self else { return }
             switch action {
             case .done: if let id { self.complete(id) } else { self.dismiss() }
@@ -199,6 +200,8 @@ final class JarvisReminders: ObservableObject {
         if JarvisSession.shared.isActive {
             JarvisSession.shared.say("(Reminder now due, tell the user in a few words: \(text))")
         } else if speak {
+            // Health phrases never change, so each is made once with Gemini and then played from the copy kept on
+            // this Mac: no voice usage after the first time.
             JarvisVoice.shared.speak(title == "Reminder" ? "Reminder: \(text)" : text)
         }
     }

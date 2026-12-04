@@ -86,6 +86,35 @@ final class DBManager: ObservableObject {
         return output
     }
 
+    /// Redis or MongoDB: one JSON request to the helper, the same output document back. Login is optional.
+    func engine(_ request: [String: Any], on c: DBConnection, database: String? = nil, password: String? = nil,
+                maxRows: Int = DBManager.maxRows) async -> DBRunOutput {
+        let helper = Self.helperURL.path
+        guard FileManager.default.isExecutableFile(atPath: helper) else {
+            return .failure("The dbquery helper is missing from the app. Build DevDash with Xcode or build-and-run.sh.")
+        }
+        if password == nil { await BiometricAuthManager.shared.waitUntilAuthenticated() }
+        let secret = password ?? ((try? storedPassword(c)) ?? "")
+        var args = ["--engine", c.kind.rawValue, "--host", c.host, "--port", String(c.port), "--max-rows", String(maxRows)]
+        // Always pass the user: the helper's own default is "sa" (SQL Server), which MongoDB and Redis would try to log in as.
+        args += ["--user", c.user]
+        let db = database ?? c.database
+        if !db.isEmpty { args += ["--database", db] }
+        let input = (try? JSONSerialization.data(withJSONObject: request)) ?? Data()
+        let env = await Task.detached { ProcessEnvironment.shared.getEnvironment(additionalVars: ["DEVDASH_DB_PASSWORD": secret]) }.value
+        let r = await ShellCommand.run(helper, args, env: env, input: input)
+        guard let output = try? JSONDecoder().decode(DBRunOutput.self, from: Data(r.stdout.utf8)) else {
+            return .failure(r.stderr.isEmpty ? "dbquery failed (exit \(r.exitCode))." : r.stderr)
+        }
+        return output
+    }
+
+    /// The saved password, or "" when none is saved (after unlocking DevDash).
+    func secret(for c: DBConnection) async -> String {
+        await BiometricAuthManager.shared.waitUntilAuthenticated()
+        return (try? storedPassword(c)) ?? ""
+    }
+
     private func storedPassword(_ c: DBConnection) throws -> String {
         if let cached = passwords[c.id] { return cached }
         let value = try keychain.retrieve(c.passwordKey, context: BiometricAuthManager.shared.getAuthenticatedContext())
@@ -150,7 +179,7 @@ final class DBManager: ObservableObject {
     nonisolated static func key(schema: String, name: String) -> String { "\(schema).\(name)".lowercased() }
 
     /// Tells stacks with the local SQL Server (and, until it is removed, `dev idle`) that SQL is in use.
-    private func markLocalSQLActive(_ c: DBConnection) {
+    func markLocalSQLActive(_ c: DBConnection) {
         guard ["127.0.0.1", "localhost"].contains(c.host.lowercased()) else { return }
         StackManager.shared.noteActivity(port: c.port)
         guard c.port == 1433 else { return }

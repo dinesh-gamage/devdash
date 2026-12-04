@@ -25,9 +25,20 @@ struct DBTreeView: View {
                 if !text.isEmpty { Task { await model.loadAllObjects() } }
             }
 
-            if let error = model.loadError {
+            if let starting = model.startingDependency {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text(starting).foregroundColor(.secondary) }
+                    .padding(.leading, 4)
+                Spacer()
+            } else if let error = model.loadError {
                 VStack(alignment: .leading, spacing: 10) {
-                    Notice(error, color: .red, icon: "xmark.octagon.fill")
+                    Notice(error, color: model.needsDependency ? .orange : .red,
+                           icon: model.needsDependency ? "pause.circle.fill" : "xmark.octagon.fill")
+                    if model.needsDependency, let dep = model.connection.dependsOn {
+                        Button { Task { await model.startDependencyAndConnect() } } label: {
+                            Label("Start \(DBDependencies.name(dep)) and Connect", systemImage: "play.fill")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                     Button { Task { await model.load() } } label: { Label("Try Again", systemImage: "arrow.clockwise") }
                         .buttonStyle(.bordered)
                 }

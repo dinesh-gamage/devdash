@@ -59,7 +59,28 @@ final class DBExplorerState: ObservableObject {
         return model
     }
 
-    func forget(_ connection: DBConnection) { browsers[connection.id] = nil }
+    private var redisModels: [UUID: DBRedisModel] = [:]
+    private var mongoModels: [UUID: DBMongoModel] = [:]
+
+    func redis(for c: DBConnection) -> DBRedisModel {
+        if let m = redisModels[c.id] { if m.connection != c { m.connection = c }; return m }
+        let m = DBRedisModel(connection: c, manager: manager)
+        redisModels[c.id] = m
+        return m
+    }
+
+    func mongo(for c: DBConnection) -> DBMongoModel {
+        if let m = mongoModels[c.id] { if m.connection != c { m.connection = c }; return m }
+        let m = DBMongoModel(connection: c, manager: manager)
+        mongoModels[c.id] = m
+        return m
+    }
+
+    func forget(_ connection: DBConnection) {
+        browsers[connection.id] = nil
+        redisModels[connection.id] = nil
+        mongoModels[connection.id] = nil
+    }
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -86,7 +107,7 @@ struct DBExplorerSidebarView: View {
             emptyState: EmptyStateConfig(
                 icon: "cylinder.split.1x2",
                 title: "No Connections",
-                subtitle: "Add a SQL Server connection to browse it",
+                subtitle: "Add a SQL Server, MongoDB or Redis connection",
                 buttonText: "Add Connection",
                 buttonIcon: "plus",
                 buttonAction: { state.showingAdd = true }
@@ -98,9 +119,9 @@ struct DBExplorerSidebarView: View {
             orderKey: "dbConnections"
         ) { connection, isSelected in
             ModuleSidebarListItem(
-                icon: .image(systemName: "cylinder.split.1x2.fill", color: .accentColor),
+                icon: .image(systemName: connection.kind.icon, color: connection.kind.color),
                 title: connection.name,
-                subtitle: "\(connection.user)@\(connection.address)",
+                subtitle: "\(connection.kind.label) · " + (connection.user.isEmpty ? connection.address : "\(connection.user)@\(connection.address)"),
                 actions: [
                     ListItemAction(icon: "pencil", variant: .primary, tooltip: "Edit") { state.editing = connection },
                     ListItemAction(icon: "trash", variant: .danger, tooltip: "Delete") { state.deleting = connection }
@@ -141,8 +162,14 @@ struct DBExplorerDetailView: View {
 
     var body: some View {
         if let connection = state.selected {
-            DBBrowserView(model: state.browser(for: connection))
-                .id(connection.id)
+            switch connection.kind {
+            case .mssql:
+                DBBrowserView(model: state.browser(for: connection)).id(connection.id)
+            case .redis:
+                DBRedisView(model: state.redis(for: connection)).id(connection.id)
+            case .mongodb:
+                DBMongoView(model: state.mongo(for: connection)).id(connection.id)
+            }
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 Text("No connection selected").font(.title2.weight(.semibold))

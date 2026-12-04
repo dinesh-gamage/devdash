@@ -74,8 +74,9 @@ final class SQLDialect: Sendable {
 
 extension DBKind {
     var dialect: SQLDialect {
+        // Only SQL Server runs SQL; the others get their own views. Kept as T-SQL so the editor still works.
         switch self {
-        case .mssql: .tsql
+        case .mssql, .mongodb, .redis: .tsql
         }
     }
 }

@@ -60,6 +60,12 @@ final class DBBrowserModel: ObservableObject {
     @Published var procedures: [String: [DBObject]] = [:]               // by database
     @Published var allObjects: [DBObject]?                               // every database, loaded on first search
     @Published var loadError: String?
+    /// The connection's dependency is stopped and the server's port does not answer: offer to start it.
+    @Published var needsDependency = false
+    /// Set while the dependency is starting ("Starting SQL Server").
+    @Published var startingDependency: String?
+    /// Set by Disconnect: the view does not connect again by itself until Connect is pressed.
+    @Published var disconnected = false
     @Published var loading: Set<String> = []
     @Published var expanded: Set<String> = []
     @Published var search = ""
@@ -90,6 +96,13 @@ final class DBBrowserModel: ObservableObject {
     func load() async {
         loading.insert("")
         defer { loading.remove("") }
+        disconnected = false
+        if let dep = connection.dependsOn, !(await DBDependencies.ready(dep, host: connection.host, port: connection.port)) {
+            needsDependency = true
+            loadError = "\(DBDependencies.name(dep)) (\(DBDependencies.kind(dep))) is not running."
+            return
+        }
+        needsDependency = false
         guard let names = await manager.databases(connection) else {
             loadError = "Could not connect to \(connection.address). Check the connection, and that the server is running."
             return
@@ -97,6 +110,46 @@ final class DBBrowserModel: ObservableObject {
         loadError = nil
         databases = names
         if tabs.isEmpty { newTab() }
+    }
+
+    /// Starts the linked service, container or stack, waits for the port, then connects.
+    func startDependencyAndConnect() async {
+        guard let dep = connection.dependsOn else { await load(); return }
+        startingDependency = "Starting \(DBDependencies.name(dep))"
+        loadError = nil
+        let ok = await DBDependencies.startAndWait(dep, host: connection.host, port: connection.port)
+        if ok {
+            needsDependency = false
+            // The port opens a few seconds before the server accepts logins: keep trying for up to 45 s.
+            startingDependency = "Waiting for \(DBDependencies.name(dep)) to accept connections"
+            for _ in 0..<15 {
+                await load()
+                if !databases.isEmpty { break }
+                try? await Task.sleep(for: .seconds(3))
+            }
+            startingDependency = nil
+        } else {
+            startingDependency = nil
+            loadError = "\(DBDependencies.name(dep)) started, but \(connection.address) did not answer within 90 seconds."
+        }
+    }
+
+    func disconnect() {
+        disconnected = true
+        databases = []
+        objects = [:]
+        columns = [:]
+        procedures = [:]
+        allObjects = nil
+        loadError = nil
+        needsDependency = false
+    }
+
+    /// While not connected: keep the "is it running?" state true to life.
+    func recheckDependency() async {
+        guard databases.isEmpty, startingDependency == nil, let dep = connection.dependsOn else { return }
+        let ready = await DBDependencies.ready(dep, host: connection.host, port: connection.port)
+        if needsDependency == ready { needsDependency = !ready; if ready { loadError = nil } }
     }
 
     func refresh() async {

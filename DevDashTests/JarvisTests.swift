@@ -341,6 +341,33 @@ final class JarvisTests: XCTestCase {
         XCTAssertNil(JarvisDefaults.currencyCode("L1R"))
     }
 
+    // MARK: DB Explorer
+
+    func testRedisCommandSplit() {
+        XCTAssertEqual(DBRedisModel.split("HGETALL user:1"), ["HGETALL", "user:1"])
+        XCTAssertEqual(DBRedisModel.split("SET greeting \"hello world\""), ["SET", "greeting", "hello world"])
+        XCTAssertEqual(DBRedisModel.split("  GET   'a b'  "), ["GET", "a b"])
+        XCTAssertTrue(DBRedisModel.readOnly.contains("HGETALL"))
+        XCTAssertFalse(DBRedisModel.readOnly.contains("DEL"))
+        XCTAssertFalse(DBRedisModel.readOnly.contains("FLUSHALL"))
+    }
+
+    func testDBKinds() {
+        XCTAssertEqual(DBKind.redis.defaultPort, 6379)
+        XCTAssertEqual(DBKind.mongodb.defaultPort, 27017)
+        XCTAssertTrue(DBKind.redis.optionalLogin)
+        XCTAssertFalse(DBKind.mssql.optionalLogin)
+    }
+
+    func testServicePromptDetection() {
+        for yes in ["Password:", "Enter passphrase for key '/x':", "Continue? (y/n)", "Overwrite [y/N]", "mysql>", "Name:"] {
+            XCTAssertTrue(ServiceRuntime.looksLikePrompt(yes), yes)
+        }
+        for no in [".", ". . .", "....", "waiting for SQL Server", "45%", "⠋", "Loading...", ""] {
+            XCTAssertFalse(ServiceRuntime.looksLikePrompt(no), no)
+        }
+    }
+
     // MARK: Secrets
 
     func testRedactor() {

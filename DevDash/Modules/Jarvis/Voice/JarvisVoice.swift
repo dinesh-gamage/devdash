@@ -61,7 +61,8 @@ final class JarvisVoice {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let body: [String: Any] = [
-            "contents": [["parts": [["text": "Say calmly and warmly: \(text)"]]]],
+            // Just the words: an instruction here ("say calmly…") gets read out too.
+            "contents": [["parts": [["text": text]]]],
             "generationConfig": ["responseModalities": ["AUDIO"],
                                  "speechConfig": ["voiceConfig": ["prebuiltVoiceConfig": ["voiceName": voice]]]],
         ]
