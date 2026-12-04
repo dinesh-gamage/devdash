@@ -19,6 +19,10 @@ final class StatusItemController {
 
     /// What each stat shows next to its icon.
     enum Style: String, CaseIterable { case numbers = "Numbers", charts = "Charts", both = "Both", rings = "Icon in Ring" }
+    /// For the settings in the Resource Monitor Overview.
+    var currentStyle: Style { style }
+    func setStyle(_ s: Style) { style = s }
+
     private var style: Style {
         get { Style(rawValue: UserDefaults.standard.string(forKey: Self.styleKey) ?? "") ?? .rings }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: Self.styleKey); if monitor.history.last != nil { render() } }

@@ -46,14 +46,14 @@ struct DashboardView: View {
 
                         DashboardGridItem(columnSpan: 2, minHeight: 85) {
                             DevDashCPUCountWidget(onTap: {
-                                ResourceMonitorState.shared.selectedView = .devdash
+                                MonitorModel.shared.section = .devdash
                                 onSelectModule("resource-monitor")
                             })
                         }
 
                         DashboardGridItem(columnSpan: 2, minHeight: 85) {
                             DevDashMemoryCountWidget(onTap: {
-                                ResourceMonitorState.shared.selectedView = .devdash
+                                MonitorModel.shared.section = .devdash
                                 onSelectModule("resource-monitor")
                             })
                         }
@@ -77,7 +77,7 @@ struct DashboardView: View {
                             ResourceMonitorWidget(
                                 isDashboard: true,
                                 onModuleTap: {
-                                    ResourceMonitorState.shared.selectedView = .overall
+                                    MonitorModel.shared.section = .overview
                                     onSelectModule("resource-monitor")
                                 }
                             )

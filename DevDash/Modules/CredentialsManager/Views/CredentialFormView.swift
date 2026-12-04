@@ -135,10 +135,23 @@ private struct FieldRow: View {
     @Binding var field: CredentialField
     let onDelete: () -> Void
     @State private var revealed = false
+    @State private var nameOpen = false
 
     var body: some View {
         HStack(spacing: 10) {
-            TextField("Name", text: $field.key).textFieldStyle(.app).frame(maxWidth: 170)
+            ComboField(placeholder: "Name", text: $field.key, sections: [
+                ComboSection(title: "Common", items: FieldNames.common.map { ComboItem(title: $0.name, icon: $0.secret ? "lock" : "textformat") }),
+                ComboSection(title: "Used before", items: FieldNames.usedBefore.map { ComboItem(title: $0) }),
+            ], onPick: { item in
+                if let hit = FieldNames.common.first(where: { $0.name == item.title }) { field.isSecret = hit.secret }
+            }, onOpenChange: { nameOpen = $0 })
+            .onChange(of: field.key) { _, k in
+                // Typed a known name: set Secret to match it.
+                if let hit = FieldNames.common.first(where: { $0.name.caseInsensitiveCompare(k) == .orderedSame }) {
+                    field.isSecret = hit.secret
+                }
+            }
+            .frame(maxWidth: 200)
             Group {
                 if field.isSecret && !revealed {
                     SecureField("Value", text: $field.value)
@@ -165,6 +178,7 @@ private struct FieldRow: View {
             .tip("Mask this value")
             RemoveRowButton(help: "Remove field", action: onDelete)
         }
+        .zIndex(nameOpen ? 10 : 0)
     }
 
     private func iconButton(_ icon: String, tip: String, action: @escaping () -> Void) -> some View {
@@ -174,5 +188,32 @@ private struct FieldRow: View {
         .buttonStyle(.plain)
         .pointerStyle(.link)
         .tip(tip)
+    }
+}
+
+/// Field names developers use most, and whether the value is a secret.
+@MainActor
+enum FieldNames {
+    static let common: [(name: String, secret: Bool)] = [
+        ("Username", false), ("Password", true), ("Email", false),
+        ("API Key", true), ("Access Token", true), ("Refresh Token", true), ("Secret", true),
+        ("Client ID", false), ("Client Secret", true),
+        ("Access Key ID", false), ("Secret Access Key", true), ("Region", false),
+        ("Host", false), ("Port", false), ("Database", false), ("Connection String", true),
+        ("Private Key", true), ("Passphrase", true), ("PIN", true), ("Recovery Codes", true),
+        ("Webhook URL", true), ("Account ID", false),
+    ]
+
+    /// Other names already used in the vault, most used first.
+    static var usedBefore: [String] {
+        let known = Set(common.map { $0.name.lowercased() })
+        var counts: [String: Int] = [:]
+        for c in CredentialsManagerState.shared.manager.credentials {
+            for f in c.fields {
+                let k = f.key.trimmingCharacters(in: .whitespaces)
+                if !k.isEmpty, !known.contains(k.lowercased()) { counts[k, default: 0] += 1 }
+            }
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.prefix(12).map(\.key)
     }
 }

@@ -161,6 +161,27 @@ class CredentialsManager: ObservableObject {
         toastQueue?.enqueue(message: "'\(c.title)' saved")
     }
 
+    // MARK: Groups (the project field)
+
+    /// Moves credentials into a group (nil = Ungrouped). Not an edit of their contents, so lastModified stays.
+    func setProject(_ ids: Set<UUID>, to project: String?) {
+        let p = project?.trimmingCharacters(in: .whitespaces)
+        let target = (p?.isEmpty ?? true) ? nil : p
+        let old = credentials
+        for i in credentials.indices where ids.contains(credentials[i].id) { credentials[i].project = target }
+        guard credentials != old else { return }
+        do { try save() } catch {
+            credentials = old
+            alertQueue?.enqueue(title: "Move Failed", message: error.localizedDescription)
+        }
+    }
+
+    /// Every credential in `project` (case-insensitive) gets `name`; nil empties the group.
+    func renameProject(_ project: String, to name: String?) {
+        let ids = Set(credentials.filter { ($0.project ?? "").caseInsensitiveCompare(project) == .orderedSame }.map(\.id))
+        setProject(ids, to: name)
+    }
+
     func delete(_ credential: Credential) {
         let old = credentials
         credentials.removeAll { $0.id == credential.id }

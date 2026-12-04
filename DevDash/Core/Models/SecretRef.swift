@@ -41,7 +41,9 @@ enum SecretResolver {
         let title = ref.title.trimmingCharacters(in: .whitespaces).lowercased()
         var matches = credentials.filter { $0.title.trimmingCharacters(in: .whitespaces).lowercased() == title }
         if let project = ref.project?.trimmingCharacters(in: .whitespaces).lowercased(), !project.isEmpty {
-            matches = matches.filter { ($0.project ?? "").lowercased() == project }
+            let inProject = matches.filter { ($0.project ?? "").lowercased() == project }
+            // Moved to another group or the group was renamed: a title that is still unique keeps working.
+            if !inProject.isEmpty || matches.count != 1 { matches = inProject }
         }
         guard matches.count == 1, let c = matches.first else { throw Failure.notFound(ref) }
         let field = ref.field.trimmingCharacters(in: .whitespaces).lowercased()

@@ -60,6 +60,8 @@ class CredentialsManagerState: ObservableObject {
     @Published var searchText = ""
     @Published var selectedCategory: String? = nil
     @Published var selectedProject: String? = nil      // nil = all, "" = no project
+    /// The group a new credential starts in (the selected credential's, or the folder it was added from).
+    @Published var newCredentialProject: String?
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -108,9 +110,10 @@ struct CredentialsManagerSidebarView: View {
     @ObservedObject var state = CredentialsManagerState.shared
 
     var body: some View {
-        ModuleSidebarList(
+        CredentialSidebarList(
             toolbarButtons: [
                 ToolbarButtonConfig(icon: "plus.circle", help: "Add Credential") {
+                    state.newCredentialProject = state.selectedCredential?.project
                     state.showingAddCredential = true
                 },
                 ToolbarButtonConfig(icon: "square.and.arrow.down", help: "Import Credentials") {
@@ -122,85 +125,10 @@ struct CredentialsManagerSidebarView: View {
                 ToolbarButtonConfig(icon: "trash", help: "Delete All Credentials") {
                     state.showingDeleteAllConfirmation = true
                 }
-            ],
-            items: state.filteredCredentials,
-            emptyState: EmptyStateConfig(
-                icon: "key",
-                title: "No Credentials",
-                subtitle: "Add a credential to get started",
-                buttonText: "Add Credential",
-                buttonIcon: "plus",
-                buttonAction: { state.showingAddCredential = true }
-            ),
-            selectedItem: $state.selectedCredential,
-            searchEnabled: true,
-            searchPlaceholder: "Search credentials",
-            searchFilter: { credential, searchText in credential.matches(searchText) },
-            headerContent: {
-                // Project filter, plus a category menu
-                VStack(spacing: 0) {
-                    HStack(spacing: 6) {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 8) {
-                                CategoryFilterButton(title: "All", isSelected: state.selectedProject == nil) { state.selectedProject = nil }
-                                ForEach(state.manager.projects, id: \.self) { p in
-                                    CategoryFilterButton(title: p, isSelected: state.selectedProject == p) { state.selectedProject = p }
-                                }
-                                if state.manager.credentials.contains(where: { $0.project == nil }) && !state.manager.projects.isEmpty {
-                                    CategoryFilterButton(title: "No project", isSelected: state.selectedProject == "") { state.selectedProject = "" }
-                                }
-                            }
-                            .padding(.vertical, 8)
-                        }
-                        Menu {
-                            Button("All categories") { state.selectedCategory = nil }
-                            Divider()
-                            ForEach(CredentialCategory.all, id: \.self) { c in Button(c) { state.selectedCategory = c } }
-                        } label: {
-                            Image(systemName: state.selectedCategory == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                        }
-                        .menuStyle(.borderlessButton)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .pointerStyle(.link)
-                        .tip(state.selectedCategory ?? "Filter by category")
-                    }
-                    .padding(.horizontal, 12)
-                    .background(Color(NSColor.controlBackgroundColor))
-                    if let error = state.manager.loadError {
-                        Text("Could not open credentials: \(error)").font(.caption).foregroundColor(.red).padding(8)
-                    }
-                    Divider()
-                }
-            },
-            orderKey: "credentials"
-        ) { credential, isSelected in
-            let subtitle = [credential.project, credential.username]
-                .compactMap { $0 }
-                .joined(separator: " • ")
-
-            return ModuleSidebarListItem(
-                icon: .image(systemName: CredentialCategory.icon(credential.category), color: .accentColor),
-                title: credential.title,
-                subtitle: subtitle.isEmpty ? nil : subtitle,
-                badge: nil,
-                actions: [
-                    ListItemAction(icon: "pencil", variant: .primary, tooltip: "Edit") {
-                        state.credentialToEdit = credential
-                    },
-                    ListItemAction(icon: "trash", variant: .danger, tooltip: "Delete") {
-                        state.credentialToDelete = credential
-                        state.showingDeleteConfirmation = true
-                    }
-                ],
-                isSelected: isSelected,
-                onTap: {
-                    state.selectedCredential = credential
-                }
-            )
-        }
+            ]
+        )
         .sheet(isPresented: $state.showingAddCredential) {
-            CredentialFormView(manager: state.manager, project: state.selectedProject?.isEmpty == false ? state.selectedProject : nil)
+            CredentialFormView(manager: state.manager, project: state.newCredentialProject)
         }
         .sheet(item: $state.credentialToEdit) { credential in
             CredentialFormView(manager: state.manager, credential: credential)

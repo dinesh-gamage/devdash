@@ -24,7 +24,7 @@ private enum HiveKind {
         case .item: return Color.blue.opacity(0.35)
         case .off: return Color.white.opacity(0.14)
         case .warn: return .orange
-        case .empty: return Color.white.opacity(0.05)
+        case .empty: return HiveStyle.emptyEdge
         }
     }
 
@@ -37,7 +37,7 @@ private enum HiveKind {
         case .item: return Color(red: 0.11, green: 0.13, blue: 0.17)
         case .off: return Color(red: 0.106, green: 0.11, blue: 0.125)
         case .warn: return Color(red: 0.23, green: 0.17, blue: 0.10)
-        case .empty: return Color(red: 0.086, green: 0.09, blue: 0.106)
+        case .empty: return HiveStyle.emptyFill
         }
     }
 
@@ -136,6 +136,7 @@ struct HiveView: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .mask(EdgeFade(horizontal: 0.05, vertical: 0.06))
     }
 
     /// Every grid slot with its cell: clusters around their headers, the rest empty.

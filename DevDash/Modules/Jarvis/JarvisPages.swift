@@ -517,7 +517,8 @@ struct JarvisSettingsView: View {
     private func open(_ url: String) { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
 }
 
-private extension String {
+extension String {
+    /// `other` when the string is empty.
     func ifEmpty(_ s: String) -> String { isEmpty ? s : self }
 }
 

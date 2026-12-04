@@ -10,28 +10,11 @@ import Combine
 
 // MARK: - Resource Monitor State
 
-enum ResourceMonitorView: String, CaseIterable, Identifiable {
-    case devdash = "DevDash"
-    case overall = "Overall"
-
-    var id: String { rawValue }
-
-    var icon: String {
-        switch self {
-        case .overall:
-            return "cpu"
-        case .devdash:
-            return "DevDashLogo"
-        }
-    }
-}
-
 @MainActor
 class ResourceMonitorState: ObservableObject {
     static let shared = ResourceMonitorState()
 
     @Published var monitor: SystemMetricsMonitor
-    @Published var selectedView: ResourceMonitorView? = .devdash
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -52,7 +35,7 @@ struct ResourceMonitorModule: DevDashModule {
     let id = "resource-monitor"
     let name = "Resource Monitor"
     let icon = "gauge.with.dots.needle.67percent"
-    let description = "Monitor system CPU and memory usage"
+    let description = "CPU, memory, network and disk, and what to quit to free memory"
     let accentColor = Color.orange
 
     func makeSidebarView() -> AnyView {
@@ -75,68 +58,16 @@ struct ResourceMonitorModule: DevDashModule {
     }
 }
 
-// MARK: - Sidebar View
+// MARK: - Sidebar and detail
 
 struct ResourceMonitorSidebarView: View {
-    @ObservedObject var state = ResourceMonitorState.shared
-
-    var body: some View {
-        ModuleSidebarList(
-            toolbarButtons: [
-                ToolbarButtonConfig(icon: "menubar.rectangle", help: "Show or hide the stats in the menu bar") {
-                    let key = StatusItemController.enabledKey
-                    UserDefaults.standard.set(!(UserDefaults.standard.object(forKey: key) as? Bool ?? true), forKey: key)
-                    StatusItemController.shared.apply()
-                }
-            ],
-            items: ResourceMonitorView.allCases,
-            emptyState: EmptyStateConfig(
-                icon: "gauge.with.dots.needle.67percent",
-                title: "No Views",
-                subtitle: "No resource monitoring views available"
-            ),
-            selectedItem: $state.selectedView,
-            itemContent: { view, isSelected in
-                ModuleSidebarListItem(
-                    icon: view.icon == "DevDashLogo" ? .assetImage(name: "DevDashLogo") : .image(systemName: view.icon, color: .orange),
-                    title: view.rawValue,
-                    isSelected: isSelected,
-                    onTap: {
-                        state.selectedView = view
-                    }
-                )
-            }
-        )
-    }
+    var body: some View { MonitorSidebar() }
 }
 
-// MARK: - Detail View
-
 struct ResourceMonitorDetailView: View {
-    @ObservedObject var state = ResourceMonitorState.shared
-
     var body: some View {
-        Group {
-            if let selectedView = state.selectedView {
-                switch selectedView {
-                case .overall:
-                    OverallDetailView()
-                case .devdash:
-                    DevDashDetailView()
-                }
-            } else {
-                // Empty state if nothing selected
-                VStack(spacing: 12) {
-                    Image(systemName: "gauge.with.dots.needle.67percent")
-                        .font(.system(size: 48))
-                        .foregroundColor(.secondary.opacity(0.5))
-                    Text("Select a view")
-                        .font(.callout)
-                        .foregroundColor(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(NSColor.windowBackgroundColor))
-            }
-        }
+        MonitorDetail()
+            .onAppear { ResourceMonitorState.shared.monitor.startMonitoring() }
+            .onDisappear { ResourceMonitorState.shared.monitor.stopMonitoring() }
     }
 }

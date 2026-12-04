@@ -359,6 +359,31 @@ final class JarvisTests: XCTestCase {
         XCTAssertFalse(DBKind.mssql.optionalLogin)
     }
 
+    func testProcessSafety() {
+        func row(_ name: String, _ path: String, uid: uid_t = getuid()) -> ProcRow {
+            ProcRow(id: 99999, ppid: 1, uid: uid, name: name, path: path, memMB: 100, cpu: 0, diskMBps: 0, threads: 1)
+        }
+        XCTAssertTrue(ProcessKinds.isSystem(row("WindowServer", "/System/Library/X/WindowServer", uid: 88)))
+        XCTAssertTrue(ProcessKinds.isSystem(row("Dock", "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock")))
+        XCTAssertTrue(ProcessKinds.isSystem(row("Finder", "/Applications/Finder")))                 // critical by name
+        XCTAssertTrue(ProcessKinds.isSystem(row("node", "/opt/homebrew/bin/node", uid: 0)))          // not yours
+        XCTAssertFalse(ProcessKinds.isSystem(row("node", "/opt/homebrew/bin/node")))
+        XCTAssertNotNil(ProcessKinds.warning(row("limactl", "/opt/homebrew/bin/limactl")))
+        XCTAssertNotNil(ProcessKinds.warning(row("postgres", "/opt/homebrew/bin/postgres")))
+        XCTAssertNil(ProcessKinds.warning(row("node", "/opt/homebrew/bin/node")))
+        XCTAssertEqual(MonitorFormat.mem(512), "512 MB")
+        XCTAssertEqual(MonitorFormat.mem(2048), "2.0 GB")
+    }
+
+    func testProcessSamplerReadsThisProcess() {
+        let s = ProcessSampler()
+        _ = s.sample()
+        let me = s.sample().first { $0.id == ProcessInfo.processInfo.processIdentifier }
+        XCTAssertNotNil(me)
+        XCTAssertGreaterThan(me?.memMB ?? 0, 1)
+        XCTAssertGreaterThan(me?.threads ?? 0, 0)
+    }
+
     func testServicePromptDetection() {
         for yes in ["Password:", "Enter passphrase for key '/x':", "Continue? (y/n)", "Overwrite [y/N]", "mysql>", "Name:"] {
             XCTAssertTrue(ServiceRuntime.looksLikePrompt(yes), yes)
